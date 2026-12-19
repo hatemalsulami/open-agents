@@ -127,7 +127,7 @@ export async function extractInPage(source, extract) {
             }
         }
         if (pressed > 0)
-            await sleep(400);
+            await sleep(300);
     };
     const readItem = (el) => {
         const item = {};
@@ -155,10 +155,15 @@ export async function extractInPage(source, extract) {
             }
         };
         await collect();
-        for (let i = 0; i < scrolls && byKey.size < limit; i++) {
+        // Three steps in a row with nothing new means the list has ended, or the
+        // page is not showing more: stop rather than spend the remaining steps.
+        let idle = 0;
+        for (let i = 0; i < scrolls && byKey.size < limit && idle < 3; i++) {
+            const before = byKey.size;
             window.scrollBy(0, Math.max(window.innerHeight, 600));
-            await sleep(700);
+            await sleep(450);
             await collect();
+            idle = byKey.size > before ? 0 : idle + 1;
         }
         items = [...byKey.values()];
         found = items.length;

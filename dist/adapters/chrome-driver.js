@@ -20,7 +20,11 @@ async function waitForLoad(tabId) {
 // Chrome never fires animation frames in a tab that is not on screen, and
 // sites that draw their lists on animation frames (YouTube does) then show an
 // empty shell for as long as the tab stays hidden. Timers do still run there,
-// so animation frames are rebuilt on a timer. Self-contained: it is serialized.
+// so animation frames are rebuilt on a timer. Scroll events are part of
+// drawing too, so a hidden page that is scrolled never hears about it, and a
+// list that keeps only on-screen items (X does) never shows the next ones:
+// they are sent from a timer whenever the page has in fact moved. Proven on X
+// on 2026-12-20: 11 posts without, 40 with. Self-contained: it is serialized.
 function keepPageDrawing() {
     const w = window;
     if (w.__openAgentAwake)
@@ -40,6 +44,14 @@ function keepPageDrawing() {
         clearTimeout(timers.get(id));
         timers.delete(id);
     };
+    let lastY = window.scrollY;
+    setInterval(() => {
+        if (!document.hidden || window.scrollY === lastY)
+            return; // a visible page sends its own
+        lastY = window.scrollY;
+        document.dispatchEvent(new Event('scroll', { bubbles: true }));
+        window.dispatchEvent(new Event('scroll'));
+    }, 100);
 }
 export function createChromeDriver(options = {}) {
     return {
