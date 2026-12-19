@@ -1,0 +1,75 @@
+// Runs a task with an agent app on this computer (Claude Code) instead of a
+// model API. The connector service starts the app; this module sends the
+// prompt, relays the app's steps to the panel, and can stop it. The app keeps
+// its own sign-in, so the user's subscription is used by the vendor's own app.
+
+import { connectorRequest, wakeConnector } from './connector.js';
+
+const SERVICE_HELP =
+  'Start it once in a terminal, from the open-agents folder: npm run connector — and leave that window open.';
+
+/**
+ * @param {{ prompt: string, resume?: string, onEvent: (event: object) => void }} options
+ * @returns {{ done: Promise<{ conversation?: string, stopped: boolean }>, stop: () => void }}
+ */
+export function runWithClaudeCode({ prompt, resume, onEvent }) {
+  let stopped = false;
+  let runId = null;
+
+  const fail = (text) => onEvent({ kind: 'error', text, needsSetup: true });
+
+  const done = (async () => {
+    const link = await wakeConnector();
+    if (link === 'off') {
+      fail('Claude Code needs permission to use this browser. In Settings, turn on "Let Claude Code and Gemini CLI use this browser".');
+      return { stopped };
+    }
+    if (link === 'unreachable') {
+      fail(`The OpenAgent connector is not running on this computer. ${SERVICE_HELP}`);
+      return { stopped };
+    }
+
+    let health;
+    try {
+      health = await connectorRequest('/agent/health', {});
+    } catch {
+      fail(`The OpenAgent connector stopped answering. ${SERVICE_HELP}`);
+      return { stopped };
+    }
+    if (!health.service) {
+      fail(`A connector is running, but not as a service, so it cannot start Claude Code for you. Close it, then: ${SERVICE_HELP}`);
+      return { stopped };
+    }
+    if (!health.claude) {
+      fail('Claude Code was not found on this computer. Install it and sign in, then restart the connector.');
+      return { stopped };
+    }
+
+    let conversation;
+    try {
+      ({ runId } = await connectorRequest('/agent/start', { prompt, resume }));
+      let after = 0;
+      for (;;) {
+        await chrome.runtime.getPlatformInfo(); // keeps the worker awake during a long run
+        const batch = await connectorRequest('/agent/events', { runId, after }, 30000);
+        for (const event of batch.events) {
+          if (event.kind === 'conversation') conversation = event.id;
+          else onEvent(event);
+        }
+        after += batch.events.length;
+        if (batch.done) break;
+      }
+    } catch (error) {
+      if (!stopped) onEvent({ kind: 'error', text: `Lost the connector during the run: ${error?.message || error}` });
+    }
+    return { conversation, stopped };
+  })();
+
+  return {
+    done,
+    stop() {
+      stopped = true;
+      if (runId) connectorRequest('/agent/stop', { runId }).catch(() => {});
+    },
+  };
+}

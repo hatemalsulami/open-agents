@@ -122,6 +122,22 @@ async function sync() {
   }
 }
 
+/** A request to the connector on this computer, for the service routes. */
+export async function connectorRequest(path, body, timeoutMs = 30000) {
+  const { port } = await readSettings();
+  return post(port, path, body, timeoutMs);
+}
+
+/** Starts asking for work right away and reports whether the browser is linked. */
+export async function wakeConnector(waitMs = 4000) {
+  const { enabled } = await readSettings();
+  if (!enabled) return 'off';
+  loop();
+  const deadline = Date.now() + waitMs;
+  while (connected !== true && Date.now() < deadline) await new Promise((r) => setTimeout(r, 150));
+  return connected === true ? 'connected' : 'unreachable';
+}
+
 export function startConnector() {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === ALARM) loop();

@@ -1,7 +1,7 @@
 // Service worker: owns every agent session, runs them (in parallel), drives
 // routines, and talks to the side panel over a long-lived port.
 
-import { createProvider, DEFAULT_CONFIG, configProblem } from '../providers/index.js';
+import { createProvider, DEFAULT_CONFIG, configProblem, PROVIDER_INFO } from '../providers/index.js';
 import { localBridge } from './local-host.js';
 import { createScope, describeScopeForModel } from './scope.js';
 import { AgentRun } from './agent.js';
@@ -11,6 +11,7 @@ import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDo
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
 import { startConnector } from './connector.js';
+import { runWithClaudeCode } from './harness.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
   scheduleRoutine, rescheduleAll, routineIdFromAlarm,
@@ -61,6 +62,29 @@ function setStatus(session, status) {
   broadcastSessions();
 }
 
+/** Hands the task to Claude Code on this computer and relays its steps. */
+async function runHarnessTask(session, text) {
+  setStatus(session, 'running');
+  const run = runWithClaudeCode({
+    prompt: text,
+    resume: session.harnessConversation,
+    onEvent: (event) => {
+      trackActivity(session, event);
+      emitTo(session, event);
+    },
+  });
+  session.run = { stop: () => run.stop() };
+  try {
+    const { conversation, stopped } = await run.done;
+    if (conversation) session.harnessConversation = conversation;
+    const failed = session.events.at(-1)?.kind === 'error';
+    setStatus(session, failed ? 'error' : 'idle');
+    if (!failed) emitTo(session, { kind: 'done', stopped });
+  } finally {
+    session.run = null;
+  }
+}
+
 function createSession(title) {
   const session = new Session({ title, colorIndex: sessionsCreated++ });
   sessions.set(session.id, session);
@@ -104,6 +128,8 @@ async function runTask(session, text, { tabId, notifyOnDone = false, mentions = 
   let config, provider;
   try {
     config = await loadConfig();
+    // An agent app on this computer runs the whole task itself.
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text);
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });

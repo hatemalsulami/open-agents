@@ -132,26 +132,44 @@ Page reads are capped to a character budget derived from the model's context win
 
 ## Connector — use Claude Code or Gemini CLI as the agent
 
-Agent apps on your computer can drive this browser through OpenAgent. The app keeps its own sign-in (including a Claude or Google subscription); OpenAgent supplies the browser tools: read a page, click, type, work across tabs, run an adapter.
+Agent apps on your computer can drive this browser through OpenAgent. The app keeps its own sign-in (including a Claude or Google subscription); OpenAgent supplies the browser tools: read a page, click, type, work across tabs, run an adapter. Needs Node 18+. First, in the side panel, open **Settings** and turn on **Let Claude Code and Gemini CLI use this browser**.
+
+### Type in the OpenAgent panel
 
 ```
-agent app  ⇄  connector/server.mjs (stdio)  ⇄  OpenAgent extension (127.0.0.1 only)
+OpenAgent panel  ⇄  connector service  ⇄  Claude Code
+                          ⇅
+                   OpenAgent extension (127.0.0.1 only)
 ```
 
-1. In the side panel, open **Settings** and turn on **Let Claude Code and Gemini CLI use this browser**.
-2. Once, in a terminal, from this folder (needs Node 18+):
+1. In a terminal, from this folder, start the service and leave it open:
 
    ```bash
-   claude mcp add openagent -- node "$(pwd)/connector/server.mjs"
+   npm run connector
    ```
 
-   ```bash
-   gemini mcp add openagent node "$(pwd)/connector/server.mjs"
-   ```
+2. In **Settings**, choose **Claude Code on this computer** as the AI provider and press **Test connection**.
+3. Type your task in the **Agent** tab.
 
-3. Start the app and ask for something in your browser.
+Claude Code is started for each message with the browser tools only: no shell and no file access. Follow-up messages continue the same conversation.
 
-The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` and the same port in storage to change it). It refuses any request that does not come from a browser extension. It is off until you turn it on, and one connector runs at a time.
+### Type in the agent app
+
+Register the connector once, then use the app as usual:
+
+```bash
+claude mcp add openagent -- node "$(pwd)/connector/server.mjs"
+```
+
+```bash
+gemini mcp add openagent node "$(pwd)/connector/server.mjs"
+```
+
+Both ways work together when the service is running. Without the service, one agent app can use the browser at a time.
+
+### Safety
+
+The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` to change it). Browser-facing requests must come from a browser extension; the service's own route needs a secret kept in `~/.openagent/connector.json`, readable only by you. It is off until you turn it on. Tasks run through Claude Code are not paused for approval the way the built-in agent's are.
 
 ## Can I use my Claude Pro / Max subscription?
 

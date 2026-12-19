@@ -75,3 +75,33 @@ test('queue: a call times out when the browser never answers, and presence expir
   assert.equal(queue.connected(), false);
   assert.deepEqual(queue.tools(), []);
 });
+
+test('claude events: text, tool call and result, conversation id, error', async () => {
+  const { createClaudeMapper } = await import('../dist/connector/index.js');
+  const map = createClaudeMapper();
+  assert.deepEqual(map({ type: 'system', subtype: 'init', session_id: 'abc' }), [{ kind: 'conversation', id: 'abc' }]);
+
+  const started = map({ type: 'assistant', message: { content: [
+    { type: 'text', text: 'Opening it.' },
+    { type: 'tool_use', id: 't1', name: 'mcp__openagent__open_tab', input: { url: 'https://a.b' } },
+  ] } });
+  assert.deepEqual(started, [
+    { kind: 'assistant', text: 'Opening it.' },
+    { kind: 'tool', id: 't1', name: 'open_tab', input: { url: 'https://a.b' }, state: 'running' },
+  ]);
+
+  const finished = map({ type: 'user', message: { content: [
+    { type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'Opened tab.\nNow on: A' }] },
+  ] } });
+  assert.equal(finished[0].state, 'ok');
+  assert.equal(finished[0].name, 'open_tab');
+  assert.equal(finished[0].summary, 'Opened tab.');
+
+  assert.deepEqual(map({ type: 'result', subtype: 'success', is_error: false, session_id: 'abc', result: 'done' }), [
+    { kind: 'conversation', id: 'abc' },
+  ]);
+  const failed = map({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' });
+  assert.equal(failed[0].kind, 'error');
+  assert.equal(failed[0].needsSetup, true);
+  assert.deepEqual(map('garbage'), []);
+});
