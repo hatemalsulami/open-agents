@@ -1,5 +1,7 @@
-// The real browser behind the PageDriver interface: a background tab that is
-// opened, read once, and closed. Only this file touches chrome.* APIs.
+// The real browser behind the PageDriver interface: a page that is opened,
+// read once, and closed. Normally a background tab; when asked for a visible
+// page, a small separate window that does not take focus. Only this file
+// touches chrome.* APIs.
 
 import { extractInPage } from './page-extract.js';
 import type { ExtractSpec, KeyValueStore, PageDriver, RawExtraction, SourceSpec } from './types.js';
@@ -15,6 +17,13 @@ interface ChromeApi {
     create(props: { url: string; active: boolean }): Promise<ChromeTab>;
     get(tabId: number): Promise<ChromeTab>;
     remove(tabId: number): Promise<void>;
+  };
+  windows: {
+    create(props: { url: string; type: 'popup'; focused: boolean; width: number; height: number }): Promise<{
+      id?: number;
+      tabs?: ChromeTab[];
+    }>;
+    remove(windowId: number): Promise<void>;
   };
   scripting: {
     executeScript(injection: {
@@ -53,9 +62,17 @@ export interface ChromeDriverOptions {
 
 export function createChromeDriver(options: ChromeDriverOptions = {}): PageDriver {
   return {
-    async extract(source: SourceSpec, extract: ExtractSpec): Promise<RawExtraction> {
-      const tab = await chrome.tabs.create({ url: source.url, active: false });
-      if (typeof tab.id !== 'number') throw new Error('Chrome did not open a tab for the adapter.');
+    async extract(source: SourceSpec, extract: ExtractSpec, { visible = false } = {}): Promise<RawExtraction> {
+      let windowId: number | undefined;
+      let tab: ChromeTab | undefined;
+      if (visible) {
+        const opened = await chrome.windows.create({ url: source.url, type: 'popup', focused: false, width: 520, height: 760 });
+        windowId = opened.id;
+        tab = opened.tabs?.[0];
+      } else {
+        tab = await chrome.tabs.create({ url: source.url, active: false });
+      }
+      if (typeof tab?.id !== 'number') throw new Error('Chrome did not open a tab for the adapter.');
       const tabId = tab.id;
       try {
         await options.onTabOpened?.(tabId);
@@ -69,7 +86,8 @@ export function createChromeDriver(options: ChromeDriverOptions = {}): PageDrive
         if (!raw || !Array.isArray(raw.items)) throw new Error('The page returned nothing — it may have blocked the extension.');
         return raw;
       } finally {
-        await chrome.tabs.remove(tabId).catch(() => undefined);
+        if (typeof windowId === 'number') await chrome.windows.remove(windowId).catch(() => undefined);
+        else await chrome.tabs.remove(tabId).catch(() => undefined);
       }
     },
   };

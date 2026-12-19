@@ -36,10 +36,11 @@ export async function runAdapter(spec, driver, options = {}) {
     let raw;
     try {
         raw = await driver.extract(spec.source, spec.extract);
-        // Heavy sites sometimes fail to render in a background tab. One retry is
-        // cheap and separates a slow load from a real breakage.
+        // Some sites draw nothing while their tab is hidden. The quiet background
+        // tab is tried first; if it comes back empty, the page is opened once more
+        // where it can be seen, which separates "not drawn" from a real breakage.
         if (!raw.ready)
-            raw = await driver.extract(spec.source, spec.extract);
+            raw = await driver.extract(spec.source, spec.extract, { visible: true });
     }
     catch (err) {
         result = fail('open', [err instanceof Error ? err.message : String(err)]);

@@ -109,8 +109,12 @@ export type RunResult = RunSuccess | RunFailure;
 
 /** The browser, as far as the runner is concerned. Faked in tests. */
 export interface PageDriver {
-  /** Opens the source page, runs the extractor in it, and cleans up. */
-  extract(source: SourceSpec, extract: ExtractSpec): Promise<RawExtraction>;
+  /**
+   * Opens the source page, runs the extractor in it, and cleans up.
+   * `visible` asks for a page the user can see: some sites draw nothing while
+   * their tab is hidden.
+   */
+  extract(source: SourceSpec, extract: ExtractSpec, options?: { visible?: boolean }): Promise<RawExtraction>;
 }
 
 /** Key-value persistence. chrome.storage.local in the extension, a Map in tests. */

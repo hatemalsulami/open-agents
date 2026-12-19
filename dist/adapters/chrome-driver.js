@@ -1,5 +1,7 @@
-// The real browser behind the PageDriver interface: a background tab that is
-// opened, read once, and closed. Only this file touches chrome.* APIs.
+// The real browser behind the PageDriver interface: a page that is opened,
+// read once, and closed. Normally a background tab; when asked for a visible
+// page, a small separate window that does not take focus. Only this file
+// touches chrome.* APIs.
 import { extractInPage } from './page-extract.js';
 const LOAD_TIMEOUT_MS = 20_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -16,9 +18,18 @@ async function waitForLoad(tabId) {
 }
 export function createChromeDriver(options = {}) {
     return {
-        async extract(source, extract) {
-            const tab = await chrome.tabs.create({ url: source.url, active: false });
-            if (typeof tab.id !== 'number')
+        async extract(source, extract, { visible = false } = {}) {
+            let windowId;
+            let tab;
+            if (visible) {
+                const opened = await chrome.windows.create({ url: source.url, type: 'popup', focused: false, width: 520, height: 760 });
+                windowId = opened.id;
+                tab = opened.tabs?.[0];
+            }
+            else {
+                tab = await chrome.tabs.create({ url: source.url, active: false });
+            }
+            if (typeof tab?.id !== 'number')
                 throw new Error('Chrome did not open a tab for the adapter.');
             const tabId = tab.id;
             try {
@@ -35,7 +46,10 @@ export function createChromeDriver(options = {}) {
                 return raw;
             }
             finally {
-                await chrome.tabs.remove(tabId).catch(() => undefined);
+                if (typeof windowId === 'number')
+                    await chrome.windows.remove(windowId).catch(() => undefined);
+                else
+                    await chrome.tabs.remove(tabId).catch(() => undefined);
             }
         },
     };

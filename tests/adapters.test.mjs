@@ -217,11 +217,13 @@ test('formatters produce compact text for the agent', async () => {
   assert.match(list, /youtube\.subscriptions v2 \[builtin\].*never run/);
 });
 
-test('runAdapter retries once when the page did not render, then succeeds', async () => {
+test('runAdapter retries once, visibly, when the page did not render, then succeeds', async () => {
   const spec = validateSpec(validSpec()).spec;
   let calls = 0;
+  const asked = [];
   const driver = {
-    extract: async () => {
+    extract: async (_source, _extract, options) => {
+      asked.push(options?.visible === true);
       calls += 1;
       return calls === 1
         ? { url: spec.source.url, ready: false, itemCount: 0, items: [] }
@@ -231,6 +233,7 @@ test('runAdapter retries once when the page did not render, then succeeds', asyn
   const result = await runAdapter(spec, driver);
   assert.equal(result.ok, true);
   assert.equal(calls, 2);
+  assert.deepEqual(asked, [false, true]);
 });
 
 test('checkContract strips tracking parameters from url fields only', () => {
