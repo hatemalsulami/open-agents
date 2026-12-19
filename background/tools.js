@@ -5,6 +5,9 @@
 import { checkTabAllowed, checkUrlAllowed, admitTab } from './scope.js';
 import { searchKnowledge, addDoc } from './knowledge.js';
 import * as cdp from './cdp.js';
+// Compiled from TypeScript (src/adapters). A service worker cannot import()
+// lazily, so this is a static import and dist/ is committed to the repo.
+import * as adapters from '../dist/adapters/index.js';
 
 const INPUT_TOOLS = new Set(['click', 'type_text', 'press_key']);
 
@@ -336,6 +339,37 @@ export const TOOL_DEFINITIONS = [
       properties: {}
     }
   },
+  {
+    name: 'list_adapters',
+    description:
+      'List the installed adapters: ready-made, tested readers for specific sites (e.g. the YouTube subscriptions feed, the X following timeline). CHECK THIS FIRST when the user wants a feed, list or timeline from a site — an adapter returns clean structured items with no page reading at all, which is far cheaper and more reliable than browsing.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'run_adapter',
+    description:
+      'Run one adapter by id and get its items as compact lines. It opens the page in a background tab using the user\'s own signed-in session, extracts, verifies the result against the adapter\'s contract, and closes the tab — no page reading, no model calls. If it reports FAILED, the site probably changed: inspect the page and repair it with save_adapter.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Adapter id from list_adapters, e.g. "youtube.subscriptions".' },
+        limit: { type: 'number', description: 'Max items to return (default 20).' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'save_adapter',
+    description:
+      'Create or repair an adapter so a read never has to be worked out again. Use it after you have found, with find/query_dom, the CSS selectors for a repeated list the user will want again. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        spec: { type: 'object', description: 'The full adapter spec.' },
+      },
+      required: ['spec'],
+    },
+  },
 ];
 
 const PAGE_TOOLS = new Set([
@@ -352,7 +386,8 @@ const BULKY_TOOLS = new Set(['read_page', 'get_page_text', 'read_section', 'extr
 // model that reaches for read_page on a large site immediately runs out of room.
 const CORE_TOOL_NAMES = new Set([
   'navigate', 'find', 'read_section', 'extract_links', 'click', 'type_text', 'scroll', 'read_page',
-  'search_knowledge', 'save_to_knowledge', 'query_dom', 'fetch_api', 'download_file', 'spawn_agent', 'customize_page', 'extract_artifact', 'zen_mode', 'open_canvas'
+  'search_knowledge', 'save_to_knowledge', 'query_dom', 'fetch_api', 'download_file', 'spawn_agent', 'customize_page', 'extract_artifact', 'zen_mode', 'open_canvas',
+  'list_adapters', 'run_adapter'
 ]);
 
 export function toolsFor({ compact = false, hasKnowledge = false } = {}) {
@@ -631,6 +666,35 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
       const url = `data:${mimeType};base64,${base64Content}`;
       await chrome.downloads.download({ url: url, filename: input.filename, saveAs: false });
       return { text: `Successfully triggered download for "${input.filename}".` };
+    }
+
+    case 'list_adapters': {
+      const store = adapters.createChromeStore();
+      return { text: adapters.formatList(await adapters.listAdapters(store), await adapters.readHealth(store)) };
+    }
+
+    case 'run_adapter': {
+      const store = adapters.createChromeStore();
+      const spec = await adapters.getAdapter(store, String(input.id || ''));
+      if (!spec) throw new Error(`No adapter named "${input.id}". Call list_adapters to see what is installed.`);
+      checkUrlAllowed(ctx.scope, spec.source.url);
+      const driver = adapters.createChromeDriver({
+        onTabOpened: async (tabId) => {
+          admitTab(ctx.scope, tabId);
+          await ctx.onTabOpened?.(tabId);
+        },
+      });
+      const result = await adapters.runAdapter(spec, driver, { store });
+      const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
+      return { text: adapters.formatRun(result, limit) };
+    }
+
+    case 'save_adapter': {
+      const saved = await adapters.saveAdapter(adapters.createChromeStore(), input.spec);
+      if (!saved.ok) throw new Error(`Adapter refused:\n- ${saved.errors.join('\n- ')}`);
+      return {
+        text: `${saved.replaced ? 'Replaced' : 'Saved'} adapter "${saved.spec.id}" v${saved.spec.version}. Now call run_adapter to prove it works.`,
+      };
     }
 
     case 'wait': {

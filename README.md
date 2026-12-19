@@ -9,7 +9,7 @@ AI agents that live in your Chrome side panel and **do things in your browser**:
 | **On your device — no key, works offline** | **Chrome built-in AI (Gemini Nano)** · **WebLLM on WebGPU** (Qwen, Llama, Phi, Gemma) |
 | **Cloud API — needs a key** | Anthropic (Claude Sonnet 5 / Opus 5 / Haiku 4.5) · Google (Gemini) · OpenAI (GPT-4o / 4.1) · any OpenAI-compatible endpoint (Ollama, OpenRouter, Groq, LM Studio, vLLM) |
 
-No build step, no server, no telemetry. Keys stay in `chrome.storage.local` and requests go **directly** from your browser to the provider you chose — or never leave your machine at all.
+No server, no telemetry, and nothing to build to use it (the compiled output is committed). Keys stay in `chrome.storage.local` and requests go **directly** from your browser to the provider you chose — or never leave your machine at all.
 
 ## Install
 
@@ -36,6 +36,32 @@ Runs Qwen 3, Llama 3.2, Phi 3.5, or Gemma 2 locally via WebGPU. Chrome extension
 Then reload the extension and pick *"Local open-source model (WebLLM + WebGPU)"*. The model weights (1.5–6 GB depending on choice) download on first use and are cached by the browser; after that it is fully offline.
 
 **Be realistic about small models.** A 1.7B model on your laptop is not Claude. It handles short, concrete tasks ("read this page and summarize it", "find the price on this page") but drifts on long multi-step browsing. To compensate, on-device models get a **reduced 7-tool set** and a **strict JSON protocol** instead of native tool calling, which is far more reliable for them. Bigger local models do better if your GPU can hold them. Neither on-device engine can see screenshots, so the agent relies on page text.
+
+## Adapters — read a site once, then never pay for it again
+
+Driving a page click by click costs a model call per step. An **adapter** removes the model from the loop: it is a small JSON description of how to read one thing from one site (which page, which elements, which fields) plus a **contract** its output must meet. Running one opens a background tab in your own signed-in session, extracts, checks the contract, closes the tab, and returns clean items — zero model calls.
+
+- `list_adapters` — what is installed, and whether each one is currently working.
+- `run_adapter` — run one and get its items.
+- `save_adapter` — the agent writes a new adapter, or repairs a broken one, after working out the selectors once.
+
+When a site changes, the contract fails loudly instead of returning wrong data, and the agent is told to repair the adapter. Adapters are data, not code: read-only, https-only, confined to their own site, and validated before they are stored.
+
+Built in: `youtube.subscriptions` and `x.following`. **Their selectors have not yet been verified against the live sites** — expect the first run to need a repair.
+
+### Working on the adapter runtime
+
+The runtime is TypeScript in `src/adapters/`, compiled to `dist/adapters/` (committed, so loading the extension needs no build).
+
+```bash
+npm install
+```
+
+```bash
+npm test
+```
+
+`npm test` rebuilds and runs the unit tests. Commit the regenerated `dist/` with any change to `src/`.
 
 ## What it does
 
