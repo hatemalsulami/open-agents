@@ -79,3 +79,36 @@ fork.
 | `panel/` | The side panel: Feed, Agent, Settings. |
 | `ui/` | Shared strings (Arabic and English) and icons. |
 | `sidepanel/` | The classic panel. Frozen: no new work. |
+
+## Status
+
+Last updated 2026-12-19. All work is on the branch `claude/gallant-bardeen-47o5r2`; `main` does not have it yet.
+
+Step 1 (Agents) is in progress.
+
+Proven on live sites:
+- The YouTube and X sources read in a quiet background tab in 4 to 6 seconds (40 videos, 13 posts), three runs in a row.
+- Claude Code, on a subscription, drives the browser from a terminal and from the panel's Agent tab.
+
+Still to prove before step 1 is done:
+1. Asked about subscriptions, does Claude Code call the learned source first, or read the page?
+2. Two agents at once through Claude Code. They share one tab context today.
+3. Claude Code said it had shell and file access when started from the panel. It is started with its own tools off, so check whether that is true.
+
+Known faults, in the order to fix them:
+1. Two browsers with the connector switch on share one service and each looks disconnected. The service should accept one browser and say so.
+2. A signed-out site waits about 30 seconds and then reports "not signed in, or the layout changed". It should say "signed out" at once.
+3. YouTube results have no thumbnails when read in a hidden tab (off-screen images never load).
+4. Tasks through Claude Code are not paused for approval, and the service is started by hand.
+5. X returns about a screenful, and its text arrives machine-translated.
+
+Step 2 (Build) has a first draft of the app runtime in `docs/drafts/app-runtime.patch`. It is unwired and does not build as is; treat it as notes.
+
+## How we work
+
+- Build and unit-test in the repository (`npm test`). There is no linter.
+- Live checks run in a separate test Chrome on the author's Mac: its own profile at `~/.openagent/test-chrome`, a local control port (9333), OpenAgent loaded unpacked, signed in to the test sites only, Chrome sync off. The author starts that window; it is closed when not testing.
+- An inspection connection keeps a hidden tab awake, so never judge hidden-tab behaviour through one. Run the extension's own code and read its result.
+- Starting an agent run is the author's action. Reading pages and running sources can be automated.
+- A site's signed-in web session is never used as a model API. Subscriptions are used only through the vendor's own app, by way of the connector.
+- Hidden tabs get no animation frames. The page driver replaces them with a timer as the page starts loading (`src/adapters/chrome-driver.ts`).
