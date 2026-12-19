@@ -10,6 +10,8 @@ import {
   getAdapter,
   listAdapters,
   readHealth,
+  readLastRuns,
+  saveLastRun,
   removeAdapter,
   runAdapter,
   saveAdapter,
@@ -229,4 +231,26 @@ test('runAdapter retries once when the page did not render, then succeeds', asyn
   const result = await runAdapter(spec, driver);
   assert.equal(result.ok, true);
   assert.equal(calls, 2);
+});
+
+test('checkContract strips tracking parameters from url fields only', () => {
+  const raw = goodItems(3).map((item, i) => ({ ...item, url: `https://www.example.com/p/${i}?v=1&pp=abc&utm_source=x`, note: 'see ?pp=1' }));
+  const report = checkContract(raw, validSpec().contract);
+  assert.equal(report.items[0].url, 'https://www.example.com/p/0?v=1');
+  assert.equal(report.items[0].note, 'see ?pp=1');
+});
+
+test('last results survive a failed run and record why it failed', async () => {
+  const store = memoryStore();
+  const spec = validateSpec(validSpec()).spec;
+  const ok = await runAdapter(spec, fakeDriver({ url: spec.source.url, ready: true, itemCount: 3, items: goodItems(3) }));
+  await saveLastRun(store, ok);
+  const failed = await runAdapter(spec, fakeDriver({ url: spec.source.url, ready: true, itemCount: 0, items: [] }));
+  const kept = await saveLastRun(store, failed);
+  assert.equal(kept.items.length, 3);
+  assert.equal(kept.fetchedAt, ok.fetchedAt);
+  assert.equal(kept.failure.stage, 'contract');
+
+  await saveLastRun(store, ok);
+  assert.equal((await readLastRuns(store))['example.posts'].failure, undefined);
 });

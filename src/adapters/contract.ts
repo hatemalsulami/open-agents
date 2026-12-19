@@ -31,6 +31,21 @@ function checkField(name: string, value: string | null | undefined, rule: FieldR
   return null;
 }
 
+const TRACKING_PARAMS = /^(utm_\w+|pp|si|feature|ref_src|ref_url)$/;
+
+/** Drops tracking parameters so links are short, stable and comparable. */
+export function cleanUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    for (const key of [...url.searchParams.keys()]) {
+      if (TRACKING_PARAMS.test(key)) url.searchParams.delete(key);
+    }
+    return url.href;
+  } catch {
+    return value;
+  }
+}
+
 /** Splits raw items into valid ones and reasons, then judges the run as a whole. */
 export function checkContract(raw: Array<Record<string, string | null>>, contract: Contract): ContractReport {
   const items: Item[] = [];
@@ -48,7 +63,8 @@ export function checkContract(raw: Array<Record<string, string | null>>, contrac
     }
     const clean: Item = {};
     for (const [key, value] of Object.entries(candidate)) {
-      if (typeof value === 'string' && value !== '') clean[key] = value;
+      if (typeof value !== 'string' || value === '') continue;
+      clean[key] = contract.fields[key]?.type === 'url' ? cleanUrl(value) : value;
     }
     items.push(clean);
   }

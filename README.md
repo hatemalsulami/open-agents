@@ -41,6 +41,10 @@ Then reload the extension and pick *"Local open-source model (WebLLM + WebGPU)"*
 
 Driving a page click by click costs a model call per step. An **adapter** removes the model from the loop: it is a small JSON description of how to read one thing from one site (which page, which elements, which fields) plus a **contract** its output must meet. Running one opens a background tab in your own signed-in session, extracts, checks the contract, closes the tab, and returns clean items — zero model calls.
 
+The **Feed** tab is the home screen of the side panel: it lists every adapter with its health, runs them with one button, and shows the items they return. It needs no AI provider at all. A broken adapter offers a one-click hand-off to the agent with a ready-made repair task.
+
+The agent has three tools for the same runtime:
+
 - `list_adapters` — what is installed, and whether each one is currently working.
 - `run_adapter` — run one and get its items.
 - `save_adapter` — the agent writes a new adapter, or repairs a broken one, after working out the selectors once.
@@ -84,7 +88,7 @@ Replies appear word by word as the model writes them, with a live caret, instead
 The status bar shows the **estimated money** spent, not just token counts — in USD or SAR. Set **"Stop an agent after spending"** in Settings and an agent halts the moment its estimated spend reaches your limit and tells you why, rather than quietly burning credit. Costs also appear on every board card and in history. Estimates use public list prices and are marked with ≈; on-device models are always free.
 
 ### The interface
-A labelled tab bar (**Agents · Board · Routines · Knowledge**) with a hand-drawn SVG icon set — no emoji anywhere, so the UI renders identically on every OS and every icon inherits its button's color in light and dark themes. The header keeps the model badge, a voice toggle, a one-tap language switch, and buttons for provider setup and the **full dashboard** (the options page, also reachable from inside the setup card). The starting screen offers four example tasks you can click to load into the composer.
+Two top tabs — **Feed** and **Agent** — with Board, Routines, Knowledge, the canvas and settings under a **More** menu, and a hand-drawn SVG icon set — no emoji anywhere, so the UI renders identically on every OS and every icon inherits its button's color in light and dark themes. The header keeps the model badge, a voice toggle, a one-tap language switch, and buttons for provider setup and the **full dashboard** (the options page, also reachable from inside the setup card). The starting screen offers four example tasks you can click to load into the composer.
 
 ### Precise input mode — makes Google Sheets, Docs & Notion actually work
 Apps like Google Docs/Sheets/Slides, Notion and Figma ignore ordinary automated clicks (they check `event.isTrusted`). Precise input mode sends **real hardware-level input** through the Chrome DevTools Protocol, so the agent can genuinely edit them — the capability that lets Claude in Chrome fill spreadsheets. It is **automatic**: on by default only for the specific apps that need it, off everywhere else, so most browsing never triggers it. On those sites Chrome shows a *"started debugging this browser"* banner while the agent works — that is expected and safe, and clicking **Cancel** on it stops the agent immediately. Every debugging session is dropped the moment work finishes. Switch it to always-on or fully off in Settings. Password fields stay blocked in this mode too.
