@@ -18,6 +18,10 @@ export const DEFAULT_PORT = 8791;
 const NOT_OFFERED = new Set(['spawn_agent', 'open_canvas', 'zen_mode', 'extract_artifact']);
 const tools = TOOL_DEFINITIONS.filter((tool) => !NOT_OFFERED.has(tool.name));
 
+// Every agent's context, whether or not it has a run going: an agent keeps
+// its tab between messages, and no other agent may be started on it.
+const allContexts = new Set();
+
 /**
  * Where one agent works: the tab it is on, and who it belongs to. Every agent
  * gets its own, so two working at once never steer the same tab.
@@ -33,7 +37,13 @@ export function createRunContext({ owner = null, onTabOpened = async () => {} } 
     limits: { pageChars: 16000 },
     cdpMode: 'off',
   };
+  allContexts.add(context);
   return context;
+}
+
+/** For an agent that is gone for good (its session was closed). */
+export function dropRunContext(context) {
+  allContexts.delete(context);
 }
 
 // An agent app the user types in directly (a terminal) has no run of its own.
@@ -103,24 +113,38 @@ async function post(port, path, body, timeoutMs) {
  * the tab the user is looking at, unless another agent is already working
  * there: then it opens a tab of its own.
  */
-async function ensureTab(ctx) {
+async function ensureTab(ctx, preferredTabId) {
   if (ctx.tabId != null) {
     try {
       await chrome.tabs.get(ctx.tabId);
-      return;
+      return null;
     } catch {
       ctx.tabId = null;
     }
   }
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  const taken = [shared, ...runContexts.values()].some((other) => other !== ctx && other.tabId === tab?.id);
+  const tab =
+    (preferredTabId != null && (await chrome.tabs.get(preferredTabId).catch(() => null))) ||
+    (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const taken = [shared, ...allContexts].some((other) => other !== ctx && other.tabId === tab?.id);
   if (tab?.id != null && !taken) {
     ctx.tabId = tab.id;
-    return;
+    return null;
   }
   const opened = await chrome.tabs.create({ url: 'about:blank', active: false });
   ctx.tabId = opened.id;
   await ctx.onTabOpened(opened.id);
+  return tab ?? null; // the tab the user is looking at, which this agent was kept out of
+}
+
+/**
+ * Gives an agent its tab before its task starts, so the task can say where
+ * the agent is. `userTabId` is the tab the user was looking at when they sent
+ * the task. Returns the agent's tab id, and that user's tab when another
+ * agent already had it and this one was given a tab of its own.
+ */
+export async function settleRunContext(ctx, userTabId) {
+  const keptOutOf = await ensureTab(ctx, userTabId);
+  return { tabId: ctx.tabId, keptOutOf };
 }
 
 async function run(call) {

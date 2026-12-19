@@ -10,7 +10,7 @@ import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
-import { createRunContext, setApprovalGate, startConnector } from './connector.js';
+import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode } from './harness.js';
 import {
@@ -103,12 +103,22 @@ setApprovalGate(
 );
 
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text) {
+async function runHarnessTask(session, text, userTabId) {
   setStatus(session, 'running');
   // The agent keeps its tab from one message to the next, and never shares it.
   session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
+  // Telling the agent where it is saves it a wasted step, and tells it what
+  // "this page" means when it was given a tab of its own.
+  const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
+  const situated =
+    `${text}\n\n[Browser context: ${await describeStartingTab(tabId)}` +
+    (keptOutOf?.url && keptOutOf.url !== 'about:blank'
+      ? `. The user is looking at "${(keptOutOf.title || '').slice(0, 80)}" at ${keptOutOf.url}, where another agent is already working, ` +
+        'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
+      : '') +
+    ']';
   const run = runWithClaudeCode({
-    prompt: text,
+    prompt: situated,
     resume: session.harnessConversation,
     context: session.connectorContext,
     onEvent: (event) => {
@@ -172,7 +182,7 @@ async function runTask(session, text, { tabId, notifyOnDone = false, mentions = 
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text);
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId);
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -470,6 +480,7 @@ chrome.runtime.onConnect.addListener((port) => {
         if (!session) break;
         session.run?.stop();
         session.approvalResolver?.(false);
+        if (session.connectorContext) dropRunContext(session.connectorContext);
         if (msg.closeTabs && session.groupId != null) {
           const tabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
           await chrome.tabs.remove(tabs.map((t) => t.id)).catch(() => {});
