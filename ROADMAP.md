@@ -62,6 +62,7 @@ fork.
 | `src/apps/` → `dist/apps/` | Apps, permission broker, in-app library (step 2). |
 | `background/` | The agent, its tools, sessions, routines. |
 | `providers/` | Model connections. |
+| `connector/`, `src/connector/` | Lets agent apps on this computer (Claude Code, Gemini CLI) use the browser. |
 | `panel/` | The side panel: Feed, Agent, Settings. |
 | `ui/` | Shared strings (Arabic and English) and icons. |
 | `sidepanel/` | The classic panel. Frozen: no new work. |

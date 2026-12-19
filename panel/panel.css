@@ -332,6 +332,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .setup-status.ok { color: var(--accent); }
 .setup-status.err { color: var(--alert); }
 
+.note { color: var(--muted); margin-block-end: 10px; max-inline-size: 46ch; }
+.switch { display: flex; align-items: center; gap: 8px; margin-block-end: 8px; font-weight: 500; cursor: pointer; }
+.switch input { inline-size: 16px; block-size: 16px; accent-color: var(--accent); }
+#connector-status.on { color: var(--accent); }
+.command { margin-block-end: 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--step--1); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .segmented button { padding: 7px 16px; background: none; border: none; }
 .segmented button + button { border-inline-start: 1px solid var(--line); }

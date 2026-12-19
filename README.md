@@ -130,11 +130,34 @@ Agent runs cost real money, so the extension actively manages context: old scree
 
 Page reads are capped to a character budget derived from the model's context window (1,500 for Gemini Nano, 16,000 for cloud models), and a result that still overruns is truncated with a pointer to `find`. On-device models get a reduced 8-tool set that leads with the targeted lookups, because a small model that reaches for `read_page` on YouTube exhausts its window in one call.
 
+## Connector — use Claude Code or Gemini CLI as the agent
+
+Agent apps on your computer can drive this browser through OpenAgent. The app keeps its own sign-in (including a Claude or Google subscription); OpenAgent supplies the browser tools: read a page, click, type, work across tabs, run an adapter.
+
+```
+agent app  ⇄  connector/server.mjs (stdio)  ⇄  OpenAgent extension (127.0.0.1 only)
+```
+
+1. In the side panel, open **Settings** and turn on **Let Claude Code and Gemini CLI use this browser**.
+2. Once, in a terminal, from this folder (needs Node 18+):
+
+   ```bash
+   claude mcp add openagent -- node "$(pwd)/connector/server.mjs"
+   ```
+
+   ```bash
+   gemini mcp add openagent node "$(pwd)/connector/server.mjs"
+   ```
+
+3. Start the app and ask for something in your browser.
+
+The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` and the same port in storage to change it). It refuses any request that does not come from a browser extension. It is off until you turn it on, and one connector runs at a time.
+
 ## Can I use my Claude Pro / Max subscription?
 
-**No — and no extension can.** Anthropic subscriptions authenticate claude.ai and Claude Code only; third-party applications must use an **API key** from the [Anthropic Console](https://console.anthropic.com/settings/keys), which is billed separately from a Pro/Max plan. Any tool claiming to spend your subscription is reusing your browser session credentials, which risks your account. The same applies to ChatGPT Plus and Gemini Advanced.
+**Not from the website session, and not as an API key.** Anthropic subscriptions sign in to Anthropic's own apps; OpenAgent's built-in agent needs an **API key** from the [Anthropic Console](https://console.anthropic.com/settings/keys), billed separately. Any tool that spends your subscription by reusing your browser session risks your account. The same applies to ChatGPT Plus and Gemini Advanced.
 
-If cost is the concern: **Gemini 2.5 Flash** has a free tier that comfortably runs this extension, and **Ollama is free forever** on your own machine.
+What does work is the **Connector** above: an app that is itself signed in with your subscription, such as Claude Code, uses OpenAgent's browser tools. Check that app's own usage terms and limits.
 
 ## Safety model
 

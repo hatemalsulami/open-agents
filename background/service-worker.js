@@ -10,12 +10,14 @@ import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
+import { startConnector } from './connector.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
   scheduleRoutine, rescheduleAll, routineIdFromAlarm,
 } from './routines.js';
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+startConnector();
 
 /** @type {Map<string, Session>} */
 const sessions = new Map();

@@ -73,6 +73,21 @@
     </section>
 
     <section class="group">
+      <h2 data-i18n="connector.title"></h2>
+      <p class="note" data-i18n="connector.intro"></p>
+      <label class="switch">
+        <input type="checkbox" id="connector-enabled" />
+        <span data-i18n="connector.enable"></span>
+      </label>
+      <p id="connector-status" class="note" role="status"></p>
+      <div id="connector-setup" hidden>
+        <p class="note" data-i18n="connector.setup"></p>
+        <pre class="command" dir="ltr">claude mcp add openagent -- node "$(pwd)/connector/server.mjs"</pre>
+        <pre class="command" dir="ltr">gemini mcp add openagent node "$(pwd)/connector/server.mjs"</pre>
+      </div>
+    </section>
+
+    <section class="group">
       <h2 data-i18n="settings.language"></h2>
       <div class="segmented" id="language">
         <button data-lang="ar">العربية</button>

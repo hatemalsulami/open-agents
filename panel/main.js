@@ -3,7 +3,7 @@
 // rendering; this file only connects them.
 
 import { applyIcons } from '../ui/icons.js';
-import { applyLanguage, getLanguage } from '../ui/i18n.js';
+import { applyLanguage, getLanguage, t } from '../ui/i18n.js';
 import { createSetupForm, loadConfig } from '../ui/setup.js';
 import { createAgentView } from './agent-view.js';
 import { createFeedView } from './feed-view.js';
@@ -19,7 +19,10 @@ function showView(name) {
     else control.removeAttribute('aria-current');
   }
   if (name === 'feed') feed.refresh();
-  if (name === 'settings') setupForm.load();
+  if (name === 'settings') {
+    setupForm.load();
+    renderConnector();
+  }
 }
 
 const agent = createAgentView({ onOpenSettings: () => showView('settings') });
@@ -57,6 +60,7 @@ async function applyStoredLanguage() {
   }
   agent.refresh();
   feed.refresh();
+  renderConnector();
 }
 
 for (const button of document.querySelectorAll('#language [data-lang]')) {
@@ -77,6 +81,30 @@ chrome.storage.onChanged.addListener((changes) => {
   } else {
     agent.refresh();
   }
+});
+
+// -------------------------------------------------------------- connector
+
+// Lets Claude Code or Gemini CLI on this computer use the browser. The switch
+// only records the choice; background/connector.js does the work.
+async function renderConnector() {
+  const stored = await chrome.storage.local.get(['connector', 'connectorStatus']);
+  const enabled = stored.connector?.enabled === true;
+  const connected = enabled && stored.connectorStatus?.connected === true;
+  $('connector-enabled').checked = enabled;
+  $('connector-setup').hidden = !enabled || connected;
+  const status = $('connector-status');
+  status.textContent = !enabled ? '' : t(connected ? 'connector.connected' : 'connector.waiting');
+  status.classList.toggle('on', connected);
+}
+
+$('connector-enabled').addEventListener('change', async (event) => {
+  const { connector } = await chrome.storage.local.get('connector');
+  await chrome.storage.local.set({ connector: { ...(connector || {}), enabled: event.target.checked } });
+});
+
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.connector || changes.connectorStatus) renderConnector();
 });
 
 // --------------------------------------------------------------- settings
