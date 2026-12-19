@@ -2,70 +2,69 @@
 
 ## Goal
 
-An open-source agentic layer for the browser, where the web is your operating
-system: agents do your tasks in it, you reshape any site, and you build and
-share your own mini apps on top of the sites you already use.
+The browser is the operating system, and the sites you are signed in to are
+its data. OpenAgent lets a person **create a new app on the fly, inside
+Chrome, on top of those sites**: describe it, get a working page, keep it, use
+it whenever you like, change it by asking, and share it.
 
-## Three pillars, one engine
+Think of what Replit does for building an app from a prompt, but the app
+lives in your browser and is built from your own accounts instead of from a
+server and a database.
 
-| Pillar | What the user does |
-|---|---|
-| **Agents** | Hands over a task; several agents work across tabs. |
-| **Customize** | Changes how any site looks and behaves. |
-| **Build** | Makes a mini app from their own accounts, then shares or forks it. |
+An app is a page of your own. It can combine several sites into one view, be
+interacted with, be changed at any time, and stay up to date. A page that
+puts YouTube and X side by side is one example of such an app. It is not the
+product. The product is being able to build that, or anything like it,
+yourself.
 
-The shared engine: every site the system learns to read or act on becomes a
-reusable piece (an *adapter*). An agent uses it to do a task without re-reading
-the page, a customization hooks onto it, and an app is built from it.
+## What everything else is for
 
-## Two front doors
+- **Sources** (adapters) are how an app reads a site: learned once, reused
+  with no model call. They are the parts apps are built from.
+- **The agent** is how an app gets built and changed: it writes the page,
+  learns a new site when the app needs one, and repairs what breaks. Doing
+  one-off tasks in the browser is a side benefit, not the goal.
+- **The connector** lets the agent be Claude Code, Gemini CLI or any harness
+  that speaks the Model Context Protocol, on the user's own subscription.
+  Rule: a new capability is not finished until it is reachable through the
+  connector as a tool, so that an agent app can build apps too.
+- **The panel** is where a person asks for an app and finds the ones they
+  have.
 
-Everything the platform can do is offered two ways, from the same engine:
-
-- **The panel**, for people: Feed, Agent, Settings.
-- **The connector**, for agent apps: Claude Code, Gemini CLI or any harness
-  that speaks the Model Context Protocol gets the browser's tools, signed in
-  as the user, and keeps its own sign-in and subscription.
-
-Rule: a new capability is not finished until it is reachable through the
-connector as a tool. That is what lets other harnesses build on the platform.
-
-## Where open source wins
-
-- **Cost and speed on repeated work.** A learned site is reused with no model
-  call. Measured as tokens per repeated task.
-- **Any model and any harness**, including local models and other agent apps.
-- **Extensible by users**: sources, apps and tools.
-- **Data stays in the browser.**
+Work that does not move a person closer to building their own app waits.
 
 ## Sequence
 
 One step at a time. Each step ends with a test in a real signed-in browser.
 
-1. **Agents.** A capable model connected, through an API key or through the
-   connector; several agents side by side in the panel; the agent reaches for
-   learned sources before reading a page.
-   *Done when* a real multi-step task finishes on live sites, and a repeated
-   read costs no model calls.
-2. **Build.** Apps as full pages in a sandbox that can read only the sources
-   they declare; the agent writes an app from a prompt, from the panel or from
-   a connected harness; export and import as one file.
+1. **An app runs.** The app runtime is wired in: an app is a full page in a
+   sandbox that can read only the sources it declares. One app ships built
+   in, made by hand, to prove the runtime.
+   *Done when* that app opens as its own tab, shows live data from two sites,
+   and can be refreshed.
+2. **An app is built by asking.** From the panel or a connected harness, a
+   prompt produces a new app, and a second prompt changes it. The change
+   stays.
    *Done when* a prompt produces a working app without a developer.
-3. **Customize.** Site changes made by prompt and saved as shareable pieces.
-4. **Community.** Share and fork through files and GitHub, with an app's
-   permissions shown before install.
-5. **Browser.** Only when the extension blocks us: the store rejects shared
-   apps, apps must run with the browser closed, or we need network access an
-   extension cannot get.
+3. **An app can use any site.** When an app needs a site nobody has taught
+   yet, the agent learns it and the app uses it.
+4. **Apps are shared.** Export and import as one file, fork someone else's,
+   with an app's permissions shown before install.
+5. **Beyond the extension.** Only when the extension blocks us: the store
+   rejects shared apps, apps must run with the browser closed, or we need
+   network access an extension cannot get.
 
-## First target
+## Decided for now
 
-Ten people other than the author still using it after 30 days.
+- Interacting with an app means inside its own page: filter, sort, open,
+  mark. Apps do not act on the sites themselves (like, post, buy) yet;
+  sources are read-only.
+- Data stays in the browser.
 
 ## Not now
 
 A hosted platform, mobile, a marketplace we run, re-hosting video, a Chromium
-fork.
+fork, polishing individual sources beyond what an app needs.
 
 ## Code map
 
@@ -82,32 +81,18 @@ fork.
 
 ## Status
 
-Last updated 2026-12-20. All work is on the branch `claude/beautiful-goodall-1anp17` (it continues `claude/gallant-bardeen-47o5r2`); `main` does not have it yet.
+Last updated 2026-12-20. All work is on the branch `claude/beautiful-goodall-1anp17`; `main` does not have it yet.
 
-Step 1 (Agents) is in progress.
+The goal above was restated on 2026-12-20: the app a person builds is the product, and agent work serves it. Step 1 (An app runs) is next and not started.
 
-Proven on live sites, in hidden tabs, through the extension's own code (2026-12-20):
-- YouTube: 40 videos in about 5 seconds, every one with a thumbnail built from the video address (the hidden page supplies none).
-- X: 40 posts, each counted once, in their original language, in about 22 seconds. Chrome slows timers in hidden tabs to about one a second, so each scroll step costs about two seconds; fewer posts is proportionally faster.
-- Claude Code, on a subscription, drives the browser from a terminal and from the panel's Agent tab.
+What exists to build on:
+- **Sources.** YouTube and X read in hidden tabs through the extension's own code, proven live: 40 videos in about 5 seconds with thumbnails; 40 X posts in their original language in about 22 seconds. A signed-out site is reported at once (signs read from the live sites; a live signed-out run has not been done).
+- **The agent, as Claude Code.** Drives the browser from a terminal and from the panel on a subscription, with the browser tools and none of its own (confirmed live). Several agents can run at once, each in its own tab, and each is told where it starts (run end to end with a stand-in; one real run from the panel looked right). Calls wait for approval when the user chose that. One browser is driven at a time.
+- **The connector service** can start at sign-in with `npm run connector:install` (not yet run on a Mac).
+- **The app runtime** has a first draft in `docs/drafts/app-runtime.patch`: a manifest, a permission broker, a registry and the small library an app gets. It is unwired and does not build as is; treat it as notes for step 1.
+- **The Feed tab** shows the two sources in a fixed layout inside the panel. It is the closest thing to an app today and is what the first built-in app replaces.
 
-Still to prove before step 1 is done. Each needs an agent run, which is the author's action:
-1. **A real multi-step task finishes on live sites.** This is step 1's own "done when", and it has not been run.
-2. Asked about subscriptions, does Claude Code call the learned source first, or read the page? Read it off the panel: the first step should be `list_adapters` or `run_adapter`, not `read_page`.
-3. Claude Code said it had shell and file access when started from the panel. It is started with `--tools ""`, which its own help (2.1.191) describes as "disable all tools". The connector prints, at the start of each run, the tools Claude Code itself reports; the next run settles it.
-
-Fixed and run end to end in a test Chromium against the real connector (nothing more to prove):
-- Two agents at once through Claude Code. Each run now has its own tab context: the service names each run, and the extension keeps a tab per session. With a stand-in for Claude Code, two agents told to open different pages each read their own; before the fix both read the same one.
-- One browser at a time: a second browser is told "another browser is already connected" and takes over when the first switches off.
-- Calls through Claude Code wait for approval when "Ask me before every action" is chosen.
-
-Fixed, with something left to prove:
-- "Signed out" at once. The signs were read from the live sites. *To prove:* sign out of one test site and refresh its source.
-- `npm run connector:install` makes the service start at sign-in. The file it writes is unit-tested; *installing it on a Mac has not been run.*
-
-Not addressed by anything above: the first target has no path to it yet (who the ten people are, how they install an unpacked extension and a Node service, how use after 30 days would be known).
-
-Step 2 (Build) has a first draft of the app runtime in `docs/drafts/app-runtime.patch`. It is unwired and does not build as is; treat it as notes.
+Left open from the earlier plan, to pick up only if an app needs it: whether Claude Code reaches for a learned source before reading a page; a real multi-step task on live sites.
 
 ## How we work
 
