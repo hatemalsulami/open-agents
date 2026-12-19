@@ -34,6 +34,7 @@ export function createAgentView({ onOpenSettings }) {
     approvalArgs: $('approval-args'),
     model: $('model'),
     newChat: $('new-chat'),
+    sessions: $('sessions'),
   };
 
   let port = null;
@@ -68,8 +69,9 @@ export function createAgentView({ onOpenSettings }) {
     switch (msg.type) {
       case 'sessions': {
         sessions = msg.sessions;
-        // One conversation is shown at a time: the most recent one.
+        // Agents run side by side; the newest is shown unless you pick another.
         if (!sessions.find((s) => s.id === activeId)) activeId = sessions.at(-1)?.id || null;
+        renderSessions();
         renderStatus();
         if (activeId && !snapshots.has(activeId)) post({ type: 'get_session', sessionId: activeId });
         break;
@@ -80,6 +82,7 @@ export function createAgentView({ onOpenSettings }) {
         usageBySession.set(session.id, session.usage);
         if (focus) activeId = session.id;
         if (session.id === activeId) renderTranscript();
+        renderSessions();
         break;
       }
       case 'event': {
@@ -109,6 +112,37 @@ export function createAgentView({ onOpenSettings }) {
 
   const activeSession = () => sessions.find((s) => s.id === activeId);
   const scrollToEnd = () => { ui.transcript.scrollTop = ui.transcript.scrollHeight; };
+
+  function selectSession(id) {
+    activeId = id;
+    renderSessions();
+    if (snapshots.has(id)) renderTranscript();
+    else post({ type: 'get_session', sessionId: id });
+    renderStatus();
+  }
+
+  function renderSessions() {
+    ui.sessions.hidden = sessions.length < 2;
+    ui.sessions.replaceChildren(
+      ...sessions.map((session) => {
+        const chip = el('button', 'session');
+        chip.setAttribute('aria-current', String(session.id === activeId));
+        chip.title = session.title;
+        chip.append(el('span', `dot ${session.status}`), el('span', 'name', session.title));
+        const close = el('span', 'close');
+        close.title = t('agent.closeChat');
+        close.appendChild(icon('x', { size: 11 }));
+        close.addEventListener('click', (event) => {
+          event.stopPropagation();
+          post({ type: 'close_session', sessionId: session.id, closeTabs: false });
+          snapshots.delete(session.id);
+        });
+        chip.appendChild(close);
+        chip.addEventListener('click', () => selectSession(session.id));
+        return chip;
+      })
+    );
+  }
 
   function renderStatus(statusEvent) {
     const session = activeSession();

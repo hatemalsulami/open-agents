@@ -2,6 +2,8 @@
 
 AI agents that live in your Chrome side panel and **do things in your browser**: read pages, click, type, fill forms, take screenshots, work across tabs, and report back — like Claude in Chrome, but **open source, bring-your-own-model, and multi-agent**.
 
+Where this is going: see [ROADMAP.md](ROADMAP.md).
+
 **No API key required.** It can run a model entirely on your own machine — or use any cloud provider you already pay for.
 
 | Where the model runs | Options |
