@@ -7,7 +7,6 @@ import { createMentionController } from './mentions.js';
 import { createVoice } from './voice.js';
 import { createKnowledgeView } from './knowledge-view.js';
 import { createBoardView } from './board-view.js';
-import { createAdaptersView } from './adapters-view.js';
 import { applyIcons, setIcon, icon, iconButton as makeIconButton } from '../ui/icons.js';
 import { formatCost } from '../providers/pricing.js';
 import { t, applyLanguage, getLanguage, locale } from '../ui/i18n.js';
@@ -761,7 +760,7 @@ $('new-session').addEventListener('click', () => post({ type: 'create_session' }
 
   $('snip-element').addEventListener('click', async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab && !tab.url.startsWith('chrome://')) {
+    if (tab && /^https?:/i.test(tab.url || '')) {
       chrome.scripting.executeScript({
         target: { tabId: tab.id },
         files: ['content/content-script.js']
@@ -777,13 +776,11 @@ $('close-setup').addEventListener('click', () => toggleSetup(false));
 ui.badge.addEventListener('click', () => toggleSetup(true));
 
 // One registry drives tab switching; adding a view means adding a row here.
-// `menu: true` views are reached from the More menu rather than a top tab.
 const VIEWS = {
-  feed: { main: 'feed-view', tab: 'tab-feed', onShow: () => adaptersView.refresh() },
   chat: { main: 'chat-view', tab: 'tab-chat', onShow: null },
-  board: { main: 'board-view', tab: 'tab-board', menu: true, onShow: () => boardView.refresh() },
-  routines: { main: 'routines-view', tab: 'tab-routines', menu: true, onShow: () => post({ type: 'routines_get' }) },
-  knowledge: { main: 'knowledge-view', tab: 'tab-knowledge', menu: true, onShow: () => knowledgeView.refresh() },
+  board: { main: 'board-view', tab: 'tab-board', onShow: () => boardView.refresh() },
+  routines: { main: 'routines-view', tab: 'tab-routines', onShow: () => post({ type: 'routines_get' }) },
+  knowledge: { main: 'knowledge-view', tab: 'tab-knowledge', onShow: () => knowledgeView.refresh() },
 };
 
 function showView(name) {
@@ -794,49 +791,11 @@ function showView(name) {
   const isChat = name === 'chat';
   ui.footer.classList.toggle('hidden', !isChat);
   $('session-bar').classList.toggle('hidden', !isChat);
-  $('more-btn').classList.toggle('active', !!VIEWS[name].menu);
-  toggleMenu(false);
   VIEWS[name].onShow?.();
 }
 for (const [id, view] of Object.entries(VIEWS)) {
   $(view.tab).addEventListener('click', () => showView(id));
 }
-
-// ---------------------------------------------------------------- More menu
-
-function toggleMenu(show) {
-  const menu = $('more-menu');
-  const visible = show ?? menu.classList.contains('hidden');
-  menu.classList.toggle('hidden', !visible);
-  $('more-btn').setAttribute('aria-expanded', String(visible));
-}
-$('more-btn').addEventListener('click', (e) => {
-  e.stopPropagation();
-  toggleMenu();
-});
-document.addEventListener('click', (e) => {
-  if (!$('more-menu').contains(e.target)) toggleMenu(false);
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') toggleMenu(false);
-});
-for (const id of ['open-canvas', 'snip-element', 'open-dashboard']) {
-  $(id).addEventListener('click', () => toggleMenu(false));
-}
-
-// --------------------------------------------------------------------- feed
-
-const adaptersView = createAdaptersView({
-  list: $('feed-list'),
-  refreshAll: $('feed-refresh'),
-  // A broken adapter hands the agent a ready-made repair task.
-  onRepair: (prompt) => {
-    showView('chat');
-    ui.input.value = prompt;
-    autosize();
-    ui.input.focus();
-  },
-});
 
 $('r-type').addEventListener('change', syncRoutineFields);
 $('r-cancel').addEventListener('click', resetRoutineForm);
@@ -888,7 +847,6 @@ async function applyStoredLanguage() {
   if (langButton) langButton.textContent = getLanguage() === 'ar' ? 'EN' : 'ع';
   mentionsCtl.refreshLabels();
   refreshBadge();
-  adaptersView.refresh();
   if (!(snapshots.get(activeId) || []).length) renderTranscript();
   if (!$('routines-view').classList.contains('hidden')) post({ type: 'routines_get' });
   if (!editingRoutineId) $('routine-form-title').textContent = t('routines.formNew');
@@ -923,6 +881,7 @@ window.addEventListener('unhandledrejection', (event) => {
 connect();
 applyStoredLanguage();
 syncRoutineFields();
+ui.input.focus();
 
 // ----------------------------------------------------------- voice input
 

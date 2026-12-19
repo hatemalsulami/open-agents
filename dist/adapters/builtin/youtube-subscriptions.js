@@ -7,7 +7,7 @@ const LINK = ['h3 a[href]', 'a[href*="/watch?v="]', 'a[href*="/shorts/"]'];
 export const youtubeSubscriptions = {
     id: 'youtube.subscriptions',
     version: 2,
-    title: 'YouTube — latest videos from your subscriptions',
+    title: 'YouTube subscriptions',
     site: 'youtube.com',
     kind: 'read',
     source: {

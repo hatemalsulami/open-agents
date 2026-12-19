@@ -1,0 +1,388 @@
+// Agent view: one conversation with the browser agent. All agent state lives
+// in the service worker; this renders the event stream it sends and posts the
+// user's instructions back.
+
+import { renderMarkdown } from '../sidepanel/markdown.js';
+import { createMentionController } from '../sidepanel/mentions.js';
+import { icon } from '../ui/icons.js';
+import { formatCost } from '../providers/pricing.js';
+import { t, locale } from '../ui/i18n.js';
+import { loadConfig } from '../ui/setup.js';
+import { PROVIDER_INFO, configProblem } from '../providers/index.js';
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** @param {{ onOpenSettings: () => void }} deps */
+export function createAgentView({ onOpenSettings }) {
+  const ui = {
+    transcript: $('transcript'),
+    input: $('input'),
+    send: $('send'),
+    stop: $('stop'),
+    status: $('status'),
+    statusText: $('status-text'),
+    usage: $('usage'),
+    approval: $('approval'),
+    approvalQuestion: $('approval-question'),
+    approvalArgs: $('approval-args'),
+    model: $('model'),
+    newChat: $('new-chat'),
+  };
+
+  let port = null;
+  let sessions = [];
+  let activeId = null;
+  let currency = 'USD';
+  let starting = false;
+  const snapshots = new Map(); // sessionId -> events[]
+  const usageBySession = new Map();
+
+  const mentions = createMentionController({
+    textarea: ui.input,
+    chipsEl: $('mention-chips'),
+    overlayEl: $('mention-picker'),
+  });
+
+  // ------------------------------------------------------------------ port
+
+  function connect() {
+    port = chrome.runtime.connect({ name: 'panel' });
+    port.onMessage.addListener(onMessage);
+    port.onDisconnect.addListener(() => { port = null; });
+    port.postMessage({ type: 'hello' });
+  }
+
+  function post(message) {
+    if (!port) connect();
+    port.postMessage(message);
+  }
+
+  function onMessage(msg) {
+    switch (msg.type) {
+      case 'sessions': {
+        sessions = msg.sessions;
+        // One conversation is shown at a time: the most recent one.
+        if (!sessions.find((s) => s.id === activeId)) activeId = sessions.at(-1)?.id || null;
+        renderStatus();
+        if (activeId && !snapshots.has(activeId)) post({ type: 'get_session', sessionId: activeId });
+        break;
+      }
+      case 'session_snapshot': {
+        const { session, focus } = msg;
+        snapshots.set(session.id, session.events);
+        usageBySession.set(session.id, session.usage);
+        if (focus) activeId = session.id;
+        if (session.id === activeId) renderTranscript();
+        break;
+      }
+      case 'event': {
+        const events = snapshots.get(msg.sessionId) || [];
+        events.push(msg.event);
+        snapshots.set(msg.sessionId, events);
+        if (msg.sessionId !== activeId) break;
+        if (msg.event.kind === 'status') renderStatus(msg.event);
+        else appendEvent(msg.event);
+        if (msg.event.kind === 'usage') {
+          usageBySession.set(msg.sessionId, msg.event.usage);
+          renderStatus();
+        }
+        break;
+      }
+      case 'session_lost': {
+        ui.input.value = msg.text;
+        autosize();
+        ui.transcript.appendChild(el('div', 'turn error', t('agent.sessionLost')));
+        scrollToEnd();
+        break;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- rendering
+
+  const activeSession = () => sessions.find((s) => s.id === activeId);
+  const scrollToEnd = () => { ui.transcript.scrollTop = ui.transcript.scrollHeight; };
+
+  function renderStatus(statusEvent) {
+    const session = activeSession();
+    const running = session?.status === 'running' || session?.status === 'waiting';
+    ui.status.hidden = !running;
+    ui.send.disabled = !!running;
+    if (!running) ui.approval.hidden = true;
+    if (statusEvent?.kind === 'status') {
+      ui.statusText.textContent = statusEvent.status === 'planning'
+        ? t('status.planning')
+        : t('status.thinking', statusEvent.step, statusEvent.maxSteps);
+    }
+    const usage = usageBySession.get(activeId);
+    ui.usage.textContent = usage?.costUsd
+      ? `${usage.rateKnown ? '≈' : '~'}${formatCost(usage.costUsd, currency)}`
+      : '';
+    ui.usage.title = usage?.calls
+      ? t('status.usage', usage.calls, usage.input.toLocaleString(locale()), usage.output.toLocaleString(locale()))
+      : '';
+  }
+
+  function renderTranscript() {
+    ui.transcript.replaceChildren();
+    const events = snapshots.get(activeId) || [];
+    if (!events.length) {
+      renderWelcome();
+      return;
+    }
+    for (const event of events) appendEvent(event, false);
+    scrollToEnd();
+  }
+
+  async function renderWelcome() {
+    const problem = configProblem(await loadConfig());
+    if (ui.transcript.children.length > 0) return; // a transcript arrived meanwhile
+
+    const wrap = el('div', 'welcome');
+    if (problem) {
+      wrap.appendChild(el('h1', '', t('empty.connectTitle')));
+      wrap.appendChild(el('p', '', t('empty.connectHint')));
+      const cta = el('button', 'button', t('empty.openSetup'));
+      cta.addEventListener('click', onOpenSettings);
+      wrap.appendChild(cta);
+    } else {
+      wrap.appendChild(el('h1', '', t('empty.taskTitle')));
+      wrap.appendChild(el('p', '', t('agent.welcomeHint')));
+      const starters = el('div', 'starters');
+      for (const key of ['empty.ex1', 'empty.ex2', 'empty.ex3']) {
+        const starter = el('button', 'starter', t(key));
+        // Loaded into the composer rather than sent, so nothing runs by surprise.
+        starter.addEventListener('click', () => {
+          ui.input.value = t(key);
+          autosize();
+          ui.input.focus();
+        });
+        starters.appendChild(starter);
+      }
+      wrap.appendChild(starters);
+    }
+    ui.transcript.appendChild(wrap);
+  }
+
+  function appendEvent(event, follow = true) {
+    ui.transcript.querySelector('.welcome')?.remove();
+    let node = null;
+
+    switch (event.kind) {
+      case 'user':
+        node = el('div', 'turn user', event.text);
+        node.dir = 'auto';
+        break;
+
+      case 'assistant_delta': {
+        // Tokens as they arrive, in a live block that the final answer replaces.
+        let live = ui.transcript.querySelector(`[data-stream="${CSS.escape(event.id)}"]`);
+        if (!live) {
+          live = el('div', 'turn assistant streaming');
+          live.dataset.stream = event.id;
+          live.dir = 'auto';
+          ui.transcript.appendChild(live);
+        }
+        live.textContent += event.text;
+        if (follow) scrollToEnd();
+        return;
+      }
+
+      case 'assistant': {
+        const live = event.streamId
+          ? ui.transcript.querySelector(`[data-stream="${CSS.escape(event.streamId)}"]`)
+          : null;
+        node = live || el('div');
+        node.className = 'turn assistant';
+        node.dir = 'auto';
+        node.replaceChildren(renderMarkdown(event.text));
+        delete node.dataset.stream;
+        if (live) {
+          if (follow) scrollToEnd();
+          return;
+        }
+        break;
+      }
+
+      case 'system':
+        node = el('div', 'turn note', event.text);
+        break;
+
+      case 'error': {
+        node = el('div', 'turn error', event.text);
+        if (event.needsSetup) {
+          const cta = el('button', 'button', t('empty.openSetup'));
+          cta.addEventListener('click', onOpenSettings);
+          node.appendChild(cta);
+        }
+        break;
+      }
+
+      case 'tool':
+        node = renderStep(event);
+        break;
+
+      case 'plan':
+        node = renderPlan(event.steps);
+        break;
+
+      case 'plan_step': {
+        const plans = ui.transcript.querySelectorAll('.plan');
+        const row = plans[plans.length - 1]?.querySelector(`[data-step="${event.index}"]`);
+        if (row) row.className = `plan-step ${event.state}`;
+        return;
+      }
+
+      case 'approval_request':
+        ui.approvalQuestion.textContent = t('approval.question', event.call.name);
+        ui.approvalArgs.textContent = JSON.stringify(event.call.input || {}, null, 2);
+        ui.approval.hidden = false;
+        ui.statusText.textContent = t('status.waitingApproval');
+        return;
+
+      case 'done':
+        ui.approval.hidden = true;
+        if (event.stopped) node = el('div', 'turn note', t('msg.stopped'));
+        break;
+
+      default:
+        return;
+    }
+
+    if (node) ui.transcript.appendChild(node);
+    if (follow) scrollToEnd();
+  }
+
+  function renderPlan(steps) {
+    const plan = el('div', 'plan');
+    steps.forEach((step, index) => {
+      const row = el('div', 'plan-step');
+      row.dataset.step = String(index);
+      row.append(el('span', '', `${index + 1}.`), el('span', '', step));
+      plan.appendChild(row);
+    });
+    return plan;
+  }
+
+  // A tool event arrives twice (running, then its outcome); the second updates in place.
+  function renderStep(event) {
+    const existing = ui.transcript.querySelector(`[data-tool-id="${CSS.escape(event.id)}"]`);
+    const details = existing || el('details', 'step');
+
+    if (!existing) {
+      details.dataset.toolId = event.id;
+      const summary = el('summary');
+      summary.append(el('span', 'mark'), el('span', 'name'), el('span', 'hint'));
+      details.append(summary, el('pre'));
+    }
+
+    const state = event.state === 'running' ? 'is-running' : event.state === 'ok' ? '' : 'is-error';
+    details.className = `step ${state}`.trim();
+    details.querySelector('.name').textContent = event.name;
+    details.querySelector('.hint').textContent =
+      event.summary || String(event.input?.url || event.input?.text || event.input?.id || event.input?.ref || '').slice(0, 60);
+
+    const body = details.querySelector('pre');
+    body.textContent = JSON.stringify(event.input || {}, null, 2);
+    if (event.detail) body.textContent += `\n\n→ ${event.detail}`;
+
+    if (event.imageDataUrl && !details.querySelector('img')) {
+      const img = el('img');
+      img.src = event.imageDataUrl;
+      img.alt = t('agent.screenshotAlt');
+      details.appendChild(img);
+    }
+    return existing ? null : details;
+  }
+
+  // --------------------------------------------------------------- actions
+
+  function autosize() {
+    ui.input.style.height = 'auto';
+    ui.input.style.height = `${Math.min(ui.input.scrollHeight, 130)}px`;
+  }
+
+  async function send() {
+    const text = ui.input.value.trim();
+    if (!text || !activeId || starting) return;
+    const session = activeSession();
+    if (session?.status === 'running' || session?.status === 'waiting') return;
+
+    starting = true;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const isFirst = !(snapshots.get(activeId) || []).some((e) => e.kind === 'user');
+      post({
+        type: 'start',
+        sessionId: activeId,
+        text,
+        tabId: isFirst ? tab?.id : undefined,
+        mentions: mentions.getMentions(),
+        restrictOrigins: mentions.getRestrictOrigins(),
+      });
+      ui.input.value = '';
+      autosize();
+      mentions.clear();
+    } finally {
+      starting = false;
+      ui.input.focus();
+    }
+  }
+
+  async function refreshModel() {
+    const config = await loadConfig();
+    currency = config.currency || 'USD';
+    const problem = configProblem(config);
+    const settings = config.providers?.[config.provider] || {};
+    const name = settings.model || PROVIDER_INFO[config.provider]?.label || '';
+    ui.model.textContent = problem ? t('agent.connect') : t('agent.model', name);
+    ui.model.classList.toggle('warn', !!problem);
+    ui.model.title = problem || '';
+  }
+
+  ui.send.addEventListener('click', send);
+  ui.input.addEventListener('input', autosize);
+  ui.input.addEventListener('keydown', (e) => {
+    if (mentions.handleKeyDown(e)) return; // the tab picker consumed the key
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  });
+  ui.stop.addEventListener('click', () => post({ type: 'stop', sessionId: activeId }));
+  $('approve').addEventListener('click', () => {
+    ui.approval.hidden = true;
+    post({ type: 'approval', sessionId: activeId, approved: true });
+  });
+  $('deny').addEventListener('click', () => {
+    ui.approval.hidden = true;
+    post({ type: 'approval', sessionId: activeId, approved: false });
+  });
+  ui.newChat.addEventListener('click', () => post({ type: 'create_session' }));
+  ui.model.addEventListener('click', onOpenSettings);
+
+  connect();
+
+  return {
+    /** Re-renders everything built in JavaScript, e.g. after a language change. */
+    refresh() {
+      mentions.refreshLabels();
+      refreshModel();
+      if (!(snapshots.get(activeId) || []).length) renderTranscript();
+    },
+    /** Puts a ready-made instruction in the composer for the user to send. */
+    compose(text) {
+      ui.input.value = text;
+      autosize();
+      ui.input.focus();
+    },
+    reportError: (message, stack) => post({ type: 'panel_error', message, stack }),
+  };
+}

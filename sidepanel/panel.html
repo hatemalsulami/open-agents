@@ -11,64 +11,46 @@
     <div class="brand">
       <span class="logo" data-icon="sparkle" data-icon-size="17"></span>
     </div>
-
-    <!-- Two things matter day to day: your feed and the agent. The rest lives under More. -->
+    
+    <!-- Primary navigation now in top nav -->
     <nav id="main-nav">
-      <button id="tab-feed" class="nav-tab active" data-i18n="nav.feed"></button>
-      <button id="tab-chat" class="nav-tab" data-i18n="nav.chat"></button>
+      <button id="tab-chat" class="nav-tab active" data-i18n="nav.chat"></button>
+      <button id="tab-board" class="nav-tab" data-i18n="nav.board"></button>
+      <button id="tab-routines" class="nav-tab" data-i18n="nav.routines"></button>
+      <button id="tab-knowledge" class="nav-tab" data-i18n="nav.knowledge"></button>
     </nav>
-
+    
     <div class="header-actions">
-      <button id="more-btn" class="tab-btn" data-icon="menu" data-i18n-title="nav.more" aria-haspopup="true" aria-expanded="false"></button>
-    </div>
-
-    <div id="more-menu" class="menu hidden" role="menu">
-      <button id="tab-board" class="menu-item" role="menuitem" data-icon="board"><span data-i18n="nav.board"></span></button>
-      <button id="tab-routines" class="menu-item" role="menuitem" data-icon="clock"><span data-i18n="nav.routines"></span></button>
-      <button id="tab-knowledge" class="menu-item" role="menuitem" data-icon="book"><span data-i18n="nav.knowledge"></span></button>
-      <div class="menu-sep"></div>
-      <button id="open-canvas" class="menu-item" role="menuitem" data-icon="note"><span data-i18n="menu.canvas"></span></button>
-      <button id="snip-element" class="menu-item" role="menuitem" data-icon="pencil"><span data-i18n="menu.snip"></span></button>
-      <button id="open-dashboard" class="menu-item" role="menuitem" data-icon="external"><span data-i18n="menu.settings"></span></button>
+      <button id="model-badge" class="badge">…</button>
+      <button id="snip-element" class="tab-btn" data-icon="crop" title="Snip Element to Canvas"></button>
+      <button id="open-canvas" class="tab-btn" data-icon="layout" title="Live Canvas"></button>
+      <button id="open-dashboard" class="tab-btn" data-icon="sliders" data-i18n-title="header.dashboard"></button>
     </div>
   </header>
 
+  <!-- Provider setup, inline so the options page is never required -->
+  <section id="setup-card" class="card hidden">
+    <div class="card-head">
+      <strong data-i18n="setup.title"></strong>
+      <button id="close-setup" class="icon-btn" data-icon="x" data-i18n-title="setup.close"></button>
+    </div>
+    <div id="setup-form"></div>
+    <button id="setup-dashboard" class="ghost full-width" data-i18n="setup.openDashboard"></button>
+    <details class="subscription-note">
+      <summary data-i18n="setup.subscriptionQ"></summary>
+      <p data-i18n="setup.subscriptionA1"></p>
+      <p data-i18n="setup.subscriptionA2"></p>
+    </details>
+  </section>
+
   <!-- Agent session chips -->
-  <nav id="session-bar" class="hidden">
+  <nav id="session-bar">
     <div id="session-chips"></div>
     <button id="new-session" class="icon-btn" data-icon="plus" data-i18n-title="session.new"></button>
-    <button id="model-badge" class="badge">…</button>
   </nav>
 
-  <!-- FEED VIEW — adapters: read your sites with no model involved -->
-  <main id="feed-view">
-    <div class="feed-head">
-      <div class="view-intro">
-        <strong data-i18n="feed.title"></strong>
-        <p data-i18n="feed.intro"></p>
-      </div>
-      <button id="feed-refresh" class="primary small" data-icon="refresh"><span data-i18n="feed.refreshAll"></span></button>
-    </div>
-    <div id="feed-list"></div>
-  </main>
-
   <!-- CHAT VIEW -->
-  <main id="chat-view" class="hidden">
-    <!-- Provider setup, inline so the options page is never required -->
-    <section id="setup-card" class="card hidden">
-      <div class="card-head">
-        <strong data-i18n="setup.title"></strong>
-        <button id="close-setup" class="icon-btn" data-icon="x" data-i18n-title="setup.close"></button>
-      </div>
-      <div id="setup-form"></div>
-      <button id="setup-dashboard" class="ghost full-width" data-i18n="setup.openDashboard"></button>
-      <details class="subscription-note">
-        <summary data-i18n="setup.subscriptionQ"></summary>
-        <p data-i18n="setup.subscriptionA1"></p>
-        <p data-i18n="setup.subscriptionA2"></p>
-      </details>
-    </section>
-
+  <main id="chat-view">
     <div id="messages" aria-live="polite"></div>
   </main>
 
@@ -204,7 +186,7 @@
     </div>
   </div>
 
-  <footer id="composer-footer" class="hidden">
+  <footer id="composer-footer">
     <div id="status-bar" class="hidden">
       <span class="spinner"></span>
       <span id="status-text"></span>

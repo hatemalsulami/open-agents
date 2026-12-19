@@ -7,7 +7,7 @@ import type { AdapterSpec } from '../types.js';
 export const xFollowing: AdapterSpec = {
   id: 'x.following',
   version: 1,
-  title: 'X — recent posts from accounts you follow',
+  title: 'X following',
   site: 'x.com',
   kind: 'read',
   source: {
