@@ -22,6 +22,35 @@ async function recordHealth(store, result) {
     all[result.adapterId] = health;
     await store.set(HEALTH_KEY, all);
 }
+/**
+ * Fills in fields the page left empty from another field of the same item,
+ * where the adapter says how (see FieldSpec.fallback). Pure: no page needed.
+ */
+export function applyFallbacks(items, fields) {
+    const rules = Object.entries(fields).flatMap(([name, field]) => {
+        if (!field.fallback)
+            return [];
+        try {
+            return [{ name, from: field.fallback.from, match: new RegExp(field.fallback.match), to: field.fallback.to }];
+        }
+        catch {
+            return [];
+        }
+    });
+    if (rules.length === 0)
+        return items;
+    return items.map((item) => {
+        const filled = { ...item };
+        for (const rule of rules) {
+            if (filled[rule.name])
+                continue;
+            const found = rule.match.exec(filled[rule.from] ?? '');
+            if (found)
+                filled[rule.name] = rule.to.replace(/\$(\d)/g, (_, digit) => found[Number(digit)] ?? '');
+        }
+        return filled;
+    });
+}
 export async function runAdapter(spec, driver, options = {}) {
     const fetchedAt = (options.now?.() ?? new Date()).toISOString();
     const base = { adapterId: spec.id, version: spec.version, fetchedAt };
@@ -39,7 +68,8 @@ export async function runAdapter(spec, driver, options = {}) {
         // Some sites draw nothing while their tab is hidden. The quiet background
         // tab is tried first; if it comes back empty, the page is opened once more
         // where it can be seen, which separates "not drawn" from a real breakage.
-        if (!raw.ready)
+        // A signed-out page is not retried: showing it again would not sign anyone in.
+        if (!raw.ready && !raw.signedOut)
             raw = await driver.extract(spec.source, spec.extract, { visible: true });
     }
     catch (err) {
@@ -48,14 +78,19 @@ export async function runAdapter(spec, driver, options = {}) {
             await recordHealth(options.store, result);
         return result;
     }
-    if (!raw.ready) {
+    if (raw.signedOut) {
+        result = fail('signed-out', [`Signed out of ${spec.site}. Sign in to ${spec.site} in this browser, then run it again.`], raw);
+    }
+    else if (!raw.ready) {
         result = fail('extract', [
             `The page (${raw.url}) never showed the expected content. ` +
-                'Either the user is not signed in to this site, or its layout changed and the selectors need repair.',
+                (spec.source.signedOut
+                    ? 'It did not look signed out, so the layout has probably changed and the selectors need repair.'
+                    : 'Either the user is not signed in to this site, or its layout changed and the selectors need repair.'),
         ], raw);
     }
     else {
-        const report = checkContract(raw.items, spec.contract);
+        const report = checkContract(applyFallbacks(raw.items, spec.extract.fields), spec.contract);
         result = report.ok
             ? { ok: true, ...base, items: report.items, dropped: report.dropped }
             : fail('contract', report.violations, raw);

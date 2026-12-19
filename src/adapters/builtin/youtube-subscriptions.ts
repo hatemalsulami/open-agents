@@ -9,7 +9,7 @@ const LINK = ['h3 a[href]', 'a[href*="/watch?v="]', 'a[href*="/shorts/"]'];
 
 export const youtubeSubscriptions: AdapterSpec = {
   id: 'youtube.subscriptions',
-  version: 2,
+  version: 3,
   title: 'YouTube subscriptions',
   site: 'youtube.com',
   kind: 'read',
@@ -18,6 +18,8 @@ export const youtubeSubscriptions: AdapterSpec = {
     waitFor: ['ytd-rich-item-renderer', 'ytd-grid-video-renderer'],
     timeoutMs: 15000,
     scrolls: 1,
+    // Signed out, the page keeps its address and shows a "Sign in" prompt.
+    signedOut: { sel: 'ytd-button-renderer a[href*="ServiceLogin"]' },
   },
   extract: {
     items: ['ytd-rich-item-renderer', 'ytd-grid-video-renderer'],
@@ -28,7 +30,13 @@ export const youtubeSubscriptions: AdapterSpec = {
       channel: {
         sel: ['ytd-channel-name a', 'a[href^="/@"]', '.yt-content-metadata-view-model__metadata-row a'],
       },
-      thumbnail: { sel: ['a#thumbnail img', 'yt-thumbnail-view-model img', 'img'], attr: 'src' },
+      // Pictures below the screen never load in a background tab, so the
+      // address is worked out from the video's own address when it is missing.
+      thumbnail: {
+        sel: ['a#thumbnail img', 'yt-thumbnail-view-model img', 'img'],
+        attr: 'src',
+        fallback: { from: 'url', match: '(?:[?&]v=|/shorts/)([\\w-]{11})', to: 'https://i.ytimg.com/vi/$1/mqdefault.jpg' },
+      },
     },
   },
   contract: {

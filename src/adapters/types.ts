@@ -12,6 +12,20 @@ export interface FieldSpec {
   sel?: Selector;
   /** "text" (default), "href", "src", or any attribute name. */
   attr?: string;
+  /**
+   * Used when the page gives no value: builds one from another field of the
+   * same item. `match` is a regular expression run on that field, and `to` is
+   * the result, where $1…$9 stand for what the expression captured. Example: a
+   * video's picture address worked out from the video's own address.
+   */
+  fallback?: FieldFallback;
+}
+
+export interface FieldFallback {
+  /** Name of the field to build from. */
+  from: string;
+  match: string;
+  to: string;
 }
 
 export type FieldType = 'string' | 'url';
@@ -44,8 +58,21 @@ export interface SourceSpec {
   timeoutMs?: number;
   /** Elements to click before extracting (e.g. a "Following" tab). Missing ones are skipped. */
   clickFirst?: Selector[];
-  /** Scroll to the bottom this many times to load more items (default 0, max 10). */
+  /** Scroll down this many times to load more items (default 0, max 20). */
   scrolls?: number;
+  /**
+   * How the site looks when the user is signed out. When either sign shows
+   * before the content does, the run stops at once and says so, instead of
+   * waiting out the timeout.
+   */
+  signedOut?: SignedOutSpec;
+}
+
+export interface SignedOutSpec {
+  /** Regular expression matched against the address the page ends up on. */
+  url?: string;
+  /** Something only the signed-out page has, such as its sign-in link. */
+  sel?: Selector;
 }
 
 export interface ExtractSpec {
@@ -54,6 +81,14 @@ export interface ExtractSpec {
   /** Maximum items to return (default 50, max 200). */
   limit?: number;
   fields: Record<string, FieldSpec>;
+  /**
+   * The field that tells items apart, usually the link. Give it for a list
+   * that keeps only the items near the screen in the page: items are then
+   * collected at every scroll step, one screen at a time, and counted once.
+   */
+  key?: string;
+  /** Clicked once inside each item before it is read (e.g. "show original text"). */
+  clickEach?: Selector;
 }
 
 export interface AdapterSpec {
@@ -77,11 +112,13 @@ export interface RawExtraction {
   url: string;
   /** False when `waitFor` never appeared — usually a login wall or a redesign. */
   ready: boolean;
+  /** True when the page showed the adapter's signed-out signs instead. */
+  signedOut?: boolean;
   itemCount: number;
   items: Array<Record<string, string | null>>;
 }
 
-export type FailureStage = 'open' | 'extract' | 'contract';
+export type FailureStage = 'open' | 'signed-out' | 'extract' | 'contract';
 
 export interface RunSuccess {
   ok: true;

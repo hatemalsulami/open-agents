@@ -7,6 +7,12 @@ import type { AdapterHealth, RunResult } from './types.js';
 const FIELD_CHARS = 220;
 
 export function formatRun(result: RunResult, limit = 20): string {
+  if (!result.ok && result.stage === 'signed-out') {
+    return (
+      `Adapter "${result.adapterId}" v${result.version} could not run: ${result.violations[0] ?? 'the user is signed out.'}\n` +
+      'The adapter is not broken, so do not repair it. Tell the user to sign in to the site, then run it again.'
+    );
+  }
   if (!result.ok) {
     const sample = result.sample.length > 0 ? `\nSample of what came back: ${JSON.stringify(result.sample)}` : '';
     return (

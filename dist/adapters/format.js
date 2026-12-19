@@ -2,6 +2,10 @@
 // no JSON punctuation — every character here is paid for in tokens.
 const FIELD_CHARS = 220;
 export function formatRun(result, limit = 20) {
+    if (!result.ok && result.stage === 'signed-out') {
+        return (`Adapter "${result.adapterId}" v${result.version} could not run: ${result.violations[0] ?? 'the user is signed out.'}\n` +
+            'The adapter is not broken, so do not repair it. Tell the user to sign in to the site, then run it again.');
+    }
     if (!result.ok) {
         const sample = result.sample.length > 0 ? `\nSample of what came back: ${JSON.stringify(result.sample)}` : '';
         return (`Adapter "${result.adapterId}" v${result.version} FAILED at the ${result.stage} stage:\n` +

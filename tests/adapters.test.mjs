@@ -214,7 +214,7 @@ test('formatters produce compact text for the agent', async () => {
   assert.match(formatRun(failed), /save_adapter/);
 
   const list = formatList(await listAdapters(store), await readHealth(store));
-  assert.match(list, /youtube\.subscriptions v2 \[builtin\].*never run/);
+  assert.match(list, /youtube\.subscriptions v3 \[builtin\].*never run/);
 });
 
 test('runAdapter retries once, visibly, when the page did not render, then succeeds', async () => {
@@ -256,4 +256,78 @@ test('last results survive a failed run and record why it failed', async () => {
 
   await saveLastRun(store, ok);
   assert.equal((await readLastRuns(store))['example.posts'].failure, undefined);
+});
+
+// ---- signed out, filled-in fields, lists that only keep what is on screen
+
+test('a signed-out page fails at once, is not retried, and is not called broken', async () => {
+  const spec = { ...validSpec(), source: { ...validSpec().source, signedOut: { sel: '.sign-in' } } };
+  let opens = 0;
+  const driver = {
+    extract: async () => {
+      opens += 1;
+      return { url: 'https://www.example.com/login', ready: false, signedOut: true, itemCount: 0, items: [] };
+    },
+  };
+  const result = await runAdapter(spec, driver);
+  assert.equal(opens, 1);
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, 'signed-out');
+  assert.match(result.violations[0], /^Signed out of example\.com\./);
+  const text = formatRun(result);
+  assert.match(text, /do not repair/);
+  assert.doesNotMatch(text, /FAILED/);
+});
+
+test('a page that is neither ready nor signed out is still opened a second time, visibly', async () => {
+  const seen = [];
+  const driver = {
+    extract: async (_source, _extract, options) => {
+      seen.push(options?.visible === true);
+      return { url: 'https://www.example.com/feed', ready: false, itemCount: 0, items: [] };
+    },
+  };
+  const result = await runAdapter(validSpec(), driver);
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(result.stage, 'extract');
+});
+
+test('a missing field is built from another one, and a present one is left alone', async () => {
+  const { applyFallbacks, BUILTIN_ADAPTERS } = await import('../dist/adapters/index.js');
+  const youtube = BUILTIN_ADAPTERS.find((spec) => spec.id === 'youtube.subscriptions');
+  const filled = applyFallbacks(
+    [
+      { title: 'A', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3s', thumbnail: null },
+      { title: 'B', url: 'https://www.youtube.com/shorts/abcdefghijk', thumbnail: null },
+      { title: 'C', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', thumbnail: 'https://i.ytimg.com/real.jpg' },
+      { title: 'D', url: null, thumbnail: null },
+    ],
+    youtube.extract.fields,
+  );
+  assert.deepEqual(filled.map((item) => item.thumbnail), [
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+    'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+    'https://i.ytimg.com/real.jpg',
+    null,
+  ]);
+});
+
+test('built-in adapters pass their own validation', async () => {
+  const { BUILTIN_ADAPTERS } = await import('../dist/adapters/index.js');
+  for (const spec of BUILTIN_ADAPTERS) {
+    const checked = validateSpec(structuredClone(spec));
+    assert.deepEqual(checked.ok ? [] : checked.errors, [], spec.id);
+    assert.deepEqual(checked.spec, spec, `${spec.id} survives validation unchanged`);
+  }
+});
+
+test('validateSpec refuses malformed signedOut, key, clickEach and fallback', () => {
+  const spec = validSpec();
+  spec.source.signedOut = { url: '(' };
+  spec.extract.key = 'nope';
+  spec.extract.clickEach = 5;
+  spec.extract.fields.note.fallback = { from: 'note', match: 'x', to: 'y' };
+  const result = validateSpec(spec);
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.length, 4);
 });
