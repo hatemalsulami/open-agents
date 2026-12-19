@@ -71,7 +71,7 @@ fork, polishing individual sources beyond what an app needs.
 | Folder | Role |
 |---|---|
 | `src/adapters/` → `dist/adapters/` | The engine: sources as data, contracts, runner (TypeScript). |
-| `src/apps/` → `dist/apps/` | Apps, permission broker, in-app library (step 2). |
+| `src/apps/` → `dist/apps/` | Apps, permission broker, in-app library (step 1; not there yet). |
 | `background/` | The agent, its tools, sessions, routines. |
 | `providers/` | Model connections. |
 | `connector/`, `src/connector/` | Lets agent apps on this computer (Claude Code, Gemini CLI) use the browser. |
