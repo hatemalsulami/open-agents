@@ -213,7 +213,15 @@ function startRun({ prompt, resume }) {
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (!line.trim()) return;
     try {
-      for (const event of map(JSON.parse(line))) push(event);
+      const parsed = JSON.parse(line);
+      // What Claude Code itself reports it was started with. It is meant to
+      // have the browser tools and nothing else, so anything more is named.
+      if (parsed?.type === 'system' && parsed.subtype === 'init' && Array.isArray(parsed.tools)) {
+        const extra = parsed.tools.filter((name) => !String(name).startsWith('mcp__openagent__'));
+        log(`Run ${run.id}: Claude Code started with ${parsed.tools.length - extra.length} browser tools` +
+          (extra.length ? ` AND ${extra.length} of its own: ${extra.join(', ')}` : ' and none of its own.'));
+      }
+      for (const event of map(parsed)) push(event);
     } catch {
       stray += `${line}\n`; // not JSON: usually a plain-text complaint
     }

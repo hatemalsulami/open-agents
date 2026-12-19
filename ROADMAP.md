@@ -82,25 +82,25 @@ fork.
 
 ## Status
 
-Last updated 2026-12-19. All work is on the branch `claude/gallant-bardeen-47o5r2`; `main` does not have it yet.
+Last updated 2026-12-20. All work is on the branch `claude/beautiful-goodall-1anp17` (it continues `claude/gallant-bardeen-47o5r2`); `main` does not have it yet.
 
 Step 1 (Agents) is in progress.
 
 Proven on live sites:
-- The YouTube and X sources read in a quiet background tab in 4 to 6 seconds (40 videos, 13 posts), three runs in a row.
+- The YouTube and X sources read in a quiet background tab in 4 to 6 seconds (40 videos, 13 posts), three runs in a row. This was measured before the X source learned to step down the page; see below.
 - Claude Code, on a subscription, drives the browser from a terminal and from the panel's Agent tab.
 
-Still to prove before step 1 is done:
-1. Asked about subscriptions, does Claude Code call the learned source first, or read the page?
-2. Two agents at once through Claude Code. They share one tab context today.
-3. Claude Code said it had shell and file access when started from the panel. It is started with its own tools off, so check whether that is true.
+Still to prove before step 1 is done. Each needs an agent run, which is the author's action:
+1. Asked about subscriptions, does Claude Code call the learned source first, or read the page? Read it off the panel: the first step should be `list_adapters` or `run_adapter`, not `read_page`.
+2. Two agents at once through Claude Code. They share one tab context today (`ctx` in `background/connector.js` is one object for every call), so expect them to fight over a tab. Fix after the check shows how it fails.
+3. Claude Code said it had shell and file access when started from the panel. It is started with `--tools ""`, which its own help (2.1.191) describes as "disable all tools". The connector now prints, at the start of each run, the tools Claude Code itself reports; the next run settles it.
 
-Known faults, in the order to fix them:
-1. Two browsers with the connector switch on share one service and each looks disconnected. The service should accept one browser and say so.
-2. A signed-out site waits about 30 seconds and then reports "not signed in, or the layout changed". It should say "signed out" at once.
-3. YouTube results have no thumbnails when read in a hidden tab (off-screen images never load).
-4. Tasks through Claude Code are not paused for approval, and the service is started by hand.
-5. X returns about a screenful, and its text arrives machine-translated.
+Known faults: all five are fixed in code, with unit tests and a run of the extension in a test Chromium against the real connector. What each still needs in the test Chrome on live sites:
+1. One browser at a time. *Fixed and run end to end* with two browser profiles: the second is told "another browser is already connected" and takes over when the first switches off (within 30 seconds). Nothing more to prove.
+2. "Signed out" at once. The signed-out signs were read from the live sites on 2026-12-19 (X sends `/home` to its front page; YouTube shows a "Sign in" link). *To prove live:* sign out of one test site and refresh its source; it should say signed out in about a second.
+3. YouTube thumbnails are worked out from the video address when the page gives none. *To prove live:* refresh the source and look for pictures on the lower rows.
+4. Calls through Claude Code wait for approval when "Ask me before every action" is chosen. *Run end to end* with a stand-in agent app. `npm run connector:install` makes the service start at sign-in; the file it writes is unit-tested, but *installing it on a Mac has not been run*.
+5. X is collected one screen at a time (up to 40 posts) and the "Show original" control is clicked once per post. The control's place in the page was read from the live site; *clicking it, and how many posts a hidden tab yields, are unproven.* Expect the read to take longer than before (about 10 seconds for 40 posts).
 
 Step 2 (Build) has a first draft of the app runtime in `docs/drafts/app-runtime.patch`. It is unwired and does not build as is; treat it as notes.
 

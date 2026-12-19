@@ -108,6 +108,16 @@ async function run(call) {
   }
 }
 
+/**
+ * Tells the connector this browser is leaving, so another can take over at
+ * once. Sent whatever this worker remembers: it may have been restarted since
+ * it connected. Nothing happens if this browser is not the one being driven.
+ */
+async function leave() {
+  const { port } = await readSettings();
+  await post(port, '/bye', {}, 3000).catch(() => {});
+}
+
 async function loop() {
   if (looping) return;
   looping = true;
@@ -115,7 +125,10 @@ async function loop() {
   try {
     for (;;) {
       const { enabled, port } = await readSettings();
-      if (!enabled) break;
+      if (!enabled) {
+        await leave(); // a request that was already on its way may have signed this browser back in
+        break;
+      }
       await chrome.runtime.getPlatformInfo(); // keeps the worker awake while connected
 
       let reply;
@@ -146,11 +159,7 @@ async function sync() {
     loop();
   } else {
     await chrome.alarms.clear(ALARM);
-    // Tell the connector this browser is leaving, so another can take over at once.
-    if (connected === true) {
-      const { port } = await readSettings();
-      await post(port, '/bye', {}, 3000).catch(() => {});
-    }
+    await leave();
     await setStatus(false);
   }
 }
