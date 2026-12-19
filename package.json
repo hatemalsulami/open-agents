@@ -7,6 +7,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "connector": "node connector/server.mjs --serve",
+    "connector:install": "npm run build && node connector/server.mjs --install",
+    "connector:uninstall": "node connector/server.mjs --uninstall",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },

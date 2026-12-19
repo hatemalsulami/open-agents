@@ -170,3 +170,25 @@ test('service: two browsers with the switch on — one is connected, the other i
   assert.deepEqual(await ask('b', '/poll', { tools: [tool] }), {});
   assert.equal((await ask('a', '/poll', { tools: [tool] })).otherBrowser, true);
 });
+
+test('service file: macOS and Linux get one that starts the connector at sign-in; other systems get none', async () => {
+  const { servicePlan } = await import('../dist/connector/index.js');
+  const input = {
+    home: '/Users/a b',
+    node: '/opt/node & co/bin/node',
+    script: '/Users/a b/open-agents/connector/server.mjs',
+    port: 8791,
+    pathEnv: '/usr/local/bin:/usr/bin',
+    logFile: '/Users/a b/.openagent/connector.log',
+  };
+  const mac = servicePlan({ ...input, platform: 'darwin' });
+  assert.equal(mac.file, '/Users/a b/Library/LaunchAgents/com.openagent.connector.plist');
+  assert.match(mac.content, /<string>\/opt\/node &amp; co\/bin\/node<\/string>\n    <string>\/Users\/a b\/open-agents\/connector\/server\.mjs<\/string>\n    <string>--serve<\/string>/);
+  assert.match(mac.content, /<key>RunAtLoad<\/key>\n  <true\/>/);
+  assert.deepEqual(mac.start, [['launchctl', 'load', '-w', mac.file]]);
+
+  const linux = servicePlan({ ...input, platform: 'linux' });
+  assert.match(linux.file, /\.config\/systemd\/user\/openagent-connector\.service$/);
+  assert.match(linux.content, /ExecStart="\/opt\/node & co\/bin\/node" "\/Users\/a b\/open-agents\/connector\/server\.mjs" --serve/);
+  assert.equal(servicePlan({ ...input, platform: 'win32' }), null);
+});

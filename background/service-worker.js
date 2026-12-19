@@ -10,7 +10,8 @@ import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
-import { startConnector } from './connector.js';
+import { setApprovalGate, startConnector } from './connector.js';
+import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode } from './harness.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
@@ -62,9 +63,51 @@ function setStatus(session, status) {
   broadcastSessions();
 }
 
+// ------------------------------------------- approval for connector calls
+
+// Sessions with a Claude Code task running, newest last. A call that arrives
+// through the connector belongs to one of them, or to an agent app the user
+// is typing in directly (a terminal), which gets a session of its own.
+const harnessSessions = [];
+let terminalSession = null;
+
+function sessionForConnectorCall() {
+  const running = harnessSessions.at(-1);
+  if (running) return running;
+  if (!terminalSession || !sessions.has(terminalSession.id)) {
+    terminalSession = createSession('Claude Code');
+    terminalSession.autoTitled = true;
+  }
+  send({ type: 'session_snapshot', session: terminalSession.snapshot(), focus: true });
+  return terminalSession;
+}
+
+setApprovalGate(
+  createConnectorGate({
+    approvalMode: async () => (await chrome.storage.local.get('config')).config?.approvalMode ?? DEFAULT_CONFIG.approvalMode,
+    panelOpen: () => panelPort !== null,
+    ask: (call) => {
+      const session = sessionForConnectorCall();
+      emitTo(session, { kind: 'approval_request', call });
+      setStatus(session, 'waiting');
+      return {
+        answer: new Promise((resolve) => {
+          session.approvalResolver = resolve;
+        }),
+        close: () => {
+          session.approvalResolver = null;
+          emitTo(session, { kind: 'approval_closed' });
+          if (session.status === 'waiting') setStatus(session, session.run ? 'running' : 'idle');
+        },
+      };
+    },
+  })
+);
+
 /** Hands the task to Claude Code on this computer and relays its steps. */
 async function runHarnessTask(session, text) {
   setStatus(session, 'running');
+  harnessSessions.push(session);
   const run = runWithClaudeCode({
     prompt: text,
     resume: session.harnessConversation,
@@ -82,6 +125,8 @@ async function runHarnessTask(session, text) {
     if (!failed) emitTo(session, { kind: 'done', stopped });
   } finally {
     session.run = null;
+    const index = harnessSessions.indexOf(session);
+    if (index >= 0) harnessSessions.splice(index, 1);
   }
 }
 

@@ -281,6 +281,10 @@ export function createAgentView({ onOpenSettings }) {
         ui.statusText.textContent = t('status.waitingApproval');
         return;
 
+      case 'approval_closed':
+        ui.approval.hidden = true;
+        return;
+
       case 'done':
         ui.approval.hidden = true;
         if (event.stopped) node = el('div', 'turn note', t('msg.stopped'));

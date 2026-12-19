@@ -6,7 +6,8 @@
 import { connectorRequest, wakeConnector } from './connector.js';
 
 const SERVICE_HELP =
-  'Start it once in a terminal, from the open-agents folder: npm run connector — and leave that window open.';
+  'Start it in a terminal, from the open-agents folder: npm run connector — and leave that window open. ' +
+  'To have it start by itself whenever you sign in to this computer, run once: npm run connector:install';
 
 /**
  * @param {{ prompt: string, resume?: string, onEvent: (event: object) => void }} options

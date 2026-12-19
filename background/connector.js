@@ -27,6 +27,12 @@ const ctx = {
   cdpMode: 'off',
 };
 
+/** Decides whether a call may run: resolves to true, or to the reason it may not. */
+let approvalGate = null;
+export function setApprovalGate(gate) {
+  approvalGate = gate;
+}
+
 let looping = false;
 let connected = null;
 let reason = null;
@@ -90,6 +96,8 @@ async function run(call) {
     return { ok: false, text: `Unknown tool "${call.name}".` };
   }
   try {
+    const verdict = approvalGate ? await approvalGate({ name: call.name, input: call.input || {} }) : true;
+    if (verdict !== true) return { ok: false, text: String(verdict) };
     await ensureTab();
     const { config } = await chrome.storage.local.get('config');
     ctx.cdpMode = config?.cdpMode || 'off';

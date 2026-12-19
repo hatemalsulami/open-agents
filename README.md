@@ -169,7 +169,9 @@ Both ways work together when the service is running. Without the service, one ag
 
 ### Safety
 
-The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` to change it). Browser-facing requests must come from a browser extension; the service's own route needs a secret kept in `~/.openagent/connector.json`, readable only by you. It is off until you turn it on. Tasks run through Claude Code are not paused for approval the way the built-in agent's are.
+The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` to change it). Browser-facing requests must come from a browser extension; the service's own route needs a secret kept in `~/.openagent/connector.json`, readable only by you. It is off until you turn it on. Only one browser is driven at a time: a second browser with the switch on is told that another is connected. With **Ask me before every action** chosen in the settings, each action an agent app asks for waits for your answer in the panel, the same as the built-in agent's; if the panel is closed, the action is refused.
+
+To have the service start by itself whenever you sign in to your computer (macOS and Linux), run `npm run connector:install` once; `npm run connector:uninstall` undoes it. Its messages go to `~/.openagent/connector.log`.
 
 ## Can I use my Claude Pro / Max subscription?
 

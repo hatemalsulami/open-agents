@@ -13,10 +13,14 @@
 //                                        type in the OpenAgent panel, and this
 //                                        service runs Claude Code for you.
 //
+//   node connector/server.mjs --install  makes the service start by itself
+//                                        whenever you sign in to this computer
+//                                        (--uninstall undoes it).
+//
 // When the service is running, tool servers started by agent apps pass their
 // calls through it, so both ways work at the same time.
 
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -24,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED, OTHER_BROWSER } from '../dist/connector/index.js';
+import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED, OTHER_BROWSER, servicePlan } from '../dist/connector/index.js';
 
 const SERVE = process.argv.includes('--serve');
 const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
@@ -35,6 +39,55 @@ const STATE_DIR = path.join(os.homedir(), '.openagent');
 const STATE_FILE = path.join(STATE_DIR, 'connector.json');
 
 const log = (text) => process.stderr.write(`[openagent] ${text}\n`);
+
+// ------------------------------------------- start by itself at sign-in
+
+if (process.argv.includes('--install') || process.argv.includes('--uninstall')) {
+  const installing = process.argv.includes('--install');
+  const plan = servicePlan({
+    platform: process.platform,
+    home: os.homedir(),
+    node: process.execPath,
+    script: SELF,
+    port: PORT,
+    pathEnv: process.env.PATH || '',
+    logFile: path.join(STATE_DIR, 'connector.log'),
+  });
+  if (!plan) {
+    log('Starting by itself is set up for macOS and Linux only. On this system, run "npm run connector" and leave the window open.');
+    process.exit(1);
+  }
+  const each = (commands, { mayFail }) => {
+    for (const [program, ...args] of commands) {
+      try {
+        execFileSync(program, args, { stdio: 'inherit' });
+      } catch (error) {
+        if (!mayFail) throw error;
+      }
+    }
+  };
+  try {
+    if (installing) {
+      fs.mkdirSync(STATE_DIR, { recursive: true });
+      fs.mkdirSync(path.dirname(plan.file), { recursive: true });
+      each(plan.stop, { mayFail: true }); // an older copy, if there is one
+      fs.writeFileSync(plan.file, plan.content, { mode: 0o644 });
+      each(plan.start, { mayFail: false });
+      log(`Installed. The connector now starts whenever you sign in to this computer, and is running now on 127.0.0.1:${PORT}.`);
+      log(`Its messages go to ${path.join(STATE_DIR, 'connector.log')}. To undo: npm run connector:uninstall`);
+    } else {
+      each(plan.stop, { mayFail: true });
+      fs.rmSync(plan.file, { force: true });
+      log('Removed. The connector no longer starts by itself.');
+    }
+    process.exit(0);
+  } catch (error) {
+    log(`Could not ${installing ? 'install' : 'remove'} the service: ${error.message}`);
+    log(`The service file is ${plan.file}`);
+    process.exit(1);
+  }
+}
+
 const queue = createQueue();
 
 // Until the browser connects there is one tool, so the agent app can find out
