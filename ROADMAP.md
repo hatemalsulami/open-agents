@@ -18,11 +18,23 @@ The shared engine: every site the system learns to read or act on becomes a
 reusable piece (an *adapter*). An agent uses it to do a task without re-reading
 the page, a customization hooks onto it, and an app is built from it.
 
+## Two front doors
+
+Everything the platform can do is offered two ways, from the same engine:
+
+- **The panel**, for people: Feed, Agent, Settings.
+- **The connector**, for agent apps: Claude Code, Gemini CLI or any harness
+  that speaks the Model Context Protocol gets the browser's tools, signed in
+  as the user, and keeps its own sign-in and subscription.
+
+Rule: a new capability is not finished until it is reachable through the
+connector as a tool. That is what lets other harnesses build on the platform.
+
 ## Where open source wins
 
 - **Cost and speed on repeated work.** A learned site is reused with no model
   call. Measured as tokens per repeated task.
-- **Any model**, including local ones.
+- **Any model and any harness**, including local models and other agent apps.
 - **Extensible by users**: sources, apps and tools.
 - **Data stays in the browser.**
 
@@ -30,13 +42,14 @@ the page, a customization hooks onto it, and an app is built from it.
 
 One step at a time. Each step ends with a test in a real signed-in browser.
 
-1. **Agents.** A capable model connected; several agents side by side in the
-   panel; the agent reaches for learned sources before reading a page.
+1. **Agents.** A capable model connected, through an API key or through the
+   connector; several agents side by side in the panel; the agent reaches for
+   learned sources before reading a page.
    *Done when* a real multi-step task finishes on live sites, and a repeated
    read costs no model calls.
 2. **Build.** Apps as full pages in a sandbox that can read only the sources
-   they declare; the agent writes an app from a prompt; export and import as
-   one file.
+   they declare; the agent writes an app from a prompt, from the panel or from
+   a connected harness; export and import as one file.
    *Done when* a prompt produces a working app without a developer.
 3. **Customize.** Site changes made by prompt and saved as shareable pieces.
 4. **Community.** Share and fork through files and GitHub, with an app's
