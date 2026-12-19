@@ -95,10 +95,10 @@ export function createQueue(options = {}) {
             return true;
         },
         /** The protocol side asks for a tool to be run in the browser. */
-        call(name, input) {
+        call(name, input, run) {
             if (!connected())
                 return Promise.resolve({ ok: false, text: NOT_CONNECTED });
-            const call = { id: nextId++, name, input };
+            const call = { id: nextId++, name, input, ...(run ? { run } : {}) };
             return new Promise((resolve) => {
                 const timer = setTimeout(() => {
                     answers.delete(call.id);

@@ -192,3 +192,16 @@ test('service file: macOS and Linux get one that starts the connector at sign-in
   assert.match(linux.content, /ExecStart="\/opt\/node & co\/bin\/node" "\/Users\/a b\/open-agents\/connector\/server\.mjs" --serve/);
   assert.equal(servicePlan({ ...input, platform: 'win32' }), null);
 });
+
+test('queue: a call carries the run it belongs to, so the browser can keep runs apart', async () => {
+  const queue = createQueue({ pollHoldMs: 50 });
+  queue.hello([tool]);
+  const results = [queue.call('navigate', {}, 'abc-1'), queue.call('navigate', {})];
+  const first = await queue.poll();
+  const second = await queue.poll();
+  assert.equal(first.run, 'abc-1');
+  assert.equal('run' in second, false);
+  queue.answer(first.id, { ok: true, text: '' });
+  queue.answer(second.id, { ok: true, text: '' });
+  await Promise.all(results);
+});

@@ -18,14 +18,35 @@ export const DEFAULT_PORT = 8791;
 const NOT_OFFERED = new Set(['spawn_agent', 'open_canvas', 'zen_mode', 'extract_artifact']);
 const tools = TOOL_DEFINITIONS.filter((tool) => !NOT_OFFERED.has(tool.name));
 
-const ctx = {
-  tabId: null,
-  setTabId: (id) => { ctx.tabId = id; },
-  onTabOpened: async () => {},
-  scope: createScope(),
-  limits: { pageChars: 16000 },
-  cdpMode: 'off',
-};
+/**
+ * Where one agent works: the tab it is on, and who it belongs to. Every agent
+ * gets its own, so two working at once never steer the same tab.
+ * `owner` is whatever the caller wants back when a call asks for approval.
+ */
+export function createRunContext({ owner = null, onTabOpened = async () => {} } = {}) {
+  const context = {
+    owner,
+    tabId: null,
+    setTabId: (id) => { context.tabId = id; },
+    onTabOpened,
+    scope: createScope(),
+    limits: { pageChars: 16000 },
+    cdpMode: 'off',
+  };
+  return context;
+}
+
+// An agent app the user types in directly (a terminal) has no run of its own.
+const shared = createRunContext();
+// Runs started from the panel, by the name the connector service gave them.
+const runContexts = new Map();
+
+export function registerRun(runId, context) {
+  runContexts.set(String(runId), context);
+}
+export function forgetRun(runId) {
+  runContexts.delete(String(runId));
+}
 
 /** Decides whether a call may run: resolves to true, or to the reason it may not. */
 let approvalGate = null;
@@ -77,8 +98,12 @@ async function post(port, path, body, timeoutMs) {
   return reply;
 }
 
-/** Calls act on the tab the agent last used, or the one the user is looking at. */
-async function ensureTab() {
+/**
+ * Calls act on the tab the agent last used. An agent with none yet starts on
+ * the tab the user is looking at, unless another agent is already working
+ * there: then it opens a tab of its own.
+ */
+async function ensureTab(ctx) {
   if (ctx.tabId != null) {
     try {
       await chrome.tabs.get(ctx.tabId);
@@ -88,17 +113,25 @@ async function ensureTab() {
     }
   }
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (tab?.id != null) ctx.tabId = tab.id;
+  const taken = [shared, ...runContexts.values()].some((other) => other !== ctx && other.tabId === tab?.id);
+  if (tab?.id != null && !taken) {
+    ctx.tabId = tab.id;
+    return;
+  }
+  const opened = await chrome.tabs.create({ url: 'about:blank', active: false });
+  ctx.tabId = opened.id;
+  await ctx.onTabOpened(opened.id);
 }
 
 async function run(call) {
   if (!tools.some((tool) => tool.name === call.name)) {
     return { ok: false, text: `Unknown tool "${call.name}".` };
   }
+  const ctx = (call.run && runContexts.get(String(call.run))) || shared;
   try {
-    const verdict = approvalGate ? await approvalGate({ name: call.name, input: call.input || {} }) : true;
+    const verdict = approvalGate ? await approvalGate({ name: call.name, input: call.input || {}, owner: ctx.owner }) : true;
     if (verdict !== true) return { ok: false, text: String(verdict) };
-    await ensureTab();
+    await ensureTab(ctx);
     const { config } = await chrome.storage.local.get('config');
     ctx.cdpMode = config?.cdpMode || 'off';
     const { text, imageDataUrl } = await executeTool(call.name, call.input || {}, ctx);

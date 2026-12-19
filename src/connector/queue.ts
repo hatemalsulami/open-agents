@@ -8,6 +8,8 @@ export interface PendingCall {
   id: number;
   name: string;
   input: Record<string, unknown>;
+  /** The agent run the call belongs to, when the service started that run. */
+  run?: string;
 }
 
 export interface QueueOptions {
@@ -120,9 +122,9 @@ export function createQueue(options: QueueOptions = {}) {
     },
 
     /** The protocol side asks for a tool to be run in the browser. */
-    call(name: string, input: Record<string, unknown>): Promise<ToolOutcome> {
+    call(name: string, input: Record<string, unknown>, run?: string): Promise<ToolOutcome> {
       if (!connected()) return Promise.resolve({ ok: false, text: NOT_CONNECTED });
-      const call: PendingCall = { id: nextId++, name, input };
+      const call: PendingCall = { id: nextId++, name, input, ...(run ? { run } : {}) };
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           answers.delete(call.id);

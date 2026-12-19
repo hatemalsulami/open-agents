@@ -98,15 +98,18 @@ const STATUS_TOOL = {
   input_schema: { type: 'object', properties: {} },
 };
 
-const handleLocally = createMcpHandler({
-  listTools: async () => [STATUS_TOOL, ...queue.tools()],
-  callTool: async (name, input) => {
-    if (name !== STATUS_TOOL.name) return queue.call(name, input);
-    return queue.connected()
-      ? { ok: true, text: `Connected to the browser. ${queue.tools().length} tools are available.` }
-      : { ok: false, text: NOT_CONNECTED };
-  },
-});
+/** `run` names the agent run the messages belong to, so each run keeps its own tab in the browser. */
+const handlerFor = (run) =>
+  createMcpHandler({
+    listTools: async () => [STATUS_TOOL, ...queue.tools()],
+    callTool: async (name, input) => {
+      if (name !== STATUS_TOOL.name) return queue.call(name, input, run);
+      return queue.connected()
+        ? { ok: true, text: `Connected to the browser. ${queue.tools().length} tools are available.` }
+        : { ok: false, text: NOT_CONNECTED };
+    },
+  });
+const handleLocally = handlerFor(undefined);
 
 // ------------------------------------------------------------------ http
 
@@ -150,6 +153,9 @@ const fromLocalProgram = (request) =>
 
 const runs = new Map();
 let nextRun = 1;
+// Run names are unlike those of an earlier service on this computer, so the
+// browser never mistakes a new run for an old one.
+const BOOT = randomBytes(4).toString('hex');
 let claudeVersion = null;
 
 function checkClaude() {
@@ -162,7 +168,7 @@ function checkClaude() {
 }
 
 function startRun({ prompt, resume }) {
-  const run = { id: String(nextRun++), events: [], done: false, waiters: [], child: null };
+  const run = { id: `${BOOT}-${nextRun++}`, events: [], done: false, waiters: [], child: null };
   runs.set(run.id, run);
   const push = (event) => {
     run.events.push(event);
@@ -170,6 +176,7 @@ function startRun({ prompt, resume }) {
   };
   const finish = () => {
     run.done = true;
+    fs.rmSync(configFile, { force: true });
     for (const wake of run.waiters.splice(0)) wake();
     setTimeout(() => runs.delete(run.id), 10 * 60 * 1000).unref();
   };
@@ -177,10 +184,14 @@ function startRun({ prompt, resume }) {
   // Claude Code gets the browser tools and nothing else: no shell, no files.
   const workdir = path.join(STATE_DIR, 'workspace');
   fs.mkdirSync(workdir, { recursive: true });
-  const configFile = path.join(STATE_DIR, 'claude-tools.json');
+  // Each run gets its own tool server, told which run it serves, so that two
+  // agents working at once are kept apart in the browser.
+  const configFile = path.join(STATE_DIR, `claude-tools-${run.id}.json`);
   fs.writeFileSync(
     configFile,
-    JSON.stringify({ mcpServers: { openagent: { command: process.execPath, args: [SELF], env: { OPENAGENT_PORT: String(PORT) } } } }),
+    JSON.stringify({
+      mcpServers: { openagent: { command: process.execPath, args: [SELF], env: { OPENAGENT_PORT: String(PORT), OPENAGENT_RUN: run.id } } },
+    }),
     { mode: 0o600 }
   );
   const args = [
@@ -274,7 +285,9 @@ const server = http.createServer(async (request, response) => {
     // A tool server started by an agent app, passing its messages through.
     if (request.url === '/mcp') {
       if (!fromLocalProgram(request)) return json(403, { error: 'forbidden' });
-      return json(200, { reply: await handleLocally(await readJson(request)) });
+      const named = String(request.headers['x-openagent-run'] || '');
+      const handle = runs.has(named) ? handlerFor(named) : handleLocally;
+      return json(200, { reply: await handle(await readJson(request)) });
     }
 
     if (!fromExtension(request)) return json(403, { error: 'forbidden' });
@@ -397,7 +410,11 @@ if (SERVE) {
     if (state.mode !== 'relay') return handleLocally(message);
     const response = await fetch(`http://127.0.0.1:${PORT}/mcp`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-openagent-token': state.token },
+      headers: {
+        'content-type': 'application/json',
+        'x-openagent-token': state.token,
+        ...(process.env.OPENAGENT_RUN ? { 'x-openagent-run': process.env.OPENAGENT_RUN } : {}),
+      },
       body: JSON.stringify(message),
     });
     return (await response.json()).reply ?? null;

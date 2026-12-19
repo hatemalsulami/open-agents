@@ -86,21 +86,26 @@ Last updated 2026-12-20. All work is on the branch `claude/beautiful-goodall-1an
 
 Step 1 (Agents) is in progress.
 
-Proven on live sites:
-- The YouTube and X sources read in a quiet background tab in 4 to 6 seconds (40 videos, 13 posts), three runs in a row. This was measured before the X source learned to step down the page; see below.
+Proven on live sites, in hidden tabs, through the extension's own code (2026-12-20):
+- YouTube: 40 videos in about 5 seconds, every one with a thumbnail built from the video address (the hidden page supplies none).
+- X: 40 posts, each counted once, in their original language, in about 22 seconds. Chrome slows timers in hidden tabs to about one a second, so each scroll step costs about two seconds; fewer posts is proportionally faster.
 - Claude Code, on a subscription, drives the browser from a terminal and from the panel's Agent tab.
 
 Still to prove before step 1 is done. Each needs an agent run, which is the author's action:
-1. Asked about subscriptions, does Claude Code call the learned source first, or read the page? Read it off the panel: the first step should be `list_adapters` or `run_adapter`, not `read_page`.
-2. Two agents at once through Claude Code. They share one tab context today (`ctx` in `background/connector.js` is one object for every call), so expect them to fight over a tab. Fix after the check shows how it fails.
-3. Claude Code said it had shell and file access when started from the panel. It is started with `--tools ""`, which its own help (2.1.191) describes as "disable all tools". The connector now prints, at the start of each run, the tools Claude Code itself reports; the next run settles it.
+1. **A real multi-step task finishes on live sites.** This is step 1's own "done when", and it has not been run.
+2. Asked about subscriptions, does Claude Code call the learned source first, or read the page? Read it off the panel: the first step should be `list_adapters` or `run_adapter`, not `read_page`.
+3. Claude Code said it had shell and file access when started from the panel. It is started with `--tools ""`, which its own help (2.1.191) describes as "disable all tools". The connector prints, at the start of each run, the tools Claude Code itself reports; the next run settles it.
 
-Known faults: all five are fixed in code, with unit tests and a run of the extension in a test Chromium against the real connector. What each still needs in the test Chrome on live sites:
-1. One browser at a time. *Fixed and run end to end* with two browser profiles: the second is told "another browser is already connected" and takes over when the first switches off (within 30 seconds). Nothing more to prove.
-2. "Signed out" at once. The signed-out signs were read from the live sites on 2026-12-19 (X sends `/home` to its front page; YouTube shows a "Sign in" link). *To prove live:* sign out of one test site and refresh its source; it should say signed out in about a second.
-3. YouTube thumbnails are worked out from the video address when the page gives none. *To prove live:* refresh the source and look for pictures on the lower rows.
-4. Calls through Claude Code wait for approval when "Ask me before every action" is chosen. *Run end to end* with a stand-in agent app. `npm run connector:install` makes the service start at sign-in; the file it writes is unit-tested, but *installing it on a Mac has not been run*.
-5. X is collected one screen at a time (up to 40 posts) and the "Show original" control is clicked once per post. The control's place in the page was read from the live site; *clicking it, and how many posts a hidden tab yields, are unproven.* Expect the read to take longer than before (about 10 seconds for 40 posts).
+Fixed and run end to end in a test Chromium against the real connector (nothing more to prove):
+- Two agents at once through Claude Code. Each run now has its own tab context: the service names each run, and the extension keeps a tab per session. With a stand-in for Claude Code, two agents told to open different pages each read their own; before the fix both read the same one.
+- One browser at a time: a second browser is told "another browser is already connected" and takes over when the first switches off.
+- Calls through Claude Code wait for approval when "Ask me before every action" is chosen.
+
+Fixed, with something left to prove:
+- "Signed out" at once. The signs were read from the live sites. *To prove:* sign out of one test site and refresh its source.
+- `npm run connector:install` makes the service start at sign-in. The file it writes is unit-tested; *installing it on a Mac has not been run.*
+
+Not addressed by anything above: the first target has no path to it yet (who the ten people are, how they install an unpacked extension and a Node service, how use after 30 days would be known).
 
 Step 2 (Build) has a first draft of the app runtime in `docs/drafts/app-runtime.patch`. It is unwired and does not build as is; treat it as notes.
 

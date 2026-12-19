@@ -10,7 +10,7 @@ import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
-import { setApprovalGate, startConnector } from './connector.js';
+import { createRunContext, setApprovalGate, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode } from './harness.js';
 import {
@@ -65,15 +65,13 @@ function setStatus(session, status) {
 
 // ------------------------------------------- approval for connector calls
 
-// Sessions with a Claude Code task running, newest last. A call that arrives
-// through the connector belongs to one of them, or to an agent app the user
-// is typing in directly (a terminal), which gets a session of its own.
-const harnessSessions = [];
+// A call that arrives through the connector belongs to the session whose
+// Claude Code task made it, or to an agent app the user is typing in directly
+// (a terminal), which gets a session of its own.
 let terminalSession = null;
 
-function sessionForConnectorCall() {
-  const running = harnessSessions.at(-1);
-  if (running) return running;
+function sessionForConnectorCall(owner) {
+  if (owner && sessions.has(owner.id)) return owner;
   if (!terminalSession || !sessions.has(terminalSession.id)) {
     terminalSession = createSession('Claude Code');
     terminalSession.autoTitled = true;
@@ -86,8 +84,8 @@ setApprovalGate(
   createConnectorGate({
     approvalMode: async () => (await chrome.storage.local.get('config')).config?.approvalMode ?? DEFAULT_CONFIG.approvalMode,
     panelOpen: () => panelPort !== null,
-    ask: (call) => {
-      const session = sessionForConnectorCall();
+    ask: ({ owner, ...call }) => {
+      const session = sessionForConnectorCall(owner);
       emitTo(session, { kind: 'approval_request', call });
       setStatus(session, 'waiting');
       return {
@@ -107,10 +105,12 @@ setApprovalGate(
 /** Hands the task to Claude Code on this computer and relays its steps. */
 async function runHarnessTask(session, text) {
   setStatus(session, 'running');
-  harnessSessions.push(session);
+  // The agent keeps its tab from one message to the next, and never shares it.
+  session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
   const run = runWithClaudeCode({
     prompt: text,
     resume: session.harnessConversation,
+    context: session.connectorContext,
     onEvent: (event) => {
       trackActivity(session, event);
       emitTo(session, event);
@@ -125,8 +125,6 @@ async function runHarnessTask(session, text) {
     if (!failed) emitTo(session, { kind: 'done', stopped });
   } finally {
     session.run = null;
-    const index = harnessSessions.indexOf(session);
-    if (index >= 0) harnessSessions.splice(index, 1);
   }
 }
 

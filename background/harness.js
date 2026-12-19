@@ -3,17 +3,18 @@
 // prompt, relays the app's steps to the panel, and can stop it. The app keeps
 // its own sign-in, so the user's subscription is used by the vendor's own app.
 
-import { connectorRequest, wakeConnector } from './connector.js';
+import { connectorRequest, forgetRun, registerRun, wakeConnector } from './connector.js';
 
 const SERVICE_HELP =
   'Start it in a terminal, from the open-agents folder: npm run connector — and leave that window open. ' +
   'To have it start by itself whenever you sign in to this computer, run once: npm run connector:install';
 
 /**
- * @param {{ prompt: string, resume?: string, onEvent: (event: object) => void }} options
+ * @param {{ prompt: string, resume?: string, context?: object, onEvent: (event: object) => void }} options
+ *   `context` (see createRunContext) is where this agent works; its calls are kept to it.
  * @returns {{ done: Promise<{ conversation?: string, stopped: boolean }>, stop: () => void }}
  */
-export function runWithClaudeCode({ prompt, resume, onEvent }) {
+export function runWithClaudeCode({ prompt, resume, context, onEvent }) {
   let stopped = false;
   let runId = null;
 
@@ -56,6 +57,7 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
     let conversation;
     try {
       ({ runId } = await connectorRequest('/agent/start', { prompt, resume }));
+      if (context) registerRun(runId, context);
       let after = 0;
       for (;;) {
         await chrome.runtime.getPlatformInfo(); // keeps the worker awake during a long run
@@ -69,6 +71,8 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
       }
     } catch (error) {
       if (!stopped) onEvent({ kind: 'error', text: `Lost the connector during the run: ${error?.message || error}` });
+    } finally {
+      if (runId) forgetRun(runId);
     }
     return { conversation, stopped };
   })();
