@@ -10,6 +10,7 @@ import { createScope } from './scope.js';
 
 const SETTINGS_KEY = 'connector';
 const STATUS_KEY = 'connectorStatus';
+const BROWSER_KEY = 'connectorBrowserId';
 const ALARM = 'openagent-connector';
 export const DEFAULT_PORT = 8791;
 
@@ -28,6 +29,17 @@ const ctx = {
 
 let looping = false;
 let connected = null;
+let reason = null;
+let browserId = null;
+
+/** A random name for this browser profile, so the connector can tell two browsers apart. */
+async function readBrowserId() {
+  if (browserId) return browserId;
+  const stored = (await chrome.storage.local.get(BROWSER_KEY))[BROWSER_KEY];
+  browserId = typeof stored === 'string' && stored ? stored : crypto.randomUUID();
+  if (browserId !== stored) await chrome.storage.local.set({ [BROWSER_KEY]: browserId });
+  return browserId;
+}
 
 async function readSettings() {
   const stored = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY] || {};
@@ -35,21 +47,28 @@ async function readSettings() {
   return { enabled: stored.enabled === true, port: port >= 1024 && port <= 65535 ? port : DEFAULT_PORT };
 }
 
-async function setStatus(next) {
-  if (connected === next) return;
+/** `why` says what is in the way when not connected: 'other-browser', or null for "not running". */
+async function setStatus(next, why = null) {
+  if (connected === next && reason === why) return;
   connected = next;
-  await chrome.storage.local.set({ [STATUS_KEY]: { connected: next, at: new Date().toISOString() } });
+  reason = why;
+  await chrome.storage.local.set({ [STATUS_KEY]: { connected: next, reason: why, at: new Date().toISOString() } });
 }
+
+class OtherBrowserError extends Error {}
+
 
 async function post(port, path, body, timeoutMs) {
   const response = await fetch(`http://127.0.0.1:${port}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-openagent': '1' },
+    headers: { 'content-type': 'application/json', 'x-openagent': '1', 'x-openagent-browser': await readBrowserId() },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`Connector answered ${response.status}`);
-  return response.json();
+  const reply = await response.json();
+  if (reply.otherBrowser === true) throw new OtherBrowserError(reply.error || 'Another browser is connected.');
+  return reply;
 }
 
 /** Calls act on the tab the agent last used, or the one the user is looking at. */
@@ -94,9 +113,10 @@ async function loop() {
       let reply;
       try {
         reply = await post(port, '/poll', announce ? { tools } : {}, 30000);
-      } catch {
-        // The connector script is not running. The alarm tries again later.
-        await setStatus(false);
+      } catch (error) {
+        // Either the connector is not running, or it is driving another
+        // browser. The alarm tries again later.
+        await setStatus(false, error instanceof OtherBrowserError ? 'other-browser' : null);
         break;
       }
       await setStatus(true);
@@ -118,6 +138,11 @@ async function sync() {
     loop();
   } else {
     await chrome.alarms.clear(ALARM);
+    // Tell the connector this browser is leaving, so another can take over at once.
+    if (connected === true) {
+      const { port } = await readSettings();
+      await post(port, '/bye', {}, 3000).catch(() => {});
+    }
     await setStatus(false);
   }
 }
@@ -132,10 +157,12 @@ export async function connectorRequest(path, body, timeoutMs = 30000) {
 export async function wakeConnector(waitMs = 4000) {
   const { enabled } = await readSettings();
   if (!enabled) return 'off';
+  if (connected !== true) reason = null; // ask afresh rather than trust an old answer
   loop();
   const deadline = Date.now() + waitMs;
-  while (connected !== true && Date.now() < deadline) await new Promise((r) => setTimeout(r, 150));
-  return connected === true ? 'connected' : 'unreachable';
+  while (connected !== true && reason !== 'other-browser' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 150));
+  if (connected === true) return 'connected';
+  return reason === 'other-browser' ? 'other-browser' : 'unreachable';
 }
 
 export function startConnector() {

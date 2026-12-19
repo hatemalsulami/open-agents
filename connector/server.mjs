@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED } from '../dist/connector/index.js';
+import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED, OTHER_BROWSER } from '../dist/connector/index.js';
 
 const SERVE = process.argv.includes('--serve');
 const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
@@ -219,6 +219,20 @@ const server = http.createServer(async (request, response) => {
     if (!fromExtension(request)) return json(403, { error: 'forbidden' });
     const body = await readJson(request);
 
+    // Anyone may ask whether the service is up; it changes nothing.
+    if (request.url === '/agent/health') {
+      return json(200, { service: SERVE, claude: SERVE ? claudeVersion ?? (await checkClaude()) : null });
+    }
+
+    // One browser is driven at a time. A second one with the switch on is told
+    // so plainly, instead of the two taking turns and both looking broken.
+    const browser = String(request.headers['x-openagent-browser'] || '');
+    if (request.url === '/bye') {
+      queue.release(browser);
+      return json(200, {});
+    }
+    if (!queue.admit(browser)) return json(200, { otherBrowser: true, error: OTHER_BROWSER });
+
     switch (request.url) {
       case '/poll':
         if (Array.isArray(body.tools)) {
@@ -236,9 +250,6 @@ const server = http.createServer(async (request, response) => {
           ...(typeof body.imageDataUrl === 'string' ? { imageDataUrl: body.imageDataUrl } : {}),
         });
         return json(200, {});
-
-      case '/agent/health':
-        return json(200, { service: SERVE, claude: SERVE ? claudeVersion ?? (await checkClaude()) : null });
 
       case '/agent/start': {
         if (!SERVE) return json(409, { error: 'not-a-service' });

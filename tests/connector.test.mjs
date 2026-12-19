@@ -105,3 +105,68 @@ test('claude events: text, tool call and result, conversation id, error', async 
   assert.equal(failed[0].needsSetup, true);
   assert.deepEqual(map('garbage'), []);
 });
+
+test('queue: one browser is driven; a second is refused until the first leaves or goes quiet', async () => {
+  let clock = 1000;
+  const queue = createQueue({ presenceMs: 500, pollHoldMs: 50, now: () => clock });
+  assert.equal(queue.admit('first'), true);
+  queue.hello([tool]);
+  assert.equal(queue.admit('second'), false);
+  assert.equal(queue.admit('first'), true);
+  assert.equal(queue.tools().length, 1);
+
+  // The first browser goes quiet: the second takes over and must introduce itself.
+  clock += 1000;
+  assert.equal(queue.admit('second'), true);
+  assert.equal(queue.needsHello(), true);
+  queue.hello([tool]);
+  assert.equal(queue.admit('first'), false);
+
+  // Leaving hands the place over without waiting.
+  queue.release('first'); // not the driven browser: nothing happens
+  assert.equal(queue.admit('first'), false);
+  queue.release('second');
+  assert.equal(queue.connected(), false);
+  assert.equal(queue.admit('first'), true);
+});
+
+test('service: two browsers with the switch on — one is connected, the other is told why not', async (t) => {
+  const { spawn } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const home = mkdtempSync(path.join(tmpdir(), 'openagent-test-'));
+  const child = spawn(process.execPath, ['connector/server.mjs', '--serve'], {
+    env: { ...process.env, HOME: home, USERPROFILE: home, OPENAGENT_PORT: String(port), OPENAGENT_CLAUDE: 'no-such-program' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  t.after(() => child.kill());
+  await new Promise((resolve, reject) => {
+    child.stderr.on('data', (chunk) => String(chunk).includes('is running') && resolve());
+    child.on('exit', () => reject(new Error('the connector did not start')));
+  });
+
+  const ask = async (browser, route, body = {}) => {
+    const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'chrome-extension://test', 'x-openagent': '1', ...(browser ? { 'x-openagent-browser': browser } : {}) },
+      body: JSON.stringify(body),
+    });
+    return response.json();
+  };
+
+  assert.deepEqual(await ask('a', '/poll', { tools: [tool] }), {});
+  const refused = await ask('b', '/poll', { tools: [tool] });
+  assert.equal(refused.otherBrowser, true);
+  assert.match(refused.error, /Another browser/);
+  assert.equal((await ask('b', '/agent/start', { prompt: 'hi' })).otherBrowser, true);
+  // Asking whether the service is up is open to both and takes nobody's place.
+  assert.equal((await ask('b', '/agent/health')).service, true);
+  assert.equal((await ask('', '/agent/health')).service, true);
+  assert.deepEqual(await ask('a', '/poll', { tools: [tool] }), {});
+  // The first browser turns its switch off: the second is let in at once.
+  await ask('a', '/bye');
+  assert.deepEqual(await ask('b', '/poll', { tools: [tool] }), {});
+  assert.equal((await ask('a', '/poll', { tools: [tool] })).otherBrowser, true);
+});

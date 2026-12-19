@@ -91,10 +91,12 @@ async function renderConnector() {
   const stored = await chrome.storage.local.get(['connector', 'connectorStatus']);
   const enabled = stored.connector?.enabled === true;
   const connected = enabled && stored.connectorStatus?.connected === true;
+  // The connector is running but driving another browser: the set-up commands would not help.
+  const taken = enabled && !connected && stored.connectorStatus?.reason === 'other-browser';
   $('connector-enabled').checked = enabled;
-  $('connector-setup').hidden = !enabled || connected;
+  $('connector-setup').hidden = !enabled || connected || taken;
   const status = $('connector-status');
-  status.textContent = !enabled ? '' : t(connected ? 'connector.connected' : 'connector.waiting');
+  status.textContent = !enabled ? '' : t(connected ? 'connector.connected' : taken ? 'connector.otherBrowser' : 'connector.waiting');
   status.classList.toggle('on', connected);
 }
 

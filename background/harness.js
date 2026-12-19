@@ -24,6 +24,13 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
       fail('Claude Code needs permission to use this browser. In Settings, turn on "Let Claude Code and Gemini CLI use this browser".');
       return { stopped };
     }
+    if (link === 'other-browser') {
+      onEvent({
+        kind: 'error',
+        text: 'Another browser on this computer is already connected to the connector, and only one can be driven at a time. Turn the switch off in that browser (Settings), then try again here.',
+      });
+      return { stopped };
+    }
     if (link === 'unreachable') {
       fail(`The OpenAgent connector is not running on this computer. ${SERVICE_HELP}`);
       return { stopped };
