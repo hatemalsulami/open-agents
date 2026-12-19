@@ -1,14 +1,12 @@
-// Selector lists cover both the older grid markup and the newer "lockup" cards.
-// NOT yet verified against the live site — the first real run decides.
-const TITLE_LINK = [
-    'a#video-title-link',
-    'a.yt-lockup-metadata-view-model__title',
-    'a.yt-lockup-metadata-view-model-wiz__title',
-    'a#video-title',
-];
+// Verified against the live site on 2026-12-19. YouTube renames its classes
+// often, so the title and link are found by structure (the card's heading and
+// the link inside it), with the older id-based names kept as fallbacks.
+// Ad cards have no heading, so the contract drops them.
+const TITLE = ['h3 a', 'a#video-title-link', 'h3'];
+const LINK = ['h3 a[href]', 'a[href*="/watch?v="]', 'a[href*="/shorts/"]'];
 export const youtubeSubscriptions = {
     id: 'youtube.subscriptions',
-    version: 1,
+    version: 2,
     title: 'YouTube — latest videos from your subscriptions',
     site: 'youtube.com',
     kind: 'read',
@@ -22,8 +20,8 @@ export const youtubeSubscriptions = {
         items: ['ytd-rich-item-renderer', 'ytd-grid-video-renderer'],
         limit: 40,
         fields: {
-            title: { sel: TITLE_LINK },
-            url: { sel: TITLE_LINK, attr: 'href' },
+            title: { sel: TITLE },
+            url: { sel: LINK, attr: 'href' },
             channel: {
                 sel: ['ytd-channel-name a', 'a[href^="/@"]', '.yt-content-metadata-view-model__metadata-row a'],
             },

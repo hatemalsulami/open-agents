@@ -212,5 +212,21 @@ test('formatters produce compact text for the agent', async () => {
   assert.match(formatRun(failed), /save_adapter/);
 
   const list = formatList(await listAdapters(store), await readHealth(store));
-  assert.match(list, /youtube\.subscriptions v1 \[builtin\].*never run/);
+  assert.match(list, /youtube\.subscriptions v2 \[builtin\].*never run/);
+});
+
+test('runAdapter retries once when the page did not render, then succeeds', async () => {
+  const spec = validateSpec(validSpec()).spec;
+  let calls = 0;
+  const driver = {
+    extract: async () => {
+      calls += 1;
+      return calls === 1
+        ? { url: spec.source.url, ready: false, itemCount: 0, items: [] }
+        : { url: spec.source.url, ready: true, itemCount: 3, items: goodItems(3) };
+    },
+  };
+  const result = await runAdapter(spec, driver);
+  assert.equal(result.ok, true);
+  assert.equal(calls, 2);
 });

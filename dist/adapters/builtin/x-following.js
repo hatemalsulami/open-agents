@@ -1,6 +1,7 @@
 // Reads the "Following" tab of the home timeline: accounts the user chose, in
-// order, without the recommendation feed. NOT yet verified against the live
-// site — the first real run decides.
+// order, without the recommendation feed. Verified against the live site on
+// 2026-12-19. X keeps only the posts near the viewport in the page, so one run
+// returns a screenful, not the whole timeline.
 export const xFollowing = {
     id: 'x.following',
     version: 1,

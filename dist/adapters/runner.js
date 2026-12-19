@@ -36,6 +36,10 @@ export async function runAdapter(spec, driver, options = {}) {
     let raw;
     try {
         raw = await driver.extract(spec.source, spec.extract);
+        // Heavy sites sometimes fail to render in a background tab. One retry is
+        // cheap and separates a slow load from a real breakage.
+        if (!raw.ready)
+            raw = await driver.extract(spec.source, spec.extract);
     }
     catch (err) {
         result = fail('open', [err instanceof Error ? err.message : String(err)]);

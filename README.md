@@ -47,7 +47,7 @@ Driving a page click by click costs a model call per step. An **adapter** remove
 
 When a site changes, the contract fails loudly instead of returning wrong data, and the agent is told to repair the adapter. Adapters are data, not code: read-only, https-only, confined to their own site, and validated before they are stored.
 
-Built in: `youtube.subscriptions` and `x.following`. **Their selectors have not yet been verified against the live sites** — expect the first run to need a repair.
+Built in: `youtube.subscriptions` and `x.following`, both verified against the live sites on 2026-12-19. Sites change; when one does, the contract fails and the adapter needs a repair.
 
 ### Working on the adapter runtime
 
