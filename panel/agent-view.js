@@ -323,9 +323,15 @@ export function createAgentView({ onOpenSettings }) {
     details.querySelector('.hint').textContent =
       event.summary || String(event.input?.url || event.input?.text || event.input?.id || event.input?.ref || '').slice(0, 60);
 
+    // What the step was given, then what it returned. A step with neither
+    // (still running, or no input) has nothing to open, so it shows no box.
     const body = details.querySelector('pre');
-    body.textContent = JSON.stringify(event.input || {}, null, 2);
-    if (event.detail) body.textContent += `\n\n→ ${event.detail}`;
+    const parts = [];
+    if (event.input && Object.keys(event.input).length > 0) parts.push(JSON.stringify(event.input, null, 2));
+    if (event.detail) parts.push(event.detail);
+    body.textContent = parts.join('\n\n');
+    body.hidden = parts.length === 0;
+    details.classList.toggle('is-empty', parts.length === 0 && !event.imageDataUrl);
 
     if (event.imageDataUrl && !details.querySelector('img')) {
       const img = el('img');
