@@ -108,6 +108,7 @@ export function summarizeRun(events, meta) {
         sessionId: meta.sessionId,
         provider: meta.provider,
         voice: meta.voice,
+        ...(meta.quick ? { quick: true } : {}),
         request,
         target,
         steps,

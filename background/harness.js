@@ -12,10 +12,11 @@ const SERVICE_HELP =
 /**
  * @param {{ prompt: string, resume?: string, context?: object, onEvent: (event: object) => void, fast?: boolean }} options
  *   `fast` asks for the quicker model, for a spoken command the person is waiting on.
+ *   `quick` is the person's Fast switch: the same model, thinking less between steps.
  *   `context` (see createRunContext) is where this agent works; its calls are kept to it.
  * @returns {{ done: Promise<{ conversation?: string, stopped: boolean }>, stop: () => void }}
  */
-export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = false }) {
+export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = false, quick = false }) {
   let stopped = false;
   let runId = null;
 
@@ -57,7 +58,7 @@ export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = fal
 
     let conversation;
     try {
-      ({ runId } = await connectorRequest('/agent/start', { prompt, resume, fast }));
+      ({ runId } = await connectorRequest('/agent/start', { prompt, resume, fast, quick }));
       if (context) registerRun(runId, context);
       let after = 0;
       for (;;) {

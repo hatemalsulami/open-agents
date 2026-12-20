@@ -29,6 +29,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
     input: $('input'),
     send: $('send'),
     mic: $('mic'),
+    quick: $('quick'),
     stop: $('stop'),
     status: $('status'),
     statusText: $('status-text'),
@@ -505,6 +506,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
         // A spoken command is about the page in front of the person, every time.
         tabId: isFirst || voice ? tab?.id : undefined,
         voice,
+        quick: quickOn && !voice,
         mentions: mentions.getMentions(),
         restrictOrigins: mentions.getRestrictOrigins(),
       });
@@ -528,7 +530,19 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
     ui.model.textContent = problem ? t('agent.connect') : t('agent.model', name);
     ui.model.classList.toggle('warn', !!problem);
     ui.model.title = problem || '';
+    // Fast is a way of starting Claude Code, so it is offered only when that is the agent.
+    if (ui.quick) ui.quick.hidden = config.provider !== 'claudecode' || !!problem;
   }
+
+  // The Fast switch is remembered, and applies to each request as it is sent.
+  let quickOn = false;
+  const showQuick = () => ui.quick?.setAttribute('aria-pressed', String(quickOn));
+  chrome.storage.local.get('agent.quick').then((kept) => { quickOn = kept['agent.quick'] === true; showQuick(); });
+  ui.quick?.addEventListener('click', () => {
+    quickOn = !quickOn;
+    chrome.storage.local.set({ 'agent.quick': quickOn });
+    showQuick();
+  });
 
   ui.send.addEventListener('click', send);
   ui.input.addEventListener('input', autosize);

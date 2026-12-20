@@ -325,8 +325,15 @@ with an emoji, since gated); medium 73, 318, 66 s (uneven). Building the
 orders page at low effort took 76-130 s against 92 s, but was worse: wrong
 field paths or dropped fields, and fewer orders. So low effort is good for
 changing a site and not yet for building a page; it is a setting, not the
-default. Not tried on real sites. Next for speed: a Fast switch per request
-in the panel instead of a connector setting.
+default. Not tried on real sites.
+
+**Fast switch.** A switch in the Agent composer, shown when Claude Code is
+the agent and remembered. On, the next request starts Claude Code at low
+effort on the same model and carries on the same conversation; off, the next
+one is back to normal. The build log marks which requests were Fast. Its
+tooltip says what it trades: good for changing a site, off for building a
+page. Checked in a browser with a stand-in (14 checks) and with a real Claude
+Code switching mid-conversation. Not in the builder tab or the home page.
 
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one

@@ -179,7 +179,7 @@ const VOICE_BRIEF =
   'Still ask before anything that posts, buys, sends or deletes.';
 
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text, userTabId, { voice = false } = {}) {
+async function runHarnessTask(session, text, userTabId, { voice = false, quick = false } = {}) {
   setStatus(session, 'running');
   // The agent keeps its tab from one message to the next, and never shares it.
   session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
@@ -198,6 +198,7 @@ async function runHarnessTask(session, text, userTabId, { voice = false } = {}) 
     (voice ? `\n\n[${VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
   const run = runWithClaudeCode({
     fast: voice,
+    quick: quick && !voice,
     prompt: situated,
     resume: session.harnessConversation,
     context: session.connectorContext,
@@ -275,6 +276,7 @@ async function runTask(session, text, options = {}) {
         sessionId: session.id,
         provider: config.provider || '',
         voice: options.voice === true,
+        quick: options.quick === true,
         startedAt,
         endedAt: Date.now(),
       });
@@ -287,7 +289,7 @@ async function runTask(session, text, options = {}) {
   }
 }
 
-async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false } = {}) {
+async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -300,7 +302,7 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice });
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick });
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -627,6 +629,7 @@ chrome.runtime.onConnect.addListener((port) => {
             mentions: msg.mentions || [],
             restrictOrigins: !!msg.restrictOrigins,
             voice: msg.voice === true,
+            quick: msg.quick === true,
           });
         } else {
           send({ type: 'session_lost', text: msg.text });

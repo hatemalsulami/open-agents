@@ -289,9 +289,10 @@ function startAgent(name, resume, fast) {
     // still applies. OPENAGENT_KEEP_SETTINGS=1 loads them as before.
     ...(KEEP_SETTINGS ? [] : ['--setting-sources', '', '--disable-slash-commands']),
     '--append-system-prompt', PANEL_BRIEF,
-    ...(fast ? ['--model', FAST_MODEL] : []),
-    // How hard Claude Code thinks between steps. Most of a build's time is that thinking, not the tools.
-    ...(!fast && EFFORT ? ['--effort', EFFORT] : []),
+    ...(fast === true ? ['--model', FAST_MODEL] : []),
+    // How hard Claude Code thinks between steps. Most of a build's time is that
+    // thinking, not the tools. "quick" is the person's Fast switch for one request.
+    ...(fast === 'quick' ? ['--effort', 'low'] : fast !== true && EFFORT ? ['--effort', EFFORT] : []),
     ...(resume ? ['--resume', String(resume)] : []),
   ];
 
@@ -567,7 +568,7 @@ const server = http.createServer(async (request, response) => {
       case '/agent/start': {
         if (!SERVE) return json(409, { error: 'not-a-service' });
         if (typeof body.prompt !== 'string' || !body.prompt.trim()) return json(400, { error: 'prompt is required' });
-        return json(200, { runId: startRun({ prompt: body.prompt, resume: body.resume, fast: body.fast === true }).id });
+        return json(200, { runId: startRun({ prompt: body.prompt, resume: body.resume, fast: body.fast === true ? true : body.quick === true ? 'quick' : false }).id });
       }
 
       case '/agent/warm': {

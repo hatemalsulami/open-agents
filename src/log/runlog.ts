@@ -33,6 +33,8 @@ export interface RunRecord {
   sessionId: string;
   provider: string;
   voice: boolean;
+  /** The person's Fast switch was on for this request. */
+  quick?: boolean;
   request: string;
   /** What was built or changed, when the run did that. */
   target: string;
@@ -56,6 +58,8 @@ export interface RunMeta {
   sessionId: string;
   provider: string;
   voice: boolean;
+  /** The person's Fast switch was on for this request. */
+  quick?: boolean;
   startedAt: number;
   endedAt: number;
 }
@@ -159,6 +163,7 @@ export function summarizeRun(events: LoggedEvent[], meta: RunMeta): RunRecord {
     sessionId: meta.sessionId,
     provider: meta.provider,
     voice: meta.voice,
+    ...(meta.quick ? { quick: true } : {}),
     request,
     target,
     steps,
