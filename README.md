@@ -13,6 +13,10 @@ Where this is going: see [ROADMAP.md](ROADMAP.md).
 
 No server, no telemetry, and nothing to build to use it (the compiled output is committed). Keys stay in `chrome.storage.local` and requests go **directly** from your browser to the provider you chose — or never leave your machine at all.
 
+## Keeping and sharing an app
+
+An app you made has **Save as a file** on its card: one file with the app and the sources it was taught. It holds none of your data. **Add from a file**, at the foot of the Apps tab, takes an app, a boost or a backup; the app runs on the other person's own accounts and still asks them for Allow. **Back up everything** writes all your apps and boosts to one file.
+
 ## What an app can ask for
 
 Beyond reading its sources, an app may ask for three things, each shown to

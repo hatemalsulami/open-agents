@@ -12,7 +12,7 @@ import {
   openAppTab,
   removeApp,
   removeBoost,
-  allowBoost, boostScriptsAvailable, importBoost, setBoostOn,
+  allowBoost, boostScriptsAvailable, exportAll, exportApp, importFile, setBoostOn,
 } from '../dist/apps/index.js';
 import { getPicture, listRecordings, removeRecording } from '../dist/record/index.js';
 import { listJobs, removeJob, sayStep } from '../dist/jobs/index.js';
@@ -70,6 +70,8 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
     button('button quiet', t('apps.customize'), () => (onBuild ? onBuild({ ask: 'customize', app: app.id }) : onAsk(t('apps.customizePrompt', app.name, app.id)))).dataset.action = 'customize';
     button('button quiet', t('apps.remix'), () => (onBuild ? onBuild({ ask: 'remix', app: app.id }) : onAsk(t('apps.remixPrompt', app.name, app.id)))).dataset.action = 'remix';
     if (app.origin === 'user') {
+      // One file with the app and the sources it was taught: a copy to keep or to give away.
+      button('link', t('share.save'), async () => download(`${app.id}.app.json`, await exportApp(store, app.id))).dataset.action = 'save-file';
       button('link', t(changedBuiltIn ? 'apps.reset' : 'apps.remove'), async () => {
         await removeApp(store, app.id);
         refresh();
@@ -286,23 +288,48 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
     return start;
   }
 
-  // A boost someone saved as a file is added here; it arrives switched off.
+  function download(name, text) {
+    if (!text) return;
+    const href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    Object.assign(document.createElement('a'), { href, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(href), 10000);
+  }
+
+  /** What a file brought, in one sentence. */
+  function sayImport(result) {
+    if (!result.ok) return t('boostSet.importFailed', result.errors[0]);
+    if (result.kind === 'boost') return t('boostSet.imported', result.name);
+    if (result.kind === 'backup') return t('share.restored', String(result.apps.filter((a) => !a.same).length), String(result.boosts.length));
+    const app = result.app;
+    if (app.same) return t('share.same', app.name);
+    return [
+      t(app.copy ? 'share.addedCopy' : 'share.added', app.name),
+      app.sourcesMissing.length ? t('share.missingSources', app.sourcesMissing.join(', ')) : '',
+      app.jobsMissing.length ? t('share.missingJobs') : '',
+    ].filter(Boolean).join(' ');
+  }
+
+  // One place to bring a file in, whatever it holds: an app, a boost or a
+  // backup. Nothing arrives agreed to: an app asks for Allow, a boost is off.
   function importRow() {
     const row = el('div', 'import-row');
     const pick = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json', hidden: true });
-    const open = el('button', 'link', t('boostSet.import'));
-    open.dataset.action = 'import-boost';
+    const open = el('button', 'link', t('share.import'));
+    open.dataset.action = 'import';
+    const backup = el('button', 'link', t('share.backup'));
+    backup.dataset.action = 'backup';
     const said = el('span', 'hint');
+    said.dataset.role = 'import-said';
     open.addEventListener('click', () => pick.click());
+    backup.addEventListener('click', async () => download(`openagent-backup-${new Date().toISOString().slice(0, 10)}.json`, await exportAll(store)));
     pick.addEventListener('change', async () => {
       const file = pick.files?.[0];
       if (!file) return;
-      const result = await importBoost(store, await file.text());
-      importSaid = result.ok ? t('boostSet.imported', result.boost.name) : t('boostSet.importFailed', result.errors[0]);
+      importSaid = sayImport(await importFile(store, await file.text(), (await listJobs(store)).map((job) => job.id)));
       refresh();
     });
     said.textContent = importSaid;
-    row.append(open, pick, said);
+    row.append(open, backup, pick, said);
     return row;
   }
 
@@ -342,9 +369,10 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
     };
     list.replaceChildren(
       group('pages', t('launch.pages'), t('launch.pagesHint'), apps.map((app) => row(app, titles))),
-      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), importRow(), newBoost()),
+      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), null, newBoost()),
       jobsSection(jobs),
       recordingsSection(recordings),
+      importRow(),
     );
   }
 

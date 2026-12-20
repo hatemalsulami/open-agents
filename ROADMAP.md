@@ -231,6 +231,16 @@ because the test browser cannot bring a self-reloaded extension back. The
 first real proof is the next merge on the author's Mac. The side panel closes
 on a reload and has to be opened again by hand.
 
+**Apps as files (2026-12-20).** An app the person made has "Save as a file":
+one file with the app and the sources it was taught, and no data, approval or
+saved job. "Add from a file" at the foot of the Apps tab takes an app, a boost
+or a backup; "Back up everything" writes all apps and boosts to one file.
+Nothing already in the browser is written over (a clashing app is added
+beside it), an added app still asks for Allow, and an added boost is off.
+Checked in a test browser across two profiles. Not carried yet: saved jobs,
+recordings and conversations. Opening an app on a phone still needs a hosted
+snapshot, which is undecided.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log
