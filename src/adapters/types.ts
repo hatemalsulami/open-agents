@@ -91,6 +91,23 @@ export interface ExtractSpec {
   clickEach?: Selector;
 }
 
+/**
+ * Reads the data the site itself loads, instead of what it draws. A dashboard
+ * usually draws a few columns of what its own request brought back; this
+ * takes the rest. The page makes its requests exactly as it always does, as
+ * the signed-in person; nothing about their sign-in is read or kept.
+ */
+export interface DataSpec {
+  /** Regular expression matched against the address of a request the page makes. */
+  match: string;
+  /** Where the list is inside the answer, as a dot path ("data", "data.orders"); "" when the answer is the list. */
+  items: string;
+  /** Field name to dot path inside one item ("customer.name"). */
+  fields: Record<string, string>;
+  /** Asks for further pages the same way the page asked for the first. */
+  more?: { /** The page-number parameter in the request's address. */ param: string; /** Pages to read in all (2–10). */ pages: number };
+}
+
 export interface AdapterSpec {
   /** "<site>.<capability>", e.g. "youtube.subscriptions". */
   id: string;
@@ -102,6 +119,8 @@ export interface AdapterSpec {
   kind: 'read';
   source: SourceSpec;
   extract: ExtractSpec;
+  /** When given, items come from the site's own data and `extract` is not used. */
+  data?: DataSpec;
   contract: Contract;
   /** How one item is best shown on its own, when the site offers a way. */
   view?: ViewRule;
@@ -169,7 +188,7 @@ export interface PageDriver {
    * `visible` asks for a page the user can see: some sites draw nothing while
    * their tab is hidden.
    */
-  extract(source: SourceSpec, extract: ExtractSpec, options?: { visible?: boolean }): Promise<RawExtraction>;
+  extract(source: SourceSpec, extract: ExtractSpec, options?: { visible?: boolean; data?: DataSpec }): Promise<RawExtraction>;
 }
 
 /** Key-value persistence. chrome.storage.local in the extension, a Map in tests. */

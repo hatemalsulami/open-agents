@@ -256,6 +256,27 @@ file. The builder tab is now reached from the home page and from Customize
 and Remix. Checked in a test browser with a stand-in agent; not with a real
 agent and not on a real site.
 
+**Sources can read a site's own data (2026-12-20).** The author's first real
+run on a store dashboard gave a thin page: the source read the 15 rows and 5
+columns the page drew. A source can now carry `data` instead of `extract`: it
+reads the JSON the page itself loads (address pattern, path to the list,
+field paths) and can ask for further pages the way the page asked for the
+first. The page makes its requests as it always does; what a request carried
+stays in the page and is never stored or shown to the agent. `suggest_adapter`
+loads the page again and offers these lists (D1, D2…) beside the drawn ones.
+On a stand-in dashboard that loads orders from its own API with a token: 60
+orders with all fields instead of 15 with three; a real Claude Code chose the
+data source by itself and built an orders page with totals, filters and
+search in 92 s. Not tried on a real site. Limits: reading only (GET), at most
+10 pages, and a site that loads its data in a way the note-taking does not
+see (a web socket, a worker) still needs the drawn page.
+
+The same run showed the agent reporting a nav change that the page did not
+show: "to the right" was read as moving items inside the bar. It is now told
+to ask when a layout request can mean two things, to check a boost with a
+screenshot without loading the page again, and never to report a change the
+screenshot does not show.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

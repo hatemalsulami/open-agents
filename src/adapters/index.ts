@@ -10,3 +10,6 @@ export { resolveView } from './view.js';
 export type { ResolvedView } from './view.js';
 export type * from './types.js';
 export { BUILTIN_ADAPTERS } from './builtin/index.js';
+export { asText, mapItems, pathGet, suggestData } from './data-extract.js';
+export type { DataCandidate, SeenAnswer } from './data-extract.js';
+export { seeAnswers } from './chrome-driver.js';

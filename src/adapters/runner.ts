@@ -83,12 +83,13 @@ export async function runAdapter(spec: AdapterSpec, driver: PageDriver, options:
   let raw: RawExtraction | undefined;
 
   try {
-    raw = await driver.extract(spec.source, spec.extract);
+    const data = spec.data ? { data: spec.data } : {};
+    raw = await driver.extract(spec.source, spec.extract, data);
     // Some sites draw nothing while their tab is hidden. The quiet background
     // tab is tried first; if it comes back empty, the page is opened once more
     // where it can be seen, which separates "not drawn" from a real breakage.
     // A signed-out page is not retried: showing it again would not sign anyone in.
-    if (!raw.ready && !raw.signedOut) raw = await driver.extract(spec.source, spec.extract, { visible: true });
+    if (!raw.ready && !raw.signedOut) raw = await driver.extract(spec.source, spec.extract, { visible: true, ...data });
   } catch (err) {
     result = fail('open', [err instanceof Error ? err.message : String(err)]);
     if (options.store) await recordHealth(options.store, result);
@@ -101,7 +102,7 @@ export async function runAdapter(spec: AdapterSpec, driver: PageDriver, options:
     result = fail(
       'extract',
       [
-        `The page (${raw.url}) never showed the expected content. ` +
+        (spec.data ? `The page (${raw.url}) never loaded data whose address matches ${spec.data.match}. ` : `The page (${raw.url}) never showed the expected content. `) +
           (spec.source.signedOut
             ? 'It did not look signed out, so the layout has probably changed and the selectors need repair.'
             : 'Either the user is not signed in to this site, or its layout changed and the selectors need repair.'),

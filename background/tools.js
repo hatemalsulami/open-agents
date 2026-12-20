@@ -365,13 +365,14 @@ export const TOOL_DEFINITIONS = [
     name: 'suggest_adapter',
     description:
       'TEACHING A NEW SITE STARTS HERE. On the page that shows the list the user wants (stories, posts, messages, orders, tiles of numbers), call this once: it finds what repeats on the page and returns, for each list it sees, the item selector, the fields with their selectors, three sample items, and a spec ready for save_adapter. ' +
+      'It also loads the page again and lists the data the site itself loaded (candidates D1, D2…): on a dashboard or any app-like site these carry far more fields and items than the drawn list, so prefer them when they hold what the user wants. ' +
       'Pick the candidate whose samples are what the user wants, give it an id and a title, then save_adapter and run_adapter. Do not probe the page with query_dom or find first; use them only to repair a field this got wrong. If no candidate fits, scroll or open the right page and call it again.',
     input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'save_adapter',
     description:
-      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
+      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. An adapter reads either the drawn page ("extract") or the site\'s own data ("data": {"match": regex for the request address, "items": dot path to the list, "fields": {name: dot path}, "more": {"param": "page", "pages": 4}}); suggest_adapter gives both kinds ready-made. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1189,7 +1190,39 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
     }
 
     case 'suggest_adapter': {
+      // First what the site itself loads: the page is loaded again while its
+      // own requests are noted. That is usually richer than what is drawn.
+      const seen = await adapters.seeAnswers(ctx.tabId).catch(() => []);
+      const dataFound = adapters.suggestData(seen);
       const found = await callPageTool(ctx.tabId, 'suggest_source', {});
+      const dataLines = [];
+      if (dataFound.length) {
+        const here = new URL(found?.url || (await chrome.tabs.get(ctx.tabId)).url);
+        const site = found?.site || here.hostname.replace(/^www\./, '');
+        const slugOf = site.split('.').slice(-2, -1)[0]?.replace(/[^a-z0-9]/g, '') || 'site';
+        dataLines.push(`\nTHE SITE'S OWN DATA, loaded by this page (${here.href}). Prefer one of these when it holds what the user wants: it has more fields than the drawn list, and "more" reads further pages.`);
+        dataFound.forEach((candidate, index) => {
+          const names = Object.keys(candidate.fields);
+          const required = names.find((name) => candidate.sample[name]) || names[0];
+          const spec = {
+            id: `${slugOf}.items`,
+            version: 1,
+            title: (found?.title || site).slice(0, 60),
+            site,
+            kind: 'read',
+            source: { url: here.href },
+            data: { match: candidate.match, items: candidate.items, fields: candidate.fields, ...(candidate.pageParam ? { more: { param: candidate.pageParam, pages: 4 } } : {}) },
+            contract: { minItems: Math.min(3, candidate.count), fields: { [required]: { type: 'string' } } },
+          };
+          dataLines.push(
+            `\nD${index + 1}. ${candidate.count} items from ${candidate.url.slice(0, 160)}${candidate.pageParam ? ` (pages by "${candidate.pageParam}")` : ''}`,
+            `   one item: ${names.map((name) => `${name}: ${String(candidate.sample[name] ?? '(empty)').slice(0, 40)}`).join(' | ')}`,
+            `   spec: ${JSON.stringify(spec)}`,
+          );
+        });
+        dataLines.push('\nFor a data spec: keep "data.match", "data.items" and the paths as given; rename or drop fields in "data.fields", and name the same fields in "contract.fields". It has no "extract". Raise "more.pages" (up to 10) when the user wants more than one page of the list.');
+      }
+      if (!found?.candidates?.length && dataLines.length) return { text: dataLines.join('\n') };
       if (!found?.candidates?.length) {
         return { text: `Nothing repeats on this page (${found?.url || 'no page'}) in a way that can be read as a list. Open the page that shows the list, wait for it to load or scroll once, and call suggest_adapter again.` };
       }
@@ -1216,7 +1249,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         );
       });
       lines.push('\nChoose the one whose samples are what the user wants, set "id" (site.capability) and "title", drop or rename fields, then save_adapter and run_adapter. A field that reads (empty) for every sample needs fixing or dropping.');
-      return { text: lines.join('\n') };
+      return { text: [...lines, ...dataLines].join('\n') };
     }
 
     case 'save_adapter': {

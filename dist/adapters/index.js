@@ -8,3 +8,5 @@ export { applyFallbacks, readHealth, runAdapter } from './runner.js';
 export { hostOnSite, validateSpec } from './spec.js';
 export { resolveView } from './view.js';
 export { BUILTIN_ADAPTERS } from './builtin/index.js';
+export { asText, mapItems, pathGet, suggestData } from './data-extract.js';
+export { seeAnswers } from './chrome-driver.js';
