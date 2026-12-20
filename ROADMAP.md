@@ -145,13 +145,49 @@ like a demo project. It's not working fully… that's just a start."
 - *One thing to make real.* Pick one row and take it from demo to something
   the author uses weekly, before widening.
 
+**The first real problem: the morning desk** (chosen by the author on
+2026-12-20). The problem, in the author's terms: "I open several tabs every
+morning to find out what needs me." The feed, the inbox, the numbers
+dashboard, the Slack check and the community replies are one shape:
+*read several signed-in sites → decide what matters → show it on one page →
+act, with the person's yes → repeat without being asked.*
+
+The desk is one page: Slack mentions, community posts waiting for a reply,
+and the author's key numbers; each item marked "needs you" or "noise"; a
+reply sent from the page after the exact words are shown; refreshed before
+the author sits down. It is the first app, not the product: the product is
+the building blocks it forces into existence, which every later app reuses.
+
+| Building block | State |
+|---|---|
+| Read a site (sources) | Works for YouTube and X; Slack, the community and dashboards are untaught |
+| Show it on one page (apps) | Works |
+| Decide what matters: a model call an app can make | Missing; apps have no model |
+| Act from the page, through saved jobs | Missing; apps are read-only |
+| Run on a schedule or on a change | Missing; everything starts with a request |
+| Read a number, not only a list | Missing; sources return feed items |
+
+Order to build: the sources (on the author's Mac, signed in), then the
+triage call, then actions through jobs, then the schedule.
+
+Rules for it: a reply never goes out without the person's yes, and that
+block lives in the extension, not in an instruction to the model. The
+schedule runs only while Chrome is open and the connector is running; say
+so in the page. Out of scope for the first desk: mail, an account or sync,
+anything that runs with the browser closed.
+
+Other problems of the same shape, for after the desk: a waiting-on tracker
+(things asked for and not yet answered), meeting prep, a competitor watch
+that shows only what changed, a merchant's store desk, repeated form work
+as saved jobs.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log
    (Settings → Build log). That one file says whether step 2 is closed.
 2. Decide the three questions above.
-3. Then build, in the order the answers give. Without other answers: step 3
-   (an app that needs a new site), then sharing.
+3. Then build the morning desk, in the order given above. Its sources are
+   step 3 (an app that needs a new site) done for real.
 
 **Parked, with the reason in the history file:** voice as a real assistant;
 command memory, site notes and smaller page snapshots (a faster, cheaper
