@@ -1,4 +1,4 @@
-// One example of an app: two sites in one page. It is written the way an
+// One example of an app: four sites in one page. It is written the way an
 // agent would write one, as a single self-contained page that talks to the
 // browser only through window.oa. Its texts live in the TEXTS table below.
 
@@ -83,7 +83,11 @@ const SCRIPT = String.raw`
     { id: 'youtube.subscriptions', label: 'YouTube',
       shape: function (item) { return { url: item.url, title: item.title, by: item.channel, image: item.thumbnail }; } },
     { id: 'x.following', label: 'X',
-      shape: function (item) { return { url: item.url, title: item.text, by: item.author, at: item.postedAt }; } }
+      shape: function (item) { return { url: item.url, title: item.text, by: item.author, at: item.postedAt }; } },
+    { id: 'instagram.feed', label: 'Instagram',
+      shape: function (item) { return { url: item.url, title: item.text, by: item.author, image: item.thumbnail, at: item.postedAt }; } },
+    { id: 'tiktok.following', label: 'TikTok',
+      shape: function (item) { return { url: item.url, title: item.text, by: item.author, image: item.thumbnail }; } }
   ];
 
   var info = await oa.info();
@@ -210,11 +214,12 @@ const SCRIPT = String.raw`
 
   function render() { renderStatus(); renderCards(); }
 
-  async function refresh() {
+  async function refresh(only) {
+    var sources = only || SOURCES;
     var button = $('refresh');
     button.disabled = true;
     button.textContent = texts.refreshing;
-    await Promise.all(SOURCES.map(async function (source) {
+    await Promise.all(sources.map(async function (source) {
       state.busy[source.id] = true;
       renderStatus();
       try { state.readings[source.id] = await oa.adapters.run(source.id); }
@@ -227,7 +232,7 @@ const SCRIPT = String.raw`
   }
 
   $('refresh').textContent = texts.refresh;
-  $('refresh').onclick = refresh;
+  $('refresh').onclick = function () { refresh(); };
   $('search').oninput = function (event) { state.query = event.target.value; renderCards(); };
   $('hide-seen').onclick = function () {
     state.hideSeen = !state.hideSeen;
@@ -240,8 +245,9 @@ const SCRIPT = String.raw`
   }));
   renderFilters();
   render();
-  // Nothing has ever been read: fetch once without being asked.
-  if (SOURCES.every(function (source) { return !state.readings[source.id].fetchedAt; })) refresh();
+  // A source that has never been read is fetched once without being asked.
+  var unread = SOURCES.filter(function (source) { return !state.readings[source.id].fetchedAt && !state.readings[source.id].problem; });
+  if (unread.length) refresh(unread);
 })();
 `;
 
@@ -273,8 +279,8 @@ const HTML = `<!doctype html>
 export const MY_FEED: AppManifest = {
   id: 'my-feed',
   name: 'My feed',
-  version: 1,
-  description: 'Your YouTube subscriptions and the people you follow on X, in one page.',
-  permissions: { adapters: ['youtube.subscriptions', 'x.following'] },
+  version: 2,
+  description: 'YouTube, X, Instagram and TikTok from the accounts you follow, in one page.',
+  permissions: { adapters: ['youtube.subscriptions', 'x.following', 'instagram.feed', 'tiktok.following'] },
   html: HTML,
 };

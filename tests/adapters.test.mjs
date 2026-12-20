@@ -165,7 +165,7 @@ test('runAdapter reports each failure stage and records it', async () => {
 test('registry lists built-ins, lets a user adapter override one, and restores it on removal', async () => {
   const store = memoryStore();
   const before = await listAdapters(store);
-  assert.deepEqual(before.map((a) => a.id), ['x.following', 'youtube.subscriptions']);
+  assert.deepEqual(before.map((a) => a.id), ['instagram.feed', 'tiktok.following', 'x.following', 'youtube.subscriptions']);
   assert.ok(before.every((a) => a.origin === 'builtin'));
 
   const builtin = await getAdapter(store, 'youtube.subscriptions');
