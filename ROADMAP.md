@@ -241,6 +241,21 @@ Checked in a test browser across two profiles. Not carried yet: saved jobs,
 recordings and conversations. Opening an app on a phone still needs a hosted
 snapshot, which is undecided.
 
+**One box, and no wait on Allow (2026-12-20).** The self-update was proven on
+the author's Mac. The Apps tab now starts with one box, "What do you want to
+change or build?": what is typed goes to the agent as it is, in a
+conversation of its own, beside the site in view, and the agent works out
+whether it is a page, a change to a site, a task or a recording. The separate
+Create, New boost, Save a job and Record buttons are gone; four starters fill
+the box for someone who does not know how to begin. Empty Saved jobs and
+Recordings sections are not shown. An app the agent saves that only reads
+runs at once (a page with no network cannot send what it reads anywhere), so
+the agent checks its work straight away; an app that asks for the AI, a saved
+job or a schedule still waits for Allow, and so does anything added from a
+file. The builder tab is now reached from the home page and from Customize
+and Remix. Checked in a test browser with a stand-in agent; not with a real
+agent and not on a real site.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

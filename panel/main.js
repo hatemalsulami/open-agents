@@ -54,7 +54,14 @@ const feed = createFeedView({
 
 const apps = createAppsView({
   list: $('apps-list'),
-  create: $('apps-create'),
+  ask: { form: $('apps-ask'), input: $('apps-want'), starters: $('apps-starters') },
+  // What is typed in the box goes to the agent as it is, in a conversation of
+  // its own, beside the site the person is looking at.
+  onSend: async (text) => {
+    showView('agent');
+    await agent.startNew(text.length > 42 ? `${text.slice(0, 40)}…` : text);
+    agent.submit(text);
+  },
   // Creating and changing an app is a request to the agent; it lands in the
   // composer so the person finishes the sentence and sends it.
   onAsk: (prompt) => {

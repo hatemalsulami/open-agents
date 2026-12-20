@@ -427,3 +427,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 
 /* Inside a builder tab the panel is only the conversation. */
 body.embed .bar, body.embed #sessions, body.embed #new-chat { display: none !important; }
+
+/* The one box at the top of Apps: say what you want to change or build. */
+.ask-box { display: flex; gap: 8px; align-items: flex-end; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface, transparent); margin-block-end: 10px; }
+.ask-box:focus-within { border-color: var(--accent); }
+.ask-box textarea { flex: 1; min-inline-size: 0; field-sizing: content; min-block-size: 44px; max-block-size: 160px; padding: 8px 10px; border: 0; background: none; color: inherit; font: inherit; resize: none; outline: none; }
+.ask-box .button { min-block-size: 44px; display: inline-flex; gap: 6px; align-items: center; }
+.ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 20px; }
+.idea { padding: 6px 12px; min-block-size: 32px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: 0.8125rem; cursor: pointer; }
+.idea:hover, .idea:focus-visible { color: var(--ink); background: var(--wash); }

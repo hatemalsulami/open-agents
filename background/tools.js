@@ -722,7 +722,18 @@ async function trustedAction(name, input, ctx) {
  * This is how whoever built the app finds out whether it works.
  * @returns {Promise<{ text: string, imageDataUrl?: string }>}
  */
-async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
+/**
+ * An app the person just asked the agent for, that only reads, runs at once:
+ * they asked for it, and a page with no network cannot send what it reads
+ * anywhere. Anything more (their AI, a saved job, a schedule) keeps Allow.
+ */
+async function allowIfOnlyReads(store, app) {
+  if (apps.asksBeyondReading(app)) return false;
+  await apps.approveApp(store, app);
+  return true;
+}
+
+async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
   // With a builder open for this app it is shown there, beside the conversation; otherwise in its own tab.
   const shown = await chrome.runtime.sendMessage({ type: 'oa-builder-show', app: id }).catch(() => null);
   if (!shown?.ok) await apps.openAppTab(id, { fresh: true });
@@ -743,7 +754,7 @@ async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
       if (Date.now() - allowedAt > 40_000) break;
     } else if (report?.state === 'needs-allow') {
       if (waited > allowWaitMs) {
-        return { text: 'The app is saved and open in front of the user, but it has NOT run: the user has not pressed Allow on it yet. Ask them to press Allow, and when they say they have, call check_app to see whether it works.' };
+        return { text: 'The app is saved and open in front of the user, but it has NOT run: it asks for more than reading (their AI, a saved job or a schedule), so the user has to press Allow on it first. Tell them in one sentence what it asks for and to press Allow, and when they say they have, call check_app to see whether it works.' };
       }
     } else if (waited > 20_000) {
       return { text: 'The app is saved, but its tab did not answer, so it could not be checked. Call check_app to try again.' };
@@ -1240,6 +1251,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         if (!job) jobNotes.push(`WARNING: no saved job named ${id}; oa.act("${id}") will fail. Do the task once on the site and save_job it, or fix the id.`);
         else if (job.steps[0]?.tool !== 'navigate') jobNotes.push(`WARNING: the job ${id} does not begin by opening a page, so it cannot run from an app. Save it again starting from navigate.`);
       }
+      await allowIfOnlyReads(store, saved.app);
       const checked = await checkApp(saved.app.id);
       return { text: `${head}${jobNotes.join(' ')}\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
     }
@@ -1272,6 +1284,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         refresh: app.refresh,
       });
       if (!saved.ok) throw new Error(`App refused:\n- ${saved.errors.join('\n- ')}`);
+      await allowIfOnlyReads(store, saved.app);
       const checked = await checkApp(saved.app.id);
       return { text: `Applied ${edits.length} edit(s) to "${saved.app.name}" (${saved.app.id}), now v${saved.app.version}.\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
     }

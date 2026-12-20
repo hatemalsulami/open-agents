@@ -8,7 +8,7 @@ export { TRIAGE_LIMITS, buildTriagePrompt, parseTriageReply, readTriageRequest, 
 export { formatAppList } from './format.js';
 export { APP_LIMITS, validateApp } from './manifest.js';
 export { readingFromLastRun } from './readings.js';
-export { approveApp, fingerprint, getApp, isApproved, listApps, removeApp, saveApp } from './registry.js';
+export { approveApp, asksBeyondReading, fingerprint, getApp, isApproved, listApps, removeApp, saveApp } from './registry.js';
 export { exportAll, exportApp, importFile } from './share.js';
 export { APP_GUIDE, buildAppPage, SDK_SOURCE } from './sdk.js';
 export { KIT_CSS, KIT_GUIDE, KIT_SOURCE } from './kit.js';

@@ -24,8 +24,13 @@
         <h1 data-i18n="apps.title"></h1>
         <p class="lede" data-i18n="apps.intro"></p>
       </div>
-      <button id="apps-create" class="button" data-icon="plus"><span data-i18n="apps.create"></span></button>
     </div>
+    <!-- One box for everything: a new page, a change to a site, a task. The agent works out which. -->
+    <form id="apps-ask" class="ask-box">
+      <textarea id="apps-want" rows="2" data-i18n-placeholder="ask.placeholder"></textarea>
+      <button id="apps-go" class="button" type="submit" data-icon="sparkle"><span data-i18n="ask.go"></span></button>
+    </form>
+    <div id="apps-starters" class="ideas"></div>
     <div id="apps-list"></div>
   </main>
 

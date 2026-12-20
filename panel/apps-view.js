@@ -43,11 +43,44 @@ function art(label, picture, seed) {
   return box;
 }
 
-export function createAppsView({ list, create, onAsk, onBuild = null }) {
+// Ways to begin a sentence, for someone who does not know what to ask. They
+// only fill the box: the person finishes the sentence, and the agent works
+// out whether it is a page, a change to a site, a task or a recording.
+const STARTERS = ['page', 'site', 'task', 'record'];
+
+export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild = null }) {
   const store = createChromeStore();
   let thumbs = {};
 
-  create?.addEventListener('click', () => (onBuild ? onBuild({ ask: 'create' }) : onAsk(t('apps.createPrompt'))));
+  if (ask?.form && onSend) {
+    const fill = (text) => {
+      ask.input.value = text;
+      ask.input.focus();
+      ask.input.setSelectionRange(text.length, text.length);
+    };
+    ask.form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const text = ask.input.value.trim();
+      // A starter on its own is half a sentence: nothing to send yet.
+      if (!text || STARTERS.some((name) => text === t(`ask.start.${name}`).trim())) return ask.input.focus();
+      ask.input.value = '';
+      return onSend(text);
+    });
+    ask.input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); ask.form.requestSubmit(); }
+    });
+    // Drawn with the cards, so they follow the language the person chose.
+    ask.draw = () => {
+      ask.input.setAttribute('aria-label', t('ask.label'));
+      ask.starters?.replaceChildren(...STARTERS.map((name) => {
+        const chip = el('button', 'idea', t(`ask.chip.${name}`));
+        chip.type = 'button';
+        chip.dataset.starter = name;
+        chip.addEventListener('click', () => fill(t(`ask.start.${name}`)));
+        return chip;
+      }));
+    };
+  }
 
   function row(app, titles) {
     const card = el('article', 'app');
@@ -270,22 +303,11 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
     const head = el('div', 'section-head');
     const words = el('div');
     words.append(el('h2', '', t('jobs.heading')), el('p', 'hint', t('jobs.hint')));
-    const start = el('button', 'button quiet small', t('jobs.new'));
-    start.dataset.action = 'new-job';
-    start.addEventListener('click', () => onAsk(t('jobs.newPrompt')));
-    head.append(words, start);
+    head.append(words);
     const cards = el('div', 'cards');
     cards.append(...jobs.slice().reverse().map(jobRow));
     section.append(head, cards);
     return section;
-  }
-
-  // A boost has nothing to show until its site is open, so it is asked for in the conversation, not in the builder.
-  function newBoost() {
-    const start = el('button', 'button quiet small', t('boosts.new'));
-    start.dataset.action = 'new-boost';
-    start.addEventListener('click', () => onAsk(t('boosts.newPrompt')));
-    return start;
   }
 
   function download(name, text) {
@@ -338,10 +360,7 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
     const head = el('div', 'section-head');
     const words = el('div');
     words.append(el('h2', '', t('rec.heading')), el('p', 'hint', t('rec.hint')));
-    const start = el('button', 'button quiet small', t('rec.new'));
-    start.dataset.action = 'record';
-    start.addEventListener('click', () => onAsk(t('rec.recordPrompt')));
-    head.append(words, start);
+    head.append(words);
     const cards = el('div', 'cards');
     cards.append(...recordings.slice().reverse().map(recordingRow));
     section.append(head, cards);
@@ -349,6 +368,7 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
   }
 
   async function refresh() {
+    ask?.draw?.();
     const [apps, adapters, boosts, recordings, saved, jobs] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs'), listJobs(store)]);
     thumbs = saved['apps.thumbs'] || {};
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
@@ -369,9 +389,10 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
     };
     list.replaceChildren(
       group('pages', t('launch.pages'), t('launch.pagesHint'), apps.map((app) => row(app, titles))),
-      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), null, newBoost()),
-      jobsSection(jobs),
-      recordingsSection(recordings),
+      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow)),
+      // Things the person has not made yet are not explained to them in advance.
+      ...(jobs.length ? [jobsSection(jobs)] : []),
+      ...(recordings.length ? [recordingsSection(recordings)] : []),
       importRow(),
     );
   }

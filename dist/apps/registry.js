@@ -23,6 +23,13 @@ export const fingerprint = (app) => {
     ].filter(Boolean);
     return extras.length ? `${reads}|${extras.join('|')}` : reads;
 };
+/**
+ * True when an app asks for more than reading: sorting by the model, running
+ * saved jobs, or a schedule. Only reading, inside a page that has no network,
+ * cannot send anything anywhere, so an app the person just asked their agent
+ * for may run at once; anything more waits for their yes.
+ */
+export const asksBeyondReading = (app) => app.permissions.model === true || (app.permissions.jobs?.length ?? 0) > 0 || app.refresh !== undefined;
 export async function getApp(store, id) {
     const user = await readUser(store);
     return user[id] ?? BUILTIN_APPS.find((app) => app.id === id);

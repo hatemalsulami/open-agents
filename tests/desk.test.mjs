@@ -179,3 +179,11 @@ test('desk: a job runs only after the person has seen the exact values and said 
 
   assert.deepEqual((await yes.broker.handle('jobs.info', { id: 'reply-post' })).inputs.map((input) => input.name), ['url', 'words']);
 });
+
+test('apps: only reading needs no yes of its own; the AI, a job or a schedule does', async () => {
+  const { asksBeyondReading } = await import('../dist/apps/index.js');
+  assert.equal(asksBeyondReading(validateApp(app()).app), false);
+  assert.equal(asksBeyondReading(validateApp(app({ permissions: { adapters: ['slack.mentions'], model: true } })).app), true);
+  assert.equal(asksBeyondReading(validateApp(app({ permissions: { adapters: ['slack.mentions'], jobs: ['reply-post'] } })).app), true);
+  assert.equal(asksBeyondReading(validateApp(app({ refresh: { at: '07:30' } })).app), true);
+});

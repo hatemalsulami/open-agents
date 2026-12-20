@@ -43,7 +43,6 @@ for (const key of ['launch.idea1', 'launch.idea2', 'launch.idea3']) {
 // Customize, Remix and the rest start a sentence the person finishes in the panel.
 createAppsView({
   list: $('apps-list'),
-  create: null,
   onAsk: (prompt) => hand(prompt, false),
   onBuild: (query) => location.assign(`builder.html?${new URLSearchParams(query)}`),
 }).refresh();
