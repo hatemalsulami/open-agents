@@ -199,6 +199,8 @@
     const parts = [];
     const label =
       el.getAttribute('aria-label') ||
+      // A field is known by its <label>; without it a form reads as a row of nameless boxes.
+      truncate(el.labels?.[0]?.innerText) ||
       truncate(el.innerText) ||
       el.getAttribute('placeholder') ||
       el.getAttribute('alt') ||
@@ -418,6 +420,38 @@
     };
   }
 
+  function targetOf(el) {
+    const tag = el.tagName.toLowerCase();
+    const clean = (value, max = 80) => {
+      const text = String(value || '').replace(/\s+/g, ' ').trim();
+      return text ? text.slice(0, max) : undefined;
+    };
+    // An id a framework made up changes on every load, so it identifies nothing.
+    const id = el.id && !/\d{3,}|[:.]|^(ember|react|radix|mui|headlessui|__)/i.test(el.id) ? el.id : undefined;
+    let href;
+    if (tag === 'a') {
+      try {
+        const url = new URL(el.getAttribute('href') || '', location.href);
+        href = clean(url.pathname + url.search, 200);
+      } catch { /* no usable address */ }
+    }
+    const field = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const target = {
+      tag,
+      type: tag === 'input' ? (el.type || 'text') : undefined,
+      role: clean(el.getAttribute('role'), 30),
+      id,
+      name: clean(el.getAttribute('name')),
+      testid: clean(el.getAttribute('data-testid') || el.getAttribute('data-test') || el.getAttribute('data-qa')),
+      label: clean(el.getAttribute('aria-label') || el.labels?.[0]?.innerText),
+      placeholder: clean(el.getAttribute('placeholder')),
+      text: field ? undefined : clean(el.innerText, 60),
+      href,
+    };
+    for (const key of Object.keys(target)) if (target[key] === undefined) delete target[key];
+    return target;
+  }
+
   function resolveRef(ref) {
     const el = state.refs.get(ref);
     if (!el || !el.isConnected) {
@@ -547,6 +581,35 @@
       const rect = elementRect(input); // scrolls it into view
       await movePointerTo(resolveRef(input.ref));
       return rect;
+    },
+
+    // What an element is, in terms that survive a reload: a saved job finds it again by these.
+    describe_target: (input) => {
+      const el = resolveRef(input.ref);
+      const target = targetOf(el);
+      // Several elements can read the same (a "Reply" button under every post): note which one this is.
+      const same = JSON.stringify(target);
+      const alike = [...document.querySelectorAll(INTERACTIVE_SELECTOR)].filter((other) => other.tagName === el.tagName && isVisible(other) && JSON.stringify(targetOf(other)) === same);
+      if (alike.length > 1) target.nth = alike.indexOf(el);
+      return target;
+    },
+    // Every visible element of one kind, each with a ref, for a saved job to pick its element from.
+    target_candidates: (input) => {
+      const out = [];
+      for (const el of document.querySelectorAll(INTERACTIVE_SELECTOR)) {
+        if (el.tagName.toLowerCase() !== input.tag || !isVisible(el)) continue;
+        const target = targetOf(el);
+        if ((target.type || '') !== (input.type || '')) continue;
+        let ref = null;
+        for (const [key, value] of state.refs) if (value === el) ref = key;
+        if (!ref) {
+          ref = `ref${++state.refCounter}`;
+          state.refs.set(ref, el);
+        }
+        out.push({ ref, target });
+        if (out.length >= 400) break;
+      }
+      return out;
     },
 
     click: async (input) => {

@@ -10,6 +10,7 @@ import * as cdp from './cdp.js';
 import * as adapters from '../dist/adapters/index.js';
 import * as apps from '../dist/apps/index.js';
 import * as record from '../dist/record/index.js';
+import * as jobs from '../dist/jobs/index.js';
 
 const INPUT_TOOLS = new Set(['click', 'type_text', 'press_key']);
 
@@ -491,6 +492,52 @@ export const TOOL_DEFINITIONS = [
     input_schema: { type: 'object', properties: {} },
   },
   {
+    name: 'save_job',
+    description:
+      'Keep the browser task you just did in this conversation as a saved job the user can run again with one click, with no model. Everything you did to a page here (opened, clicked, typed, chose, pressed) was traced; this turns it into steps. Call it when the user asks to save, remember or reuse a task, or after you offered and they agreed. Do the task first: there is nothing to save before that. Name what changes from one run to the next as inputs, each with the exact value you used this time (the search words, the title, the amount). The result lists the traced steps by number: if a step was a mistake or belongs to another task, call save_job again with the same id and "keep".',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Short lower-case English id, e.g. "search-youtube". Use the same id to replace a job.' },
+        name: { type: 'string', description: 'What the job does, in the user\'s language, e.g. "Search YouTube".' },
+        description: { type: 'string', description: 'One sentence: what it does and where it ends.' },
+        inputs: {
+          type: 'array',
+          description: 'What the user will change each time. Leave out for a job that is always the same.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Lower-case name, e.g. "query".' },
+              value: { type: 'string', description: 'The exact value used this time, as it was typed or as it appears in the address.' },
+              description: { type: 'string', description: 'What to enter, in the user\'s language.' },
+            },
+            required: ['name', 'value'],
+          },
+        },
+        keep: { type: 'array', items: { type: 'number' }, description: 'Numbers of the traced steps to keep, in order. Leave out to keep everything done since the last saved job.' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'list_jobs',
+    description: 'List the saved jobs: tasks done before on a site and kept to run again. Check it before doing a browser task by hand: if one fits, run_job does it in one call instead of many.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'run_job',
+    description:
+      'Run a saved job by id from list_jobs, in your current tab, with no model: its steps are done one after another and you are told where it ended. If a step cannot be done (the site changed), it stops and tells you which, so you carry on by hand from there. A job that posts, sends, buys or deletes needs the user\'s yes first, like doing it by hand.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Job id from list_jobs.' },
+        inputs: { type: 'object', description: 'A value for each of the job\'s inputs, by name.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
     name: 'open_app',
     description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
     input_schema: {
@@ -849,8 +896,93 @@ async function captureForRecording(ctx, action) {
   return record.recordCapture(store, open.id, { url: tab.url, title: tab.title || '', action, picture });
 }
 
+// What is traced for a saved job, and which of those act on one element.
+const TRACED_TOOLS = new Set(['navigate', 'click', 'type_text', 'select_option', 'press_key']);
+const TARGET_TOOLS = new Set(['click', 'type_text', 'select_option']);
+
+/** A tool's arguments as a saved job keeps them: plain values, and never a ref. */
+function plainInput(input) {
+  const out = {};
+  for (const [key, value] of Object.entries(input || {})) {
+    if (key !== 'ref' && (typeof value === 'string' || typeof value === 'boolean')) out[key] = value;
+  }
+  return out;
+}
+
+const sayTarget = (target) =>
+  `${target.tag}${target.type ? `(${target.type})` : ''} "${target.label || target.text || target.placeholder || target.name || target.id || ''}"`;
+
+/** Finds on the page the element a saved step was done on, waiting for it to appear. */
+async function locateTarget(tabId, target, waitMs = 8000) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const found = await callPageTool(tabId, 'target_candidates', { tag: target.tag, type: target.type }).catch(() => []);
+    const best = jobs.pickTarget(target, found);
+    if (best) return best.ref;
+    if (Date.now() > deadline) throw new Error(`${sayTarget(target)} is not on the page`);
+    await sleep(500);
+  }
+}
+
+/**
+ * Runs a saved job in ctx's tab, step by step, with no model.
+ * Never throws for a step that fails: says where it stopped.
+ * @returns {Promise<{ ok: boolean, text: string, step?: number }>}
+ */
+export async function runJob(job, values, ctx) {
+  const store = adapters.createChromeStore();
+  const filled = job.steps.map((step) => jobs.fillStep(step, values || {}));
+  const missing = [...new Set(filled.flatMap((fill) => (fill.ok ? [] : fill.missing)))];
+  if (missing.length) {
+    return { ok: false, text: `"${job.name}" needs a value for: ${missing.join(', ')}. Its inputs: ${job.inputs.map((i) => `${i.name} (${i.description || `e.g. "${i.example}"`})`).join('; ')}.` };
+  }
+  const wasReplaying = ctx.replaying;
+  ctx.replaying = true; // a job being run is not traced as new work
+  const said = job.steps.map((step) => jobs.sayStep(step, values || {}));
+  try {
+    for (const [index, step] of job.steps.entries()) {
+      try {
+        const input = { ...filled[index].input };
+        if (step.target) input.ref = await locateTarget(ctx.tabId, step.target);
+        await executeTool(step.tool, input, ctx);
+      } catch (err) {
+        const where = await describeTab(ctx.tabId).catch(() => '');
+        await jobs.noteRun(store, job.id, `Stopped at step ${index + 1} of ${job.steps.length}: ${said[index]}`);
+        return {
+          ok: false,
+          step: index + 1,
+          text: [
+            `"${job.name}" stopped at step ${index + 1} of ${job.steps.length}: ${said[index]} — ${err?.message || err}.`,
+            index ? `Done before it: ${said.slice(0, index).join('; ')}.` : '',
+            index < job.steps.length - 1 ? `Not done: ${said.slice(index).join('; ')}.` : '',
+            where,
+            'Carry on by hand from here (find or read_page first). If the site changed for good, save the job again afterwards.',
+          ].filter(Boolean).join('\n'),
+        };
+      }
+    }
+  } finally {
+    ctx.replaying = wasReplaying;
+  }
+  await jobs.noteRun(store, job.id, `Done: ${job.steps.length} steps`);
+  return { ok: true, text: `Ran "${job.name}": ${job.steps.length} steps, no model.\n${await describeTab(ctx.tabId).catch(() => '')}\nRead the page if you need what it shows.` };
+}
+
 export async function executeTool(name, input, ctx, options = {}) {
+  const tracing = TRACED_TOOLS.has(name) && !ctx.replaying && ctx.tabId != null && !(name === 'navigate' && /^(back|forward)$/.test(String(input?.url || '').trim()));
+  let on = '';
+  let target;
+  if (tracing) {
+    // Taken before the action: afterwards the element, or the page, may be gone.
+    on = (await chrome.tabs.get(ctx.tabId).catch(() => null))?.url || '';
+    if (TARGET_TOOLS.has(name) && input?.ref) target = await callPageTool(ctx.tabId, 'describe_target', { ref: input.ref }).catch(() => undefined);
+  }
   const result = await runTool(name, input, ctx, options);
+  if (tracing && (!TARGET_TOOLS.has(name) || target)) {
+    await jobs.traceStep(adapters.createChromeStore(), recordingOwner(ctx), {
+      tool: name, input: plainInput(input), ...(target ? { target } : {}), on, says: describeAction(name, input, result?.text),
+    }).catch(() => {});
+  }
   if (ACTING_TOOLS.has(name)) {
     // Recording never fails the action it records.
     await captureForRecording(ctx, describeAction(name, input, result?.text)).catch(() => {});
@@ -1112,6 +1244,49 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         return { text: `"${boost.name}" is switched on, but it carries a script the user has not allowed, so nothing of it is running. Ask them to press Allow on it in the Apps tab of the OpenAgent panel.` };
       }
       return { text: `"${boost.name}" is now ${input.on ? 'on' : 'off'} for ${boost.site}, including in open tabs of that site.` };
+    }
+
+    case 'save_job': {
+      const store = adapters.createChromeStore();
+      const owner = recordingOwner(ctx);
+      const trace = await jobs.readTrace(store, owner);
+      const id = jobs.jobIdOf({ id: input.id, name: String(input.name || '') });
+      const numbered = trace.map((step, index) => `${index + 1}. ${step.says}${step.job && step.job !== id ? ` (already in "${step.job}")` : ''}`);
+      // Left to itself, a job is everything done since the last job was saved.
+      const keep = Array.isArray(input.keep) && input.keep.length
+        ? input.keep.map(Number)
+        : trace.flatMap((step, index) => (!step.job || step.job === id ? [index + 1] : []));
+      const built = jobs.buildJob({ id, name: String(input.name || ''), description: input.description, inputs: Array.isArray(input.inputs) ? input.inputs : [], keep }, trace);
+      if (!built.ok) {
+        return { text: `Not saved:\n- ${built.errors.join('\n- ')}${numbered.length ? `\nTraced steps in this conversation:\n${numbered.join('\n')}` : ''}` };
+      }
+      await jobs.saveJob(store, built.job);
+      await jobs.markSaved(store, owner, keep, built.job.id);
+      return {
+        text: [
+          `Saved "${built.job.name}" (id ${built.job.id}) for ${built.job.site || 'this site'}: ${built.job.steps.length} steps${built.job.inputs.length ? `, inputs: ${built.job.inputs.map((i) => i.name).join(', ')}` : ', no inputs'}.`,
+          'Its steps:',
+          ...built.job.steps.map((step, index) => `${index + 1}. ${step.says}`),
+          'The user can run it from the Apps tab, and you can with run_job. Tell them it is saved, in one sentence.',
+          `If a step is a mistake or belongs elsewhere, call save_job again with id "${built.job.id}" and keep = the numbers to keep from this list of traced steps:`,
+          ...numbered,
+        ].join('\n'),
+      };
+    }
+
+    case 'list_jobs': {
+      const all = await jobs.listJobs(adapters.createChromeStore());
+      if (!all.length) return { text: 'No saved jobs yet. After doing a browser task the user will repeat, save_job keeps it.' };
+      return {
+        text: all.map((job) => `${job.id} — ${job.name}${job.site ? ` (${job.site})` : ''}: ${job.description || `${job.steps.length} steps`}${job.inputs.length ? ` Inputs: ${job.inputs.map((i) => `${i.name}${i.description ? ` — ${i.description}` : ''} (e.g. "${i.example}")`).join('; ')}.` : ' No inputs.'}`).join('\n'),
+      };
+    }
+
+    case 'run_job': {
+      const job = await jobs.getJob(adapters.createChromeStore(), String(input.id || ''));
+      if (!job) throw new Error(`No saved job "${input.id}". Call list_jobs.`);
+      const ran = await runJob(job, input.inputs && typeof input.inputs === 'object' ? input.inputs : {}, ctx);
+      return { text: ran.text };
     }
 
     case 'start_recording': {

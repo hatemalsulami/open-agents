@@ -15,6 +15,7 @@ import {
   allowBoost, boostScriptsAvailable, importBoost, setBoostOn,
 } from '../dist/apps/index.js';
 import { getPicture, listRecordings, removeRecording } from '../dist/record/index.js';
+import { listJobs, removeJob, sayStep } from '../dist/jobs/index.js';
 import { getLanguage, t } from '../ui/i18n.js';
 
 const el = (tag, className, text) => {
@@ -181,6 +182,92 @@ export function createAppsView({ list, create, onAsk }) {
     return card;
   }
 
+  // A saved job is a task the agent did once, kept as steps. Run does them
+  // again in the tab the person is on, with no model.
+  const jobSaid = new Map(); // job id -> how its last run from here ended
+  const jobBusy = new Set();
+  function jobRow(job) {
+    const card = el('article', 'app is-job');
+    card.dataset.job = job.id;
+    const head = el('div', 'app-head');
+    head.append(el('h2', '', job.name));
+    if (job.site) head.append(el('span', 'tag', job.site));
+
+    const form = el('form', 'job-form');
+    const fields = job.inputs.map((input) => {
+      const label = el('label', 'job-field');
+      const box = Object.assign(document.createElement('input'), { type: 'text', name: input.name, value: input.example, required: true });
+      box.setAttribute('aria-label', input.description || input.name);
+      box.dir = 'auto';
+      label.append(el('span', '', input.description || input.name), box);
+      form.append(label);
+      return box;
+    });
+    const actions = el('div', 'app-actions');
+    const run = el('button', 'button', t(jobBusy.has(job.id) ? 'jobs.running' : 'jobs.run'));
+    run.type = 'submit';
+    run.dataset.action = 'run';
+    run.disabled = jobBusy.has(job.id);
+    const remove = el('button', 'link', t('apps.remove'));
+    remove.type = 'button';
+    remove.dataset.action = 'remove';
+    remove.addEventListener('click', async () => { jobSaid.delete(job.id); await removeJob(store, job.id); refresh(); });
+    actions.append(run, remove);
+    form.append(actions);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (jobBusy.has(job.id)) return;
+      jobBusy.add(job.id);
+      jobSaid.delete(job.id);
+      refresh();
+      const values = Object.fromEntries(fields.map((box) => [box.name, box.value]));
+      let result;
+      try {
+        result = await chrome.runtime.sendMessage({ type: 'oa-job-run', id: job.id, values });
+      } catch (error) {
+        result = { ok: false, text: String(error?.message || error) };
+      }
+      jobBusy.delete(job.id);
+      jobSaid.set(job.id, result?.ok
+        ? { ok: true, text: t('jobs.done', job.steps.length) }
+        : { ok: false, text: result?.step ? t('jobs.stopped', result.step, job.steps.length, sayStep(job.steps[result.step - 1], values)) : (result?.text || t('jobs.failed')) });
+      refresh();
+    });
+
+    const examples = Object.fromEntries(job.inputs.map((input) => [input.name, `‹${input.description || input.name}›`]));
+    const steps = el('details', 'code');
+    const listing = el('ol', 'job-steps');
+    listing.append(...job.steps.map((step) => el('li', '', sayStep(step, examples))));
+    steps.append(el('summary', '', t('jobs.seeSteps', job.steps.length)), listing);
+
+    card.append(art(job.name, '', job.id), head);
+    if (job.description) card.append(el('p', '', job.description));
+    card.append(el('p', 'reads', job.runs ? t('jobs.ran', job.runs) : t('jobs.never')), steps, form);
+    const said = jobSaid.get(job.id);
+    if (said) {
+      const line = el('p', said.ok ? 'job-said' : 'job-said notice', said.text);
+      line.setAttribute('role', 'status');
+      card.append(line);
+    }
+    return card;
+  }
+
+  function jobsSection(jobs) {
+    const section = el('section', 'recordings jobs');
+    section.dataset.group = 'jobs';
+    const head = el('div', 'section-head');
+    const words = el('div');
+    words.append(el('h2', '', t('jobs.heading')), el('p', 'hint', t('jobs.hint')));
+    const start = el('button', 'button quiet small', t('jobs.new'));
+    start.dataset.action = 'new-job';
+    start.addEventListener('click', () => onAsk(t('jobs.newPrompt')));
+    head.append(words, start);
+    const cards = el('div', 'cards');
+    cards.append(...jobs.slice().reverse().map(jobRow));
+    section.append(head, cards);
+    return section;
+  }
+
   // A boost someone saved as a file is added here; it arrives switched off.
   function importRow() {
     const row = el('div', 'import-row');
@@ -217,7 +304,7 @@ export function createAppsView({ list, create, onAsk }) {
   }
 
   async function refresh() {
-    const [apps, adapters, boosts, recordings, saved] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs')]);
+    const [apps, adapters, boosts, recordings, saved, jobs] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs'), listJobs(store)]);
     thumbs = saved['apps.thumbs'] || {};
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
@@ -237,13 +324,14 @@ export function createAppsView({ list, create, onAsk }) {
     list.replaceChildren(
       group('pages', t('launch.pages'), t('launch.pagesHint'), apps.map((app) => row(app, titles))),
       group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), importRow()),
+      jobsSection(jobs),
       recordingsSection(recordings),
     );
   }
 
   // An app saved by the agent shows up without the panel being reopened.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'] || changes['recordings.index'] || changes['apps.thumbs'])) refresh();
+    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'] || changes['recordings.index'] || changes['apps.thumbs'] || changes['jobs.saved'])) refresh();
   });
 
   return { refresh };

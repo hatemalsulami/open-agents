@@ -417,3 +417,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 #open-home { margin-inline-start: auto; }
 .section-head .hint { color: var(--muted); }
 .app-head { flex-wrap: wrap; }
+
+/* Saved jobs */
+.job-form { display: grid; gap: 8px; margin-block-start: 8px; }
+.job-field { display: grid; gap: 2px; font-size: var(--step--1, 0.8125rem); color: var(--muted); }
+.job-field input { inline-size: 100%; min-block-size: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.job-steps { margin: 6px 0 0; padding-inline-start: 20px; font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+.job-said { margin-block: 8px 0; font-size: 0.8125rem; }

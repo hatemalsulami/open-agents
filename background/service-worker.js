@@ -5,7 +5,8 @@ import { createProvider, DEFAULT_CONFIG, configProblem, PROVIDER_INFO } from '..
 import { localBridge } from './local-host.js';
 import { createScope, describeScopeForModel } from './scope.js';
 import { AgentRun } from './agent.js';
-import { clearPageActivity, executeTool, pictureOfTab } from './tools.js';
+import { clearPageActivity, executeTool, pictureOfTab, runJob } from './tools.js';
+import * as jobs from '../dist/jobs/index.js';
 import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
@@ -889,6 +890,31 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     await chrome.storage.local.set({ [THUMBS_KEY]: { ...thumbs, [msg.app]: picture } });
   })().catch(() => {});
   return undefined;
+});
+
+// ---------------------------------------------------------------- saved jobs
+// Run from the Apps list: the steps are done in the tab the person is on (a
+// new one when that tab is not a site), by this worker, with no model.
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type !== 'oa-job-run' || typeof msg.id !== 'string') return undefined;
+  (async () => {
+    const job = await jobs.getJob(createBoostStore(), msg.id);
+    if (!job) return { ok: false, text: 'This job is no longer saved.' };
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' });
+    const usable = active?.id != null && /^(https?:|chrome:\/\/newtab|about:blank)/i.test(active.url || '');
+    const tab = usable ? active : await chrome.tabs.create({ url: 'about:blank', active: true });
+    const context = createRunContext({ owner: { id: `job:${job.id}` } });
+    context.tabId = tab.id;
+    const { config } = await chrome.storage.local.get('config');
+    context.cdpMode = config?.cdpMode || 'off';
+    try {
+      return await runJob(job, msg.values && typeof msg.values === 'object' ? msg.values : {}, context);
+    } finally {
+      dropRunContext(context);
+      clearPageActivity(tab.id).catch(() => {});
+    }
+  })().then(sendResponse, (error) => sendResponse({ ok: false, text: String(error?.message || error) }));
+  return true;
 });
 
 chrome.commands?.onCommand.addListener((command) => {

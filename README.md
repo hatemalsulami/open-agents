@@ -115,6 +115,9 @@ The **🕒** tab lets you save a task and a schedule: every day at 08:00, weekda
 ### Record a walk through a site
 Ask the agent to record a flow (a sign-up, a checkout, an onboarding) and it keeps every screen it passes: a picture, what it did there, and what it noticed. The recording opens as its own page and stays under Apps → Recordings, where you can rewrite the notes, copy a picture to paste into Figma or a document, download the pictures, or download the whole walk as one page. The agent never types a password: it asks you to, then carries on.
 
+### Save a job and run it again
+After the agent has done something on a site (added a product, filed a form, opened a report), ask it to save that as a job. It keeps the steps, and what changes each time (a name, a price, the search words) becomes a box to fill in. The job appears under Apps → Saved jobs: fill the boxes, press Run, and the steps are done again in your tab without the AI, in seconds. If the site has changed, it stops and says at which step. The agent also uses saved jobs itself when you ask for the same thing again.
+
 ### Your apps, as a home page
 Everything you have built is a card with a picture: pages, boosts and recordings. Open it as a full tab (Alt+Shift+H, or the grid button in the panel), type what you want to build, and the side panel opens and builds it; the new app appears among the cards.
 

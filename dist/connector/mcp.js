@@ -33,6 +33,7 @@ export function createMcpHandler(deps) {
                             'When they want an existing site to look or behave differently every time they visit it, that is a boost: save_boost. ' +
                             'Call list_adapters first when the user wants a feed or list from a site: an adapter returns clean data with no page reading. ' +
                             'To record a walk through a site step by step: start_recording, do the walk, note_step on each screen, stop_recording. ' +
+                            'A task done before may be a saved job: list_jobs, then run_job does it in one call. When the user asks to save or reuse a task you just did, save_job. ' +
                             'Otherwise navigate or open_tab, then read_page, then act. Ask the user before anything that posts, buys, sends or deletes.',
                     });
                 case 'ping':
