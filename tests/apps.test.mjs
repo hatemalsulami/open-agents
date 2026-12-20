@@ -303,3 +303,24 @@ test('the browser runs exactly the scripts of boosts that are on and allowed', a
   const refusing = { ...api, getScripts: async () => { throw new Error('not allowed'); } };
   assert.equal((await syncBoostScripts(store, refusing)).available, false);
 });
+
+test('kit: every app page starts with a doctype, the kit and the library, and the app\'s own doctype is dropped', async () => {
+  const { buildAppPage, KIT_CSS, KIT_SOURCE, SDK_SOURCE } = await import('../dist/apps/index.js');
+  const page = buildAppPage('<!DOCTYPE html>\n<body><p>hi</p></body>');
+  assert.ok(page.startsWith('<!doctype html>'));
+  assert.equal(page.match(/<!doctype/gi).length, 1);
+  assert.ok(page.indexOf(KIT_CSS) < page.indexOf(SDK_SOURCE) && page.indexOf(SDK_SOURCE) < page.indexOf(KIT_SOURCE));
+  assert.ok(page.endsWith('<body><p>hi</p></body>'));
+});
+
+test('kit: the library and the helpers are valid scripts, and the guide\'s example uses only helpers that exist', async () => {
+  const { APP_GUIDE, KIT_GUIDE, KIT_SOURCE, SDK_SOURCE } = await import('../dist/apps/index.js');
+  new Function(SDK_SOURCE);
+  new Function(KIT_SOURCE);
+  const example = KIT_GUIDE.slice(KIT_GUIDE.indexOf('<script>') + 8, KIT_GUIDE.lastIndexOf('</script>'));
+  new Function(example);
+  for (const helper of new Set(example.match(/oa\.[a-z]+/g))) {
+    assert.ok(KIT_SOURCE.includes(`${helper} =`) || SDK_SOURCE.includes(`${helper.slice(3)}:`), `${helper} is defined`);
+  }
+  assert.ok(APP_GUIDE.includes(KIT_GUIDE) && APP_GUIDE.includes('edit_app'));
+});

@@ -64,9 +64,52 @@ addEventListener('keydown', (event) => {
 });
 $('pane-open').addEventListener('click', () => paneUrl && chrome.tabs.create({ url: paneUrl, active: true }));
 
+// ---- what the app is doing, for whoever built it (the save_app and check_app tools)
+const health = { state: 'starting', version: 0, startedAt: 0, lastSettled: 0, pending: 0, calls: [] };
+const inspections = new Map();
+let nextInspection = 0;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Asks the app's page to describe itself. The page answers with facts about what it shows, not with its contents. */
+function describePage() {
+  return new Promise((resolve) => {
+    const id = ++nextInspection;
+    inspections.set(id, resolve);
+    frame.contentWindow?.postMessage({ type: 'oa:inspect', id }, '*');
+    setTimeout(() => inspections.delete(id) && resolve(null), 2000);
+  });
+}
+
+async function inspect() {
+  if (health.state !== 'running') return { state: health.state };
+  const wide = await describePage();
+  // The same page at a phone's width, to catch a layout that only works wide.
+  frame.style.inlineSize = '390px';
+  await sleep(350);
+  const narrow = await describePage();
+  frame.style.inlineSize = '';
+  return {
+    state: 'running',
+    version: health.version,
+    runningMs: Date.now() - health.startedAt,
+    quietMs: health.pending ? 0 : Date.now() - (health.lastSettled || health.startedAt),
+    pending: health.pending,
+    calls: health.calls.slice(-30),
+    wide,
+    narrow: narrow && { width: narrow.width, overflowsSideways: narrow.overflowsSideways },
+  };
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== 'oa-app-inspect' || message.app !== new URLSearchParams(location.search).get('id')) return undefined;
+  inspect().then(respond, () => respond({ state: 'failed' }));
+  return true;
+});
+
 function run(app, deps) {
   const broker = createBroker(app, deps);
   const page = buildAppPage(app.html);
+  Object.assign(health, { state: 'running', version: app.version, startedAt: Date.now() });
 
   addEventListener('message', async (event) => {
     if (event.source !== frame.contentWindow) return;
@@ -77,13 +120,32 @@ function run(app, deps) {
       frame.contentWindow.postMessage({ type: 'oa:load', page }, '*');
       return;
     }
+    if (message?.type === 'oa:inspected') {
+      inspections.get(message.id)?.(message.report);
+      inspections.delete(message.id);
+      return;
+    }
     if (message?.type !== 'oa:call') return;
     let reply;
+    const began = Date.now();
+    const entry = { method: String(message.method), about: String(message.params?.id ?? message.params?.key ?? '').slice(0, 60), result: 'waiting' };
+    if (health.calls.length < 200) health.calls.push(entry);
+    health.pending += 1;
     try {
-      reply = { ok: true, value: await broker.handle(String(message.method), message.params) };
+      const value = await broker.handle(String(message.method), message.params);
+      reply = { ok: true, value };
+      entry.result = !Array.isArray(value?.items)
+        ? 'ok'
+        : entry.method === 'adapters.last' && !value.items.length && !value.problem
+          ? 'nothing saved yet, 0 items'
+          : `${value.ok ? 'ok' : `PROBLEM: ${value.problem || 'could not be read'}`}, ${value.items.length} items`;
     } catch (error) {
       reply = { ok: false, error: error instanceof Error ? error.message : String(error) };
+      entry.result = `REFUSED: ${reply.error}`;
     }
+    entry.ms = Date.now() - began;
+    health.pending -= 1;
+    health.lastSettled = Date.now();
     frame.contentWindow?.postMessage({ type: 'oa:reply', id: message.id, ...reply }, '*');
   });
 
@@ -104,6 +166,7 @@ async function start() {
   const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id);
   const app = await getApp(deps.store, id);
   if (!app) {
+    health.state = 'missing';
     showNotice(t('apps.missing'), t('apps.missingHelp'));
     return;
   }
@@ -121,6 +184,7 @@ async function start() {
     t('apps.asks'),
     app.permissions.adapters.map((adapter) => titles.get(adapter) || adapter),
   );
+  health.state = 'needs-allow';
   $('allow').hidden = false;
   $('allow').onclick = async () => {
     await approveApp(deps.store, app);

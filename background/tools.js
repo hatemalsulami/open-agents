@@ -391,7 +391,7 @@ export const TOOL_DEFINITIONS = [
     name: 'save_app',
     description:
       'Create an app, or change one, when the user asks for a page of their own built on the sites they are signed in to. ' +
-      'To CHANGE an app: get_app, edit, save under the SAME id. To REMIX: get_app, edit, save under a NEW id and name so the original stays. To CREATE: write a new one. ' +
+      'To CHANGE an app: get_app, then edit_app for a small change or save_app under the SAME id for a rewrite. To REMIX: get_app, edit, save under a NEW id and name so the original stays. To CREATE: write a new one. ' +
       'Saving opens the app in its own tab; the user is asked to allow it the first time, and again if it reads more than before. ' +
       apps.APP_GUIDE,
     input_schema: {
@@ -427,6 +427,40 @@ export const TOOL_DEFINITIONS = [
         on: { type: 'boolean', description: 'true to switch it on, false to switch it off.' },
       },
       required: ['id', 'on'],
+    },
+  },
+  {
+    name: 'edit_app',
+    description:
+      'Change part of an app without sending the whole page again: each edit replaces one exact piece of the app\'s html with new text. Use this for fixes and small changes (it is much faster than save_app); use save_app for a new app or a rewrite. ' +
+      '"find" must be copied exactly from the app\'s current html (get_app shows it) and must occur exactly once; include enough around the spot to make it unique. Edits apply in order. The app is then saved, run and checked exactly as save_app does. name and description can be changed too.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'App id from list_apps.' },
+        edits: {
+          type: 'array',
+          description: 'Replacements in the app\'s html, applied in order.',
+          items: {
+            type: 'object',
+            properties: { find: { type: 'string' }, replace: { type: 'string' } },
+            required: ['find', 'replace'],
+          },
+        },
+        name: { type: 'string', description: 'A new name, if it should change.' },
+        description: { type: 'string', description: 'A new one-line description, if it should change.' },
+      },
+      required: ['id', 'edits'],
+    },
+  },
+  {
+    name: 'check_app',
+    description:
+      'Run one of the user\'s apps and report what it actually shows: script errors, what each adapter returned, the visible text, whether it fits a phone-width screen, and a picture. save_app already does this; use check_app when the user had to press Allow first, or to look at an app again. Read the report and fix what is wrong with edit_app.',
+    input_schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'App id from list_apps.' } },
+      required: ['id'],
     },
   },
   {
@@ -600,6 +634,96 @@ async function trustedAction(name, input, ctx) {
     await cdp.trustedKey(tabId, 'Enter');
   }
   return `Typed (trusted input) into "${rect.label || input.ref}"${input.press_enter ? ' and pressed Enter' : ''}.`;
+}
+
+/**
+ * Opens an app in its tab, waits for it to settle, and says what it shows.
+ * This is how whoever built the app finds out whether it works.
+ * @returns {Promise<{ text: string, imageDataUrl?: string }>}
+ */
+async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
+  await apps.openAppTab(id, { fresh: true });
+  const ask = () => chrome.runtime.sendMessage({ type: 'oa-app-inspect', app: id }).catch(() => null);
+  const began = Date.now();
+  let report = null;
+  let allowedAt = 0;
+  for (;;) {
+    await sleep(700);
+    report = await ask();
+    const waited = Date.now() - began;
+    // An answer from the page as it was before the reload is not about this version.
+    if (report?.state === 'running' && report.runningMs > waited + 300) report = null;
+    if (report?.state === 'running') {
+      allowedAt ||= Date.now();
+      // Settled: nothing asked of the browser for a moment. A source can take half a minute to read.
+      if (report.pending === 0 && report.quietMs > 1500 && report.runningMs > 2500) break;
+      if (Date.now() - allowedAt > 40_000) break;
+    } else if (report?.state === 'needs-allow') {
+      if (waited > allowWaitMs) {
+        return { text: 'The app is saved and open in its own tab, but it has NOT run: the user has not pressed Allow in that tab yet. Ask them to press Allow, and when they say they have, call check_app to see whether it works.' };
+      }
+    } else if (waited > 20_000) {
+      return { text: 'The app is saved, but its tab did not answer, so it could not be checked. Call check_app to try again.' };
+    }
+  }
+
+  const page = report.wide;
+  const lines = [];
+  const faults = [];
+  if (!page) faults.push('The page did not answer: its script is probably stuck in a loop or failed before loading.');
+  for (const problem of page?.problems ?? []) faults.push(`Script error: ${problem}`);
+  const reads = report.calls.filter((call) => call.method === 'adapters.run' || call.method === 'adapters.last');
+  for (const call of report.calls) if (call.result.startsWith('REFUSED')) faults.push(`${call.method}(${call.about}) was ${call.result}`);
+  if (!reads.length) faults.push('The app read no adapter at all, so it has no data to show. Its script ran without an error but never reached oa.feed / oa.adapters: look for a step that never happens (a promise not awaited, a callback never called, an event that never fires).');
+  // An app that only shows the saved reading is empty the first time, and the user is left to work out why.
+  const itemsOf = (call) => Number(/(\d+) items/.exec(call.result)?.[1] ?? 0);
+  for (const source of new Set(reads.map((call) => call.about))) {
+    const mine = reads.filter((call) => call.about === source);
+    const got = Math.max(0, ...mine.map(itemsOf));
+    const ran = mine.some((call) => call.method === 'adapters.run');
+    if (got === 0 && !ran) {
+      faults.push(`"${source}" has no saved reading yet and the app never read it, so the user sees an EMPTY app. An app must read a source by itself when there is nothing saved (oa.feed does this), not tell the user to press Refresh.`);
+    } else if (got === 0) {
+      faults.push(`"${source}" was read and returned no items: ${mine.find((call) => call.method === 'adapters.run')?.result}. Run it with run_adapter to see why.`);
+    }
+  }
+  if (report.pending) faults.push(`${report.pending} request(s) to the browser were still unanswered after 40 seconds.`);
+  if (page && page.textLength < 60) faults.push('The page shows almost nothing.');
+  if (page?.overflowsSideways) faults.push('The page is wider than a full tab and scrolls sideways.');
+  if (report.narrow?.overflowsSideways) faults.push('At phone width (390px) the page is wider than the screen and scrolls sideways.');
+  if (page && page.images > 0 && page.imagesShown === 0) {
+    faults.push(`None of the ${page.images} pictures are showing. A plain <img src> of a site's address cannot load in the sandbox: use oa.thumb(url) or set src from await oa.image(url).`);
+  }
+  if (page && !page.lang) faults.push('The page never set its language and direction (await oa.ready()).');
+
+  lines.push(faults.length ? `THE APP HAS ${faults.length} FAULT(S). Fix them with edit_app (small, exact replacements) before answering the user:` : 'The app ran with no faults found.');
+  for (const fault of faults) lines.push(`- ${fault}`);
+  lines.push('', 'What it asked of the browser:');
+  const seen = new Map();
+  for (const call of report.calls) {
+    const key = `${call.method}(${call.about}) → ${call.result}`;
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  for (const [key, count] of [...seen].slice(0, 14)) lines.push(`- ${key}${count > 1 ? ` ×${count}` : ''}`);
+  if (page) {
+    lines.push(
+      '',
+      `Page: language "${page.lang || 'not set'}" ${page.dir || ''}, ${page.elements} elements, ${page.controls} buttons and inputs, ${page.imagesShown} of ${page.images} pictures shown, ${page.pageHeight}px tall.`,
+      'What a person sees (start of the visible text):',
+      page.text || '(nothing)',
+      '',
+      'Check this against what the user asked for: is everything they asked for there and working, with real data in it? If not, fix it and save again.',
+    );
+  }
+
+  let imageDataUrl;
+  try {
+    const tab = (await chrome.tabs.query({})).find((entry) => entry.url === apps.appPageUrl(id));
+    if (tab?.active) imageDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 55 });
+  } catch {
+    // A picture is a help, not a need.
+  }
+  return { text: lines.join('\n'), imageDataUrl };
 }
 
 export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
@@ -783,13 +907,48 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
       if (!saved.ok) throw new Error(`App refused:\n- ${saved.errors.join('\n- ')}`);
       const known = new Set((await adapters.listAdapters(store)).map((adapter) => adapter.id));
       const unknown = saved.app.permissions.adapters.filter((id) => !known.has(id));
-      await apps.openAppTab(saved.app.id, { fresh: true });
-      return {
-        text:
-          `${saved.replaced ? 'Updated' : 'Created'} app "${saved.app.name}" (${saved.app.id}) v${saved.app.version} and opened it in its own tab. ` +
-          ((await apps.isApproved(store, saved.app)) ? '' : 'The user has to press Allow in that tab before it runs. ') +
-          (unknown.length ? `WARNING: no adapter named ${unknown.join(', ')} is installed, so the app will show nothing for it. Build it with save_adapter or fix the id.` : ''),
-      };
+      const head =
+        `${saved.replaced ? 'Updated' : 'Created'} app "${saved.app.name}" (${saved.app.id}) v${saved.app.version} and opened it in its own tab. ` +
+        (unknown.length ? `WARNING: no adapter named ${unknown.join(', ')} is installed, so the app will show nothing for it. Build it with save_adapter or fix the id. ` : '');
+      const checked = await checkApp(saved.app.id);
+      return { text: `${head}\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
+    }
+
+    case 'edit_app': {
+      const store = adapters.createChromeStore();
+      const app = await apps.getApp(store, String(input.id || ''));
+      if (!app) throw new Error(`No app named "${input.id}". Call list_apps to see what is there.`);
+      const edits = Array.isArray(input.edits) ? input.edits : [];
+      if (!edits.length) throw new Error('edit_app needs at least one edit: {find, replace}.');
+      let html = app.html;
+      for (const [index, edit] of edits.entries()) {
+        const find = String(edit?.find ?? '');
+        if (!find) throw new Error(`Edit ${index + 1} has no "find".`);
+        const count = html.split(find).length - 1;
+        if (count !== 1) {
+          throw new Error(
+            `Edit ${index + 1} was not applied, and nothing was saved: its "find" occurs ${count} times in the app's html, and it must occur exactly once. ` +
+              (count ? 'Include more of the text around it.' : 'Copy it exactly from get_app, including spaces and line breaks.'),
+          );
+        }
+        html = html.replace(find, () => String(edit.replace ?? ''));
+      }
+      const saved = await apps.saveApp(store, {
+        id: app.id,
+        name: typeof input.name === 'string' && input.name ? input.name : app.name,
+        description: typeof input.description === 'string' && input.description ? input.description : app.description,
+        permissions: app.permissions,
+        html,
+      });
+      if (!saved.ok) throw new Error(`App refused:\n- ${saved.errors.join('\n- ')}`);
+      const checked = await checkApp(saved.app.id);
+      return { text: `Applied ${edits.length} edit(s) to "${saved.app.name}" (${saved.app.id}), now v${saved.app.version}.\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
+    }
+
+    case 'check_app': {
+      const app = await apps.getApp(adapters.createChromeStore(), String(input.id || ''));
+      if (!app) throw new Error(`No app named "${input.id}". Call list_apps to see what is there.`);
+      return checkApp(app.id);
     }
 
     case 'list_boosts':

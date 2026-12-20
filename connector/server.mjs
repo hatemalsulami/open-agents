@@ -35,6 +35,17 @@ const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
 const CLAUDE = process.env.OPENAGENT_CLAUDE || 'claude';
 const KEEP_SETTINGS = process.env.OPENAGENT_KEEP_SETTINGS === '1';
 // A spoken command is answered by a quicker model: the person is waiting, and the job is small.
+// Said to Claude Code when it is started from the panel. Without it, it takes
+// "build me an app" for a coding job and, having no file tools, hands over code.
+const PANEL_BRIEF =
+  'You are the builder inside OpenAgent, a Chrome extension. The user is not a developer and is talking to you from its side panel. ' +
+  'You have the browser tools (named mcp__openagent__…) and nothing else, on purpose: there are no files, no terminal and no code to hand over. ' +
+  'OpenAgent lets a person build their own apps inside Chrome on top of the sites they are signed in to. ' +
+  'When they ask for an app, a page, a dashboard, a feed or a board, build it with save_app (list_adapters first), read what save_app reports, fix faults with edit_app, and only then answer. To change an app they already have, get_app then edit_app. ' +
+  'When they want an existing site changed, use save_boost. Otherwise do the task in the browser. ' +
+  'If a tool reports that the extension is not connected, say so in one sentence and stop. ' +
+  'Answer briefly, in the user\'s language, in plain words; never paste code or ask them to copy anything.';
+
 const FAST_MODEL = process.env.OPENAGENT_FAST_MODEL || 'haiku';
 const MAX_BODY = 12 * 1024 * 1024; // screenshots travel as base64
 const SELF = fileURLToPath(import.meta.url);
@@ -215,6 +226,7 @@ function startAgent(name, resume, fast) {
     // none of their settings are loaded. Their sign-in is not a setting and
     // still applies. OPENAGENT_KEEP_SETTINGS=1 loads them as before.
     ...(KEEP_SETTINGS ? [] : ['--setting-sources', '', '--disable-slash-commands']),
+    '--append-system-prompt', PANEL_BRIEF,
     ...(fast ? ['--model', FAST_MODEL] : []),
     ...(resume ? ['--resume', String(resume)] : []),
   ];
