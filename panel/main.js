@@ -51,6 +51,20 @@ const apps = createAppsView({
   },
 });
 
+// A request made on the home page arrives here: the panel is where the agent works.
+async function takeHandedRequest() {
+  const { 'launcher.ask': ask } = await chrome.storage.local.get('launcher.ask');
+  if (!ask || typeof ask.text !== 'string' || Date.now() - (ask.at || 0) > 60_000) return;
+  await chrome.storage.local.remove('launcher.ask');
+  showView('agent');
+  if (ask.send) agent.submit(ask.text);
+  else agent.compose(ask.text, { unfinished: true });
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes['launcher.ask']?.newValue) takeHandedRequest();
+});
+$('open-home').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('apps/home.html') }));
+
 const setupForm = createSetupForm($('setup-form'), { onSaved: () => agent.refresh() });
 
 for (const control of document.querySelectorAll('[data-view]')) {
@@ -142,3 +156,5 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 
 applyStoredLanguage();
+
+takeHandedRequest();

@@ -14,7 +14,7 @@ import {
   removeBoost,
   allowBoost, boostScriptsAvailable, importBoost, setBoostOn,
 } from '../dist/apps/index.js';
-import { listRecordings, removeRecording } from '../dist/record/index.js';
+import { getPicture, listRecordings, removeRecording } from '../dist/record/index.js';
 import { getLanguage, t } from '../ui/i18n.js';
 
 const el = (tag, className, text) => {
@@ -27,10 +27,26 @@ const el = (tag, className, text) => {
 const builtInIds = new Set(BUILTIN_APPS.map((app) => app.id));
 const builtInBoostIds = new Set(BUILTIN_BOOSTS.map((boost) => boost.id));
 
+/** A steady colour for something with no picture, from its name. */
+const hueOf = (text) => [...String(text)].reduce((sum, ch) => (sum * 31 + ch.codePointAt(0)) % 360, 7);
+
+/** The square that stands for an app: its picture when there is one, its first letter when not. */
+function art(label, picture, seed) {
+  const box = el('div', 'app-art');
+  if (picture) box.append(Object.assign(document.createElement('img'), { src: picture, alt: '', loading: 'lazy' }));
+  else {
+    box.classList.add('is-letter');
+    box.style.setProperty('--hue', String(hueOf(seed)));
+    box.append(el('span', '', [...String(label).trim()][0]?.toUpperCase() || '•'));
+  }
+  return box;
+}
+
 export function createAppsView({ list, create, onAsk }) {
   const store = createChromeStore();
+  let thumbs = {};
 
-  create.addEventListener('click', () => onAsk(t('apps.createPrompt')));
+  create?.addEventListener('click', () => onAsk(t('apps.createPrompt')));
 
   function row(app, titles) {
     const card = el('article', 'app');
@@ -59,7 +75,15 @@ export function createAppsView({ list, create, onAsk }) {
       }).dataset.action = 'remove';
     }
 
+    const picture = art(app.name, thumbs[app.id], app.id);
+    picture.dataset.action = 'open-art';
+    picture.tabIndex = 0;
+    picture.setAttribute('role', 'button');
+    picture.setAttribute('aria-label', `${t('apps.open')}: ${app.name}`);
+    picture.addEventListener('click', () => openAppTab(app.id));
+    picture.addEventListener('keydown', (event) => { if (event.key === 'Enter') openAppTab(app.id); });
     card.append(
+      picture,
       head,
       el('p', '', app.description),
       el('p', 'reads', t('apps.reads', app.adapters.map((id) => titles.get(id) || id).join(' · '))),
@@ -74,7 +98,7 @@ export function createAppsView({ list, create, onAsk }) {
   // A boost changes a site instead of being a page, so it is switched on and
   // off rather than opened.
   function boostRow(boost) {
-    const card = el('article', 'app');
+    const card = el('article', 'app is-boost');
     card.dataset.boost = boost.id;
     const head = el('div', 'app-head');
     head.append(el('h2', '', boost.name), el('span', 'tag', t('boosts.tag', boost.site)));
@@ -115,7 +139,7 @@ export function createAppsView({ list, create, onAsk }) {
       boost.css.trim() ? t('boosts.restyles') : '',
       boost.script ? t('boosts.addsFeature') : '',
     ].filter(Boolean).join(' · ');
-    card.append(head, el('p', '', boost.description), el('p', 'reads', does));
+    card.append(art(boost.site, '', boost.site), head, el('p', '', boost.description), el('p', 'reads', does));
     if (boost.script) {
       // What it means to let code run on a site, said before the button, and the code itself for anyone who wants it.
       if (boost.needsAllow) card.append(el('p', 'notice', t('boosts.allowWhy', boost.site)));
@@ -130,7 +154,7 @@ export function createAppsView({ list, create, onAsk }) {
 
   // A recording is a walk the agent made: it is opened to read, edit and export.
   function recordingRow(recording) {
-    const card = el('article', 'app');
+    const card = el('article', 'app is-recording');
     card.dataset.recording = recording.id;
     const head = el('div', 'app-head');
     head.append(el('h2', '', recording.title));
@@ -143,7 +167,17 @@ export function createAppsView({ list, create, onAsk }) {
     remove.dataset.action = 'remove';
     remove.addEventListener('click', async () => { await removeRecording(store, recording.id); refresh(); });
     actions.append(open, remove);
-    card.append(head, el('p', 'reads', t('rec.count', recording.screens.length, new Date(recording.startedAt).toLocaleDateString(getLanguage()))), actions);
+    // Its first screen stands for it.
+    const picture = art(recording.title, '', recording.id);
+    const first = recording.screens.find((screen) => screen.hasPicture);
+    if (first) {
+      getPicture(store, recording.id, first.n).then((src) => {
+        if (!src) return;
+        picture.classList.remove('is-letter');
+        picture.replaceChildren(Object.assign(document.createElement('img'), { src, alt: '', loading: 'lazy' }));
+      });
+    }
+    card.append(picture, head, el('p', 'reads', t('rec.count', recording.screens.length, new Date(recording.startedAt).toLocaleDateString(getLanguage()))), actions);
     return card;
   }
 
@@ -176,20 +210,40 @@ export function createAppsView({ list, create, onAsk }) {
     start.dataset.action = 'record';
     start.addEventListener('click', () => onAsk(t('rec.recordPrompt')));
     head.append(words, start);
-    section.append(head, ...recordings.slice().reverse().map(recordingRow));
+    const cards = el('div', 'cards');
+    cards.append(...recordings.slice().reverse().map(recordingRow));
+    section.append(head, cards);
     return section;
   }
 
   async function refresh() {
-    const [apps, adapters, boosts, recordings] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store)]);
+    const [apps, adapters, boosts, recordings, saved] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs')]);
+    thumbs = saved['apps.thumbs'] || {};
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
-    list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow), importRow(), recordingsSection(recordings));
+    const group = (name, title, hint, cards, tail) => {
+      const section = el('section', 'group');
+      section.dataset.group = name;
+      const head = el('div', 'section-head');
+      const words = el('div');
+      words.append(el('h2', '', title), el('p', 'hint', hint));
+      head.append(words);
+      const grid = el('div', 'cards');
+      grid.append(...cards);
+      section.append(head, grid);
+      if (tail) section.append(tail);
+      return section;
+    };
+    list.replaceChildren(
+      group('pages', t('launch.pages'), t('launch.pagesHint'), apps.map((app) => row(app, titles))),
+      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), importRow()),
+      recordingsSection(recordings),
+    );
   }
 
   // An app saved by the agent shows up without the panel being reopened.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'] || changes['recordings.index'])) refresh();
+    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'] || changes['recordings.index'] || changes['apps.thumbs'])) refresh();
   });
 
   return { refresh };

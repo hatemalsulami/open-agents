@@ -763,7 +763,7 @@ const ACTING_TOOLS = new Set(['navigate', 'click', 'type_text', 'select_option',
 const recordingOwner = (ctx) => String(ctx.owner?.id ?? 'shared');
 
 /** A picture of a tab, no wider than 1280 px, as a data: address. */
-async function pictureOfTab(tabId) {
+export async function pictureOfTab(tabId, maxWidth = 1280) {
   const tab = await getTab(tabId);
   // captureVisibleTab only sees the active tab, so focus is borrowed and handed back.
   const [previouslyActive] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -796,8 +796,8 @@ async function pictureOfTab(tabId) {
   }
   try {
     const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    if (bitmap.width <= 1280) return dataUrl;
-    const canvas = new OffscreenCanvas(1280, Math.round((bitmap.height * 1280) / bitmap.width));
+    if (bitmap.width <= maxWidth) return dataUrl;
+    const canvas = new OffscreenCanvas(maxWidth, Math.round((bitmap.height * maxWidth) / bitmap.width));
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer());
     let binary = '';

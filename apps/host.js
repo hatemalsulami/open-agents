@@ -110,6 +110,16 @@ function run(app, deps) {
   const broker = createBroker(app, deps);
   const page = buildAppPage(app.html);
   Object.assign(health, { state: 'running', version: app.version, startedAt: Date.now() });
+  // Once it has drawn what it read, a small picture of it is kept for the launcher.
+  const started = health.startedAt;
+  const shot = setInterval(() => {
+    if (health.startedAt !== started || Date.now() - started > 40_000) return clearInterval(shot);
+    const quiet = !health.pending && Date.now() - (health.lastSettled || started) > 1500;
+    if (!quiet || document.visibilityState !== 'visible' || Date.now() - started < 2500) return undefined;
+    clearInterval(shot);
+    chrome.runtime.sendMessage({ type: 'oa-app-shot', app: app.id }).catch(() => {});
+    return undefined;
+  }, 700);
 
   addEventListener('message', async (event) => {
     if (event.source !== frame.contentWindow) return;

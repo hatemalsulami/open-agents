@@ -1,0 +1,21 @@
+/* Home: the launcher as a full tab. It reuses the panel's look and lets the cards spread out. */
+body.home { display: block; block-size: auto; min-block-size: 100vh; font-size: 0.9375rem; }
+.home-main { max-inline-size: 1180px; margin-inline: auto; padding: 40px 24px 64px; }
+.hero { max-inline-size: 720px; margin: 0 auto 44px; text-align: center; }
+.brand { margin: 0 0 14px; color: var(--accent); font-weight: 700; letter-spacing: .02em; }
+.hero h1 { margin: 0; font-size: clamp(1.6rem, 3.4vw, 2.3rem); line-height: 1.2; }
+.hero .lede { margin: 10px auto 22px; max-inline-size: 52ch; font-size: 1rem; }
+.build {
+  display: flex; gap: 10px; align-items: flex-end; padding: 10px; text-align: start;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 30px rgba(20, 16, 50, 0.08);
+}
+.build:focus-within { border-color: var(--accent); }
+.build textarea { flex: 1; min-inline-size: 0; field-sizing: content; min-block-size: 52px; max-block-size: 200px; padding: 8px 10px; border: 0; background: none; resize: none; outline: none; font-size: 1rem; }
+.build .button { min-block-size: 44px; padding-inline: 18px; display: inline-flex; gap: 8px; align-items: center; }
+.ideas { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-block-start: 14px; }
+.idea { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: 0.8125rem; }
+.idea:hover { color: var(--ink); background: var(--wash); }
+.hero .hint { min-block-size: 1.5em; margin-block-start: 10px; }
+.home .section-head h2 { font-size: 1.15rem; }
+.home .cards { gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+@media (max-width: 520px) { .home-main { padding: 24px 14px 48px; } .build { flex-direction: column; align-items: stretch; } }

@@ -567,6 +567,13 @@ export function createAgentView({ onOpenSettings }) {
       ui.input.focus();
       ui.input.setSelectionRange(text.length, text.length);
     },
+    /** Sends a request that is already complete, as if the person had typed and sent it. */
+    submit(text) {
+      ui.input.value = text;
+      unfinished = null;
+      autosize();
+      send();
+    },
     reportError: (message, stack) => post({ type: 'panel_error', message, stack }),
     /** The build log: how many runs it holds, as a file, or emptied. */
     log: {

@@ -5,7 +5,7 @@ import { createProvider, DEFAULT_CONFIG, configProblem, PROVIDER_INFO } from '..
 import { localBridge } from './local-host.js';
 import { createScope, describeScopeForModel } from './scope.js';
 import { AgentRun } from './agent.js';
-import { clearPageActivity, executeTool } from './tools.js';
+import { clearPageActivity, executeTool, pictureOfTab } from './tools.js';
 import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
@@ -875,4 +875,22 @@ syncActiveBoosts(createBoostStore()).catch(() => undefined);
 applyBoostScripts().catch(() => undefined);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && BOOST_KEYS.some((key) => key in changes)) applyBoostScripts().catch(() => undefined);
+});
+
+// ---------------------------------------------------------------- app pictures
+// An app that has settled in a tab the person is looking at sends word; a small
+// picture of it is kept for the launcher. Nothing is taken from a hidden tab.
+const THUMBS_KEY = 'apps.thumbs';
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== 'oa-app-shot' || typeof msg.app !== 'string' || !sender.tab?.active || !sender.tab.id) return undefined;
+  (async () => {
+    const picture = await pictureOfTab(sender.tab.id, 640);
+    const { [THUMBS_KEY]: thumbs = {} } = await chrome.storage.local.get(THUMBS_KEY);
+    await chrome.storage.local.set({ [THUMBS_KEY]: { ...thumbs, [msg.app]: picture } });
+  })().catch(() => {});
+  return undefined;
+});
+
+chrome.commands?.onCommand.addListener((command) => {
+  if (command === 'open-home') chrome.tabs.create({ url: chrome.runtime.getURL('apps/home.html') });
 });

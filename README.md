@@ -115,6 +115,9 @@ The **🕒** tab lets you save a task and a schedule: every day at 08:00, weekda
 ### Record a walk through a site
 Ask the agent to record a flow (a sign-up, a checkout, an onboarding) and it keeps every screen it passes: a picture, what it did there, and what it noticed. The recording opens as its own page and stays under Apps → Recordings, where you can rewrite the notes, copy a picture to paste into Figma or a document, download the pictures, or download the whole walk as one page. The agent never types a password: it asks you to, then carries on.
 
+### Your apps, as a home page
+Everything you have built is a card with a picture: pages, boosts and recordings. Open it as a full tab (Alt+Shift+H, or the grid button in the panel), type what you want to build, and the side panel opens and builds it; the new app appears among the cards.
+
 ### Boosts you can set by hand
 A boost changes a site every time you visit it. Besides asking the agent, each boost has a Settings page: untick or remove what it hides, add your own, edit its CSS and script, switch it on or off, and save it as a file. Add someone else's from a file in the Apps tab; it arrives switched off.
 

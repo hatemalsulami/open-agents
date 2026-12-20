@@ -388,3 +388,32 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .section-head .hint { margin: 2px 0 0; }
 
 .import-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-block-start: 8px; }
+
+/* The launcher: apps as cards with a picture, in groups. One column in the panel, a grid on the home page. */
+.group { margin-block-end: 28px; }
+.cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.cards:empty::after { content: attr(data-empty); color: var(--muted); }
+.cards .app { margin-block-end: 0; display: flex; flex-direction: column; }
+.cards .app-actions { margin-block-start: auto; padding-block-start: 12px; }
+.app-art {
+  aspect-ratio: 16 / 9; margin-block-end: 12px; border-radius: 9px; overflow: hidden; cursor: pointer;
+  background: var(--wash); border: 1px solid var(--line);
+}
+.app-art img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: top; }
+.app-art.is-letter {
+  display: grid; place-items: center; border: 0; cursor: default;
+  background: linear-gradient(135deg, hsl(var(--hue) 62% 54%), hsl(calc(var(--hue) + 40) 58% 40%));
+}
+.app-art.is-letter span { color: #fff; font-size: 2rem; font-weight: 700; line-height: 1; }
+.app-art[role="button"] { cursor: pointer; transition: transform 160ms ease, box-shadow 160ms ease; }
+.app-art[role="button"]:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(20, 16, 50, 0.14); }
+@media (prefers-reduced-motion: reduce) { .app-art[role="button"] { transition: none; } }
+/* A boost is a switch, not a page: small mark beside its name. */
+.app.is-boost { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; align-content: start; }
+.app.is-boost > * { grid-column: 2; }
+.app.is-boost > .app-art { grid-column: 1; grid-row: 1 / span 3; inline-size: 40px; aspect-ratio: 1; margin: 0; border-radius: 10px; }
+.app.is-boost > .app-art span { font-size: 1.1rem; }
+.app.is-boost > .app-actions { grid-column: 1 / -1; }
+#open-home { margin-inline-start: auto; }
+.section-head .hint { color: var(--muted); }
+.app-head { flex-wrap: wrap; }
