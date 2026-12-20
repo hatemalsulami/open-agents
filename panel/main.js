@@ -39,7 +39,16 @@ const feed = createFeedView({
   },
 });
 
-const apps = createAppsView({ list: $('apps-list') });
+const apps = createAppsView({
+  list: $('apps-list'),
+  create: $('apps-create'),
+  // Creating and changing an app is a request to the agent; it lands in the
+  // composer so the person finishes the sentence and sends it.
+  onAsk: (prompt) => {
+    showView('agent');
+    agent.compose(prompt);
+  },
+});
 
 const setupForm = createSetupForm($('setup-form'), { onSaved: () => agent.refresh() });
 

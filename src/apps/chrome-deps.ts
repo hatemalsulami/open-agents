@@ -24,6 +24,7 @@ declare const chrome: {
     create(options: { url: string; active?: boolean }): Promise<AppTab>;
     query(filter: Record<string, never>): Promise<AppTab[]>;
     update(tabId: number, options: { active: boolean }): Promise<AppTab>;
+    reload(tabId: number): Promise<void>;
   };
   windows: { update(windowId: number, options: { focused: boolean }): Promise<unknown> };
 };
@@ -33,14 +34,18 @@ const HOST_PAGE = 'apps/host.html';
 
 export const appPageUrl = (id: string): string => chrome.runtime.getURL(`${HOST_PAGE}?id=${encodeURIComponent(id)}`);
 
-/** Opens the app as its own tab, or brings its tab forward when it is already open. */
-export async function openAppTab(id: string): Promise<void> {
+/**
+ * Opens the app as its own tab, or brings its tab forward when it is already
+ * open. After a change, `fresh` makes an open tab load the new version.
+ */
+export async function openAppTab(id: string, { fresh = false } = {}): Promise<void> {
   const url = appPageUrl(id);
   const open = (await chrome.tabs.query({})).find((tab) => tab.url === url);
   if (open?.id === undefined) {
     await chrome.tabs.create({ url, active: true });
     return;
   }
+  if (fresh) await chrome.tabs.reload(open.id);
   await chrome.tabs.update(open.id, { active: true });
   if (open.windowId !== undefined) await chrome.windows.update(open.windowId, { focused: true });
 }

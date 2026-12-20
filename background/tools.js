@@ -378,6 +378,29 @@ export const TOOL_DEFINITIONS = [
     input_schema: { type: 'object', properties: {} },
   },
   {
+    name: 'get_app',
+    description:
+      'Read one app in full, including its page, by id from list_apps. Call this before changing or remixing an app, so the new version starts from what is there.',
+    input_schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'App id from list_apps.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'save_app',
+    description:
+      'Create an app, or change one, when the user asks for a page of their own built on the sites they are signed in to. ' +
+      'To CHANGE an app: get_app, edit, save under the SAME id. To REMIX: get_app, edit, save under a NEW id and name so the original stays. To CREATE: write a new one. ' +
+      'Saving opens the app in its own tab; the user is asked to allow it the first time, and again if it reads more than before. ' +
+      apps.APP_GUIDE,
+    input_schema: {
+      type: 'object',
+      properties: { app: { type: 'object', description: 'The full app: id, name, description, permissions.adapters, html.' } },
+      required: ['app'],
+    },
+  },
+  {
     name: 'open_app',
     description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
     input_schema: {
@@ -715,6 +738,27 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
 
     case 'list_apps':
       return { text: apps.formatAppList(await apps.listApps(adapters.createChromeStore())) };
+
+    case 'get_app': {
+      const app = await apps.getApp(adapters.createChromeStore(), String(input.id || ''));
+      if (!app) throw new Error(`No app named "${input.id}". Call list_apps to see what is there.`);
+      return { text: JSON.stringify(app) };
+    }
+
+    case 'save_app': {
+      const store = adapters.createChromeStore();
+      const saved = await apps.saveApp(store, input.app);
+      if (!saved.ok) throw new Error(`App refused:\n- ${saved.errors.join('\n- ')}`);
+      const known = new Set((await adapters.listAdapters(store)).map((adapter) => adapter.id));
+      const unknown = saved.app.permissions.adapters.filter((id) => !known.has(id));
+      await apps.openAppTab(saved.app.id, { fresh: true });
+      return {
+        text:
+          `${saved.replaced ? 'Updated' : 'Created'} app "${saved.app.name}" (${saved.app.id}) v${saved.app.version} and opened it in its own tab. ` +
+          ((await apps.isApproved(store, saved.app)) ? '' : 'The user has to press Allow in that tab before it runs. ') +
+          (unknown.length ? `WARNING: no adapter named ${unknown.join(', ')} is installed, so the app will show nothing for it. Build it with save_adapter or fix the id.` : ''),
+      };
+    }
 
     case 'open_app': {
       const app = await apps.getApp(adapters.createChromeStore(), String(input.id || ''));

@@ -86,13 +86,23 @@ Last updated 2026-12-20. All work is on the branch `claude/beautiful-goodall-1an
 
 The goal above was restated on 2026-12-20: the app a person builds is the product, and agent work serves it.
 
-**Step 1 (An app runs) is built and proven in a test browser, not yet on the live sites.** An app is one piece of data (name, the sources it may read, its whole page). It opens as its own tab from the Apps view in the panel, or through the `list_apps` and `open_app` tools. It runs in a sandbox with no network and reaches the browser only through a broker that reads the sources the app declared, opens or loads only addresses those sources returned, and keeps a small private store. An app that did not ship with the extension asks first, naming what it will read. One app ships built in, "My feed" (YouTube and X in one page, in Arabic and English).
+**Step 1 (An app runs).** An app is one piece of data (name, the sources it may read, its whole page). It opens as its own tab from the Apps view in the panel, or through the `list_apps` and `open_app` tools. It runs in a sandbox with no network and reaches the browser only through a broker that reads the sources the app declared, opens or loads only addresses those sources returned, and keeps a small private store. An app that did not ship with the extension asks first, naming what it will read. One app ships built in, "My feed" (YouTube and X in one page, in Arabic and English).
 
 - *Proven* in Chromium with the extension loaded and two local pages standing in for the sites: the app opens as a tab, shows both sources, Refresh brings new items, filter, search and "opened" marks work and survive a reload. A second app written to steal what it read got nothing out by fetch, image, script, stylesheet, frame, form, pop-up, WebSocket or by sending its own frame elsewhere.
-- *Not proven:* the built-in app on the real YouTube and X in the author's test Chrome. That is what closes step 1.
 - *Known gap:* an app can still open a WebRTC connection, which the sandbox policy cannot switch off. It does not matter for the built-in app; it has to be closed, or stated to the person, before apps written by others are run (step 4).
 
-Building it turned up two faults in reading sources, both fixed: two sources read at the same moment could overwrite each other's saved result, and about one such read in twenty failed because the tab was sent to the site before its first blank page had finished.
+**Step 1 is closed:** on 2026-12-20 the author opened "My feed" in the test Chrome and it showed the real YouTube and X.
+
+**Step 2 (An app is built by asking) is built, and proven with the tools called by hand, not yet by a real agent.** The Apps view has Create, and each app has Open, Customize and Remix; these put the request in the agent's composer. The agent has `get_app` and `save_app`: saving opens the app in its own tab, asks the person the first time and again if it reads more than before, and an already open tab shows the new version. A built-in app that was customized becomes the person's copy and can be undone.
+
+- *Proven* in Chromium: every button, a new app created, changed and widened through the tools, the built-in app customized and restored, and the agent told plainly when an app is broken or names a source that does not exist.
+- *Not proven:* a real agent (Claude Code from the panel) writing a good app from one sentence. That is the author's run, and it is what closes step 2.
+
+Asked for next by the author, in this order:
+1. **A deeper view inside an app.** Clicking an item only opens the site. Playing a video or reading a post inside the app needs a new, narrow ability in the runtime (the host shows an address a source returned, in a pane the app cannot read).
+2. **TikTok and Instagram.** These are new sources; the intended way is that the agent builds them when an app asks for them (step 3).
+
+Building step 1 turned up two faults in reading sources, both fixed: two sources read at the same moment could overwrite each other's saved result, and about one such read in twenty failed because the tab was sent to the site before its first blank page had finished.
 
 What exists to build on:
 - **Sources.** YouTube and X read in hidden tabs through the extension's own code, proven live: 40 videos in about 5 seconds with thumbnails; 40 X posts in their original language in about 22 seconds. A signed-out site is reported at once (signs read from the live sites; a live signed-out run has not been done).

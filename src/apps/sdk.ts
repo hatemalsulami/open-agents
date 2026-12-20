@@ -39,8 +39,13 @@ export const buildAppPage = (html: string): string => `<script>${SDK_SOURCE}</sc
 
 /** What an agent needs to know to write an app. Kept next to the library it describes. */
 export const APP_GUIDE =
-  'An app is {"id":"calm-feed","name":"…","description":"…","permissions":{"adapters":["youtube.subscriptions"]},"html":"<!doctype html>…"}. ' +
-  '"html" is one complete page with inline <style> and <script>; it runs in a sandbox with NO network, no external scripts, fonts or images, and no access to any site. ' +
-  'It reaches data only through window.oa: await oa.info() → {lang, dir, adapters}; await oa.adapters.last(id) and await oa.adapters.run(id) → {ok, items, fetchedAt, problem} (items are flat objects of strings, see list_adapters for the fields; run opens the site in a background tab and takes a few seconds, last is instant); ' +
-  'await oa.image(url) → a data: address usable as <img src> (only for addresses an adapter returned); await oa.open(url) opens a returned address in a tab (plain <a href> links do not work); await oa.storage.get(key) / oa.storage.set(key, value) keep small private state. ' +
-  'Show adapters.last first, then offer a refresh button that calls adapters.run. Respect oa.info().dir, use CSS logical properties, support light and dark with prefers-color-scheme, and fit a 360px wide panel.';
+  'An app is {"id":"calm-feed","name":"…","description":"one line","permissions":{"adapters":["youtube.subscriptions"]},"html":"<!doctype html>…"}. ' +
+  '"html" is ONE complete page with inline <style> and <script>. It runs in a sandbox with NO network: no fetch, no external scripts, fonts, images, frames or embeds, and plain links do not work. ' +
+  'It reaches the browser only through window.oa (already defined when the page loads): ' +
+  'await oa.info() → {lang, dir, adapters}; ' +
+  'await oa.adapters.last(id) (instant, the saved reading) and await oa.adapters.run(id) (reads the site now in a background tab; seconds) → {ok, items, fetchedAt, problem}; items are flat objects of strings whose fields list_adapters shows; ' +
+  'await oa.image(url) → a data: address for <img src>, only for an address an adapter returned; ' +
+  'await oa.open(url) opens an address an adapter returned in a new tab; ' +
+  'await oa.storage.get(key) / oa.storage.set(key, value) keep small private state between visits. ' +
+  'Only adapters listed in permissions.adapters can be read; call list_adapters to see which exist and, if the site the user wants has none, build one first with save_adapter. ' +
+  'Write it well: show oa.adapters.last first and offer a refresh control that calls oa.adapters.run; set document.documentElement.lang and dir from oa.info(); put every visible text in one table with "ar" (Saudi Arabic) and "en" entries; use CSS logical properties; support light and dark with prefers-color-scheme; work from 360px wide up to a full tab; build the page with textContent, never innerHTML with data from a site.';
