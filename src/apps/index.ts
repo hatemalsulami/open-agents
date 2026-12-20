@@ -1,5 +1,5 @@
 export { createBroker } from './broker.js';
-export type { AdapterReading, Broker, BrokerDeps } from './broker.js';
+export type { AdapterReading, Broker, BrokerDeps, JobCard, JobOutcome } from './broker.js';
 export type { Pane, PaneRequest } from './chrome-deps.js';
 export {
   ACTIVE_BOOSTS_KEY,
@@ -25,11 +25,16 @@ export type { ActiveBoost, Boost, BoostScript, BoostSummary } from './boosts.js'
 export { boostMatches, syncBoostScripts } from './boost-scripts.js';
 export type { UserScriptsApi } from './boost-scripts.js';
 export { BUILTIN_APPS } from './builtin/index.js';
-export { allowFramingInTab, appPageUrl, applyBoostScripts, boostScriptsAvailable, createChromeBrokerDeps, openAppTab } from './chrome-deps.js';
+export { allowFramingInTab, appPageUrl, applyBoostScripts, boostScriptsAvailable, createChromeBrokerDeps, openAppTab, refreshAppSources } from './chrome-deps.js';
+export type { ConfirmJob } from './chrome-deps.js';
+export { REFRESH_ALARM, appIdFromAlarm, nextRefresh, readRefreshPlan, refreshAlarmName, samePlan } from './refresh.js';
+export type { RefreshPlan } from './refresh.js';
+export { TRIAGE_LIMITS, buildTriagePrompt, parseTriageReply, readTriageRequest, triage, triageKey } from './triage.js';
+export type { TriageAnswer, TriageRequest } from './triage.js';
 export { formatAppList } from './format.js';
 export { APP_LIMITS, validateApp } from './manifest.js';
 export { readingFromLastRun } from './readings.js';
-export { approveApp, getApp, isApproved, listApps, removeApp, saveApp } from './registry.js';
+export { approveApp, fingerprint, getApp, isApproved, listApps, removeApp, saveApp } from './registry.js';
 export { APP_GUIDE, buildAppPage, SDK_SOURCE } from './sdk.js';
 export { KIT_CSS, KIT_GUIDE, KIT_SOURCE } from './kit.js';
 export type * from './types.js';

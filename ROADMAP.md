@@ -162,13 +162,36 @@ the building blocks it forces into existence, which every later app reuses.
 |---|---|
 | Read a site (sources) | Works for YouTube and X; Slack, the community and dashboards are untaught |
 | Show it on one page (apps) | Works |
-| Decide what matters: a model call an app can make | Missing; apps have no model |
-| Act from the page, through saved jobs | Missing; apps are read-only |
-| Run on a schedule or on a change | Missing; everything starts with a request |
-| Read a number, not only a list | Missing; sources return feed items |
+| Decide what matters: `oa.sort` | **Built 2026-12-20.** The app's items go to the person's own Claude Code, which gets no tools; only allowed labels come back; an item is never sent twice |
+| Act from the page: `oa.act` | **Built 2026-12-20.** Runs a saved job after the person says yes to the exact values, in a dialog the app cannot reach |
+| Run on a schedule: `refresh` | **Built 2026-12-20.** `{"at": "07:30"}` or `{"everyMinutes": 60}`; the sources are read with the app closed, while Chrome is open |
+| Read a number, not only a list | Works as an ordinary source (tiles with label and value); nothing new was needed |
 
-Order to build: the sources (on the author's Mac, signed in), then the
-triage call, then actions through jobs, then the schedule.
+**Where the desk stands (2026-12-20).** The three missing blocks are built
+and an app must be allowed again when it starts asking for any of them.
+*Proven* in Chromium on stand-in chat, community and numbers sites: 35
+checks with a stand-in model (sorted, asked before replying, No and Yes,
+reply posted with the exact words, the job's tab closed, a job refused for
+another site, the alarm firing with the app closed, Arabic and phone width).
+A real Claude Code (2.1.191) sorted seven items in 7.5 s for under half a
+cent and ignored an instruction planted in one of them. Asked in one
+sentence, it built a working desk with AI labels (an Arabic question
+included), the numbers, a reply box that goes through the yes dialog, and
+the 07:30 schedule.
+*Not proven:* any real site. The sources for Slack, the community and the
+dashboards do not exist; they have to be taught on the author's Mac, signed
+in, and that is the next step.
+*Weak:* the real build took four tries on my side before the guide and the
+self-check made the agent use `oa.sort` instead of its own keyword rule,
+and the last build took 485 s. To let the person reply from a page, the
+agent first has to do one reply on the site by hand (with their yes) so the
+job can be saved. A job's whole address can now be an input, but only on
+the site the job was saved on.
+
+What is left, in order: teach the sources on the author's Mac, signed in
+(Slack mentions, the community's unanswered posts, the dashboards' numbers);
+save one reply job per site; ask for the desk in the builder; use it for a
+week.
 
 Rules for it: a reply never goes out without the person's yes, and that
 block lives in the extension, not in an instruction to the model. The

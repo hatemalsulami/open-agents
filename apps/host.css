@@ -46,3 +46,21 @@ body { display: flex; }
 .pane[data-shape="wide"] { inline-size: min(1040px, 94vw); block-size: min(calc(min(1040px, 94vw) * 9 / 16 + 50px), 92vh); }
 .pane[data-shape="tall"] { block-size: min(860px, 94vh); inline-size: min(calc((min(860px, 94vh) - 50px) * 9 / 16), 96vw); }
 .pane[data-shape="card"] { inline-size: min(580px, 96vw); block-size: min(820px, 92vh); }
+
+/* What an app asks for beyond reading, at the Allow step. */
+.notice .extras { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
+.notice .extras:empty { display: none; }
+.notice .extras li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+
+/* "May it do this?", asked before an app acts on a site. */
+.act[hidden] { display: none; }
+.act { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: rgba(8, 7, 14, 0.62); }
+.act-box { inline-size: min(520px, 100%); max-block-size: 90vh; overflow: auto; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+.act-box h2 { font-size: 1.125rem; margin: 0 0 4px; }
+.act-site { margin: 0 0 12px; color: var(--muted); font-size: .8125rem; text-align: start; }
+.act-box dl { margin: 0 0 12px; display: grid; gap: 10px; }
+.act-box dt { color: var(--muted); font-size: .8125rem; }
+.act-box dd { margin: 2px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-note { margin: 0 0 16px; color: var(--muted); font-size: .8125rem; }
+.act-row { display: flex; justify-content: flex-end; gap: 8px; }
+.act-row .pane-button { min-block-size: 44px; padding-inline: 16px; }

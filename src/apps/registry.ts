@@ -21,8 +21,20 @@ const readUser = async (store: KeyValueStore): Promise<UserApps> => (await store
 const readApprovals = async (store: KeyValueStore): Promise<Approvals> =>
   (await store.get<Approvals>(APPROVED_KEY)) ?? {};
 
-/** What the user agrees to: the exact set of adapters the app may read. */
-const fingerprint = (app: AppManifest): string => [...app.permissions.adapters].sort().join(',');
+/**
+ * What the user agrees to: the sources the app may read, and, when it asks
+ * for them, sorting by the model, the jobs it may run and its schedule. An
+ * app that asks for none of those keeps the fingerprint it always had.
+ */
+export const fingerprint = (app: AppManifest): string => {
+  const reads = [...app.permissions.adapters].sort().join(',');
+  const extras = [
+    app.permissions.model ? 'model' : '',
+    app.permissions.jobs?.length ? `jobs:${[...app.permissions.jobs].sort().join(',')}` : '',
+    app.refresh ? `refresh:${app.refresh.at ?? app.refresh.everyMinutes}` : '',
+  ].filter(Boolean);
+  return extras.length ? `${reads}|${extras.join('|')}` : reads;
+};
 
 export async function getApp(store: KeyValueStore, id: string): Promise<AppManifest | undefined> {
   const user = await readUser(store);
@@ -52,6 +64,9 @@ export async function listApps(store: KeyValueStore): Promise<AppSummary[]> {
       version: app.version,
       description: app.description,
       adapters: app.permissions.adapters,
+      model: app.permissions.model === true,
+      jobs: app.permissions.jobs ?? [],
+      ...(app.refresh ? { refresh: app.refresh } : {}),
       origin,
       approved: origin === 'builtin' || approvals[app.id] === fingerprint(app),
     });
@@ -85,5 +100,6 @@ export async function removeApp(store: KeyValueStore, id: string): Promise<boole
   delete approvals[id];
   await store.set(APPROVED_KEY, approvals);
   await store.set(`apps.data.${id}`, {});
+  await store.set(`apps.triage.${id}`, {});
   return true;
 }

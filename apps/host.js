@@ -3,6 +3,7 @@
 // do is decided in dist/apps; this file only shows it and passes messages.
 
 import { listAdapters } from '../dist/adapters/index.js';
+import { listJobs } from '../dist/jobs/index.js';
 import {
   allowFramingInTab,
   approveApp,
@@ -18,11 +19,14 @@ import { loadConfig } from '../ui/setup.js';
 const $ = (id) => document.getElementById(id);
 const frame = $('frame');
 
-function showNotice(title, text, sources = []) {
+function showNotice(title, text, sources = [], extras = []) {
   $('notice-title').textContent = title;
   $('notice-text').textContent = text;
   $('notice-sources').replaceChildren(
     ...sources.map((source) => Object.assign(document.createElement('li'), { textContent: source })),
+  );
+  $('notice-extras').replaceChildren(
+    ...extras.map((extra) => Object.assign(document.createElement('li'), { textContent: extra })),
   );
   $('notice').hidden = false;
   frame.hidden = true;
@@ -63,6 +67,49 @@ addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !pane.hidden) paneControls.close();
 });
 $('pane-open').addEventListener('click', () => paneUrl && chrome.tabs.create({ url: paneUrl, active: true }));
+
+// ---- "may it do this?": asked here, outside the app, before a job runs
+let answerAct = null;
+const closeAct = (answer) => {
+  $('act').hidden = true;
+  answerAct?.(answer);
+  answerAct = null;
+};
+/** Shows the job and the exact values, and resolves to the person's answer. */
+function confirmJob(job, values) {
+  closeAct(false);
+  $('act-title').textContent = t('apps.act.title', job.name);
+  $('act-site').textContent = job.site;
+  $('act-values').replaceChildren(
+    ...job.inputs.flatMap((input) => [
+      Object.assign(document.createElement('dt'), { textContent: input.description || input.name }),
+      Object.assign(document.createElement('dd'), { textContent: values[input.name] ?? '', dir: 'auto' }),
+    ]),
+  );
+  $('act').hidden = false;
+  $('act-no').focus();
+  return new Promise((resolve) => {
+    answerAct = resolve;
+  });
+}
+$('act-yes').addEventListener('click', () => closeAct(true));
+$('act-no').addEventListener('click', () => closeAct(false));
+addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !$('act').hidden) closeAct(false);
+});
+
+/** What an app asks for beyond reading, in the person's words. */
+async function describeExtras(app, store) {
+  const lines = [];
+  if (app.permissions.model) lines.push(t('apps.asks.model'));
+  if (app.permissions.jobs?.length) {
+    const names = new Map((await listJobs(store)).map((job) => [job.id, job.name]));
+    lines.push(t('apps.asks.jobs', app.permissions.jobs.map((id) => names.get(id) || id).join(' · ')));
+  }
+  if (app.refresh?.at) lines.push(t('apps.asks.refreshAt', app.refresh.at));
+  else if (app.refresh?.everyMinutes) lines.push(t('apps.asks.refreshEvery', String(app.refresh.everyMinutes)));
+  return lines;
+}
 
 // ---- what the app is doing, for whoever built it (the save_app and check_app tools)
 const health = { state: 'starting', version: 0, startedAt: 0, lastSettled: 0, pending: 0, calls: [] };
@@ -139,13 +186,17 @@ function run(app, deps) {
     if (message?.type !== 'oa:call') return;
     let reply;
     const began = Date.now();
-    const entry = { method: String(message.method), about: String(message.params?.id ?? message.params?.key ?? '').slice(0, 60), result: 'waiting' };
+    const entry = { method: String(message.method), about: String(message.params?.id ?? message.params?.key ?? message.params?.question ?? '').slice(0, 60), result: 'waiting' };
     if (health.calls.length < 200) health.calls.push(entry);
     health.pending += 1;
     try {
       const value = await broker.handle(String(message.method), message.params);
       reply = { ok: true, value };
-      entry.result = !Array.isArray(value?.items)
+      entry.result = entry.method === 'model.sort'
+        ? `${value.filter(Boolean).length} of ${value.length} items sorted`
+        : entry.method === 'jobs.run'
+          ? `${value.ok ? 'ok' : 'NOT DONE'}: ${String(value.text).slice(0, 120)}`
+          : !Array.isArray(value?.items)
         ? 'ok'
         : entry.method === 'adapters.last' && !value.items.length && !value.problem
           ? 'nothing saved yet, 0 items'
@@ -174,7 +225,7 @@ async function start() {
   const id = new URLSearchParams(location.search).get('id') || '';
   const tab = await chrome.tabs.getCurrent();
   if (tab?.id !== undefined) await allowFramingInTab(tab.id);
-  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id);
+  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob);
   const app = await getApp(deps.store, id);
   if (!app) {
     health.state = 'missing';
@@ -194,6 +245,7 @@ async function start() {
     app.name,
     t('apps.asks'),
     app.permissions.adapters.map((adapter) => titles.get(adapter) || adapter),
+    await describeExtras(app, deps.store),
   );
   health.state = 'needs-allow';
   $('allow').hidden = false;

@@ -3,6 +3,8 @@
 import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLastRuns, resolveView, runAdapter, saveLastRun, } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts } from './boost-scripts.js';
+import { getJob } from '../jobs/index.js';
+import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
 // Most sites refuse to be shown inside another page. For frames inside an
 // app's own tab, and nowhere else, those refusals are taken off, so the app
@@ -78,7 +80,33 @@ async function setFrameReferer(tabId, frameUrl, referer) {
         ],
     });
 }
-export function createChromeBrokerDeps(language, pane, tabId) {
+const isRecord = (value) => typeof value === 'object' && value !== null;
+/**
+ * Reads every source of an approved app again and keeps the results, so the
+ * app opens with fresh data. Sources are read one after another.
+ */
+export async function refreshAppSources(appId) {
+    const store = createChromeStore();
+    const app = await getApp(store, appId);
+    if (!app || !app.refresh || !(await isApproved(store, app)))
+        return null;
+    let read = 0;
+    let failed = 0;
+    for (const id of app.permissions.adapters) {
+        const spec = await getAdapter(store, id);
+        if (!spec)
+            continue;
+        const result = await runAdapter(spec, createChromeDriver(), { store }).catch(() => null);
+        if (result)
+            await saveLastRun(store, result);
+        if (result?.ok)
+            read += 1;
+        else
+            failed += 1;
+    }
+    return { read, failed };
+}
+export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false) {
     const store = createChromeStore();
     const images = new Map();
     const fetchImage = async (url) => {
@@ -95,6 +123,32 @@ export function createChromeBrokerDeps(language, pane, tabId) {
     return {
         store,
         language,
+        confirmJob,
+        async askModel(prompt) {
+            const reply = await chrome.runtime.sendMessage({ type: 'oa-app-ask', prompt });
+            if (!isRecord(reply) || reply.ok !== true) {
+                throw new Error(isRecord(reply) && typeof reply.text === 'string' ? reply.text : 'The AI could not be reached.');
+            }
+            return String(reply.text ?? '');
+        },
+        async jobCard(id) {
+            const job = await getJob(store, id);
+            if (!job)
+                return undefined;
+            return {
+                id: job.id,
+                name: job.name,
+                description: job.description,
+                site: job.site,
+                inputs: job.inputs.map((input) => ({ name: input.name, description: input.description })),
+            };
+        },
+        async runJob(id, values) {
+            const reply = await chrome.runtime.sendMessage({ type: 'oa-job-run', id, values, own: true });
+            return isRecord(reply)
+                ? { ok: reply.ok === true, text: String(reply.text ?? '') }
+                : { ok: false, text: 'The job could not be started.' };
+        },
         async showView(original) {
             // The site's own player or post card when a source knows one; the
             // whole page beside the app when none does.

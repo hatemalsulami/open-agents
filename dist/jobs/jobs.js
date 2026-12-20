@@ -151,7 +151,7 @@ export function buildJob(draft, trace, now = Date.now()) {
     };
 }
 /** A step's arguments with this run's values in place of the marks. */
-export function fillStep(step, values) {
+export function fillStep(step, values, site) {
     const missing = new Set();
     const input = {};
     for (const [key, value] of Object.entries(step.input)) {
@@ -159,8 +159,29 @@ export function fillStep(step, values) {
             input[key] = value;
             continue;
         }
+        const isAddress = step.tool === 'navigate' && key === 'url';
+        // When the whole address is one input ("reply to THIS post"), the value is
+        // an address itself. It is taken as given, but only on the job's own site,
+        // so a job cannot be pointed at another site with the same words.
+        const whole = isAddress ? /^\{\{([a-z][a-z0-9_]*)\}\}$/.exec(value) : null;
+        if (whole) {
+            const given = values[whole[1]];
+            if (given == null || String(given).trim() === '') {
+                missing.add(whole[1]);
+                continue;
+            }
+            const address = String(given).trim();
+            const host = hostOf(address);
+            if (!/^https?:\/\//i.test(address) || !host)
+                return { ok: false, missing: [], problem: `"${whole[1]}" must be a web address.` };
+            if (site && host !== site && !host.endsWith(`.${site}`)) {
+                return { ok: false, missing: [], problem: `"${whole[1]}" must be an address on ${site}, where this job was saved; it was on ${host}.` };
+            }
+            input[key] = address;
+            continue;
+        }
         // Inside an address a value has to be encoded; anywhere else it goes in as it is.
-        const encode = step.tool === 'navigate' && key === 'url';
+        const encode = isAddress;
         input[key] = value.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (_, name) => {
             const given = values[name];
             if (given == null || String(given).trim() === '') {

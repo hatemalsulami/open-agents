@@ -14,7 +14,8 @@ import { Session, SESSION_COLORS } from './session.js';
 import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode, warmClaudeCode } from './harness.js';
-import { BOOST_KEYS, applyBoostScripts, syncActiveBoosts } from '../dist/apps/index.js';
+import { connectorRequest } from './connector.js';
+import { BOOST_KEYS, appIdFromAlarm, applyBoostScripts, isApproved as appIsApproved, listApps as listSavedApps, getApp as getSavedApp, nextRefresh, refreshAlarmName, refreshAppSources, REFRESH_ALARM, syncActiveBoosts } from '../dist/apps/index.js';
 import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
 import { addRun, annotateRun, clearRuns, eventsToKeep, exportLog, listRuns, summarizeRun } from '../dist/log/index.js';
 import {
@@ -886,6 +887,59 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && BOOST_KEYS.some((key) => key in changes)) applyBoostScripts().catch(() => undefined);
 });
 
+// ------------------------------------------------------- apps: sorting by the model
+// An app that may sort what it read sends one message here; it goes to the
+// person's own Claude Code through the connector, which gives it no tools.
+// Only an app's own page (an extension page) can ask.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'oa-app-ask' || typeof msg.prompt !== 'string') return undefined;
+  if (!sender.url?.startsWith(chrome.runtime.getURL('apps/host.html'))) return undefined;
+  (async () => {
+    const reply = await connectorRequest('/agent/ask', { prompt: msg.prompt }, 100000);
+    if (typeof reply?.text === 'string') return { ok: true, text: reply.text };
+    return { ok: false, text: reply?.error === 'not-a-service' ? 'Sorting needs the connector running: npm run connector' : String(reply?.error || 'The AI could not be reached.') };
+  })().then(sendResponse, () => sendResponse({ ok: false, text: 'Sorting needs the connector running: npm run connector' }));
+  return true;
+});
+
+// ------------------------------------------------------- apps: fresh data on a schedule
+// An approved app that names a schedule has its sources read again in the
+// background, one alarm per app. It only happens while the browser is open.
+async function syncAppRefresh() {
+  const store = createBoostStore();
+  const wanted = new Map();
+  for (const summary of await listSavedApps(store)) {
+    if (!summary.refresh || !summary.approved) continue;
+    wanted.set(refreshAlarmName(summary.id), summary.refresh);
+  }
+  for (const alarm of await chrome.alarms.getAll()) {
+    if (alarm.name.startsWith(REFRESH_ALARM) && !wanted.has(alarm.name)) await chrome.alarms.clear(alarm.name);
+  }
+  for (const [name, plan] of wanted) {
+    const existing = await chrome.alarms.get(name);
+    const period = plan.everyMinutes;
+    // Left alone when it is already set the same way, so a restart does not push it back.
+    if (existing && (existing.periodInMinutes ?? 0) === (period ?? 0) && (period || Math.abs(existing.scheduledTime - nextRefresh(plan, new Date())) < 60000)) continue;
+    await chrome.alarms.create(name, period ? { delayInMinutes: period, periodInMinutes: period } : { when: nextRefresh(plan, new Date()) });
+  }
+}
+syncAppRefresh().catch(() => undefined);
+chrome.runtime.onStartup.addListener(() => syncAppRefresh().catch(() => undefined));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && ('apps.user' in changes || 'apps.approved' in changes)) syncAppRefresh().catch(() => undefined);
+});
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  const appId = appIdFromAlarm(alarm.name);
+  if (!appId) return;
+  const outcome = await refreshAppSources(appId).catch(() => null);
+  await chrome.storage.local.set({ [`apps.refreshed.${appId}`]: { at: new Date().toISOString(), ...(outcome || { read: 0, failed: 0 }) } });
+  // A once-a-day alarm is set again for tomorrow.
+  const app = await getSavedApp(createBoostStore(), appId);
+  if (app?.refresh?.at && (await appIsApproved(createBoostStore(), app))) {
+    await chrome.alarms.create(alarm.name, { when: nextRefresh(app.refresh, new Date()) });
+  }
+});
+
 // ---------------------------------------------------------------- app pictures
 // An app that has settled in a tab the person is looking at sends word; a small
 // picture of it is kept for the launcher. Nothing is taken from a hidden tab.
@@ -908,18 +962,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     const job = await jobs.getJob(createBoostStore(), msg.id);
     if (!job) return { ok: false, text: 'This job is no longer saved.' };
-    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' });
+    // An app asks with own: true, after the person said yes in the app's tab:
+    // the job then gets a tab of its own behind the app, closed once it worked.
+    const own = msg.own === true;
+    if (own && !_sender.url?.startsWith(chrome.runtime.getURL('apps/host.html'))) return { ok: false, text: 'Only an app can ask for that.' };
+    const [active] = own ? [] : await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' });
     const usable = active?.id != null && /^(https?:|chrome:\/\/newtab|about:blank)/i.test(active.url || '');
-    const tab = usable ? active : await chrome.tabs.create({ url: 'about:blank', active: true });
+    const tab = usable ? active : await chrome.tabs.create({ url: 'about:blank', active: !own });
     const context = createRunContext({ owner: { id: `job:${job.id}` } });
     context.tabId = tab.id;
     const { config } = await chrome.storage.local.get('config');
     context.cdpMode = config?.cdpMode || 'off';
+    let outcome;
     try {
-      return await runJob(job, msg.values && typeof msg.values === 'object' ? msg.values : {}, context);
+      outcome = await runJob(job, msg.values && typeof msg.values === 'object' ? msg.values : {}, context);
+      return outcome;
     } finally {
       dropRunContext(context);
       clearPageActivity(tab.id).catch(() => {});
+      if (own) {
+        // Left open and brought forward when it failed, so the person can see where.
+        // A moment first: the last step is often a Send button whose request is still leaving.
+        if (outcome?.ok) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 2500);
+        else chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      }
     }
   })().then(sendResponse, (error) => sendResponse({ ok: false, text: String(error?.message || error) }));
   return true;

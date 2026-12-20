@@ -398,7 +398,7 @@ export const TOOL_DEFINITIONS = [
       apps.APP_GUIDE,
     input_schema: {
       type: 'object',
-      properties: { app: { type: 'object', description: 'The full app: id, name, description, permissions.adapters, html.' } },
+      properties: { app: { type: 'object', description: 'The full app: id, name, description, permissions {adapters, and when needed model: true and jobs: [ids]}, html, and when needed refresh.' } },
       required: ['app'],
     },
   },
@@ -771,6 +771,8 @@ async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
     faults.push(`None of the ${page.images} pictures are showing. A plain <img src> of a site's address cannot load in the sandbox: use oa.thumb(url) or set src from await oa.image(url).`);
   }
   if (page && !page.lang) faults.push('The page never set its language and direction (await oa.ready()).');
+  const written = await apps.getApp(adapters.createChromeStore(), id).catch(() => null);
+  if (written) faults.push(...appMismatches(written));
 
   lines.push(faults.length ? `THE APP HAS ${faults.length} FAULT(S). Fix them with edit_app (small, exact replacements) before answering the user:` : 'The app ran with no faults found.');
   for (const fault of faults) lines.push(`- ${fault}`);
@@ -926,6 +928,22 @@ async function locateTarget(tabId, target, waitMs = 8000) {
   }
 }
 
+/** Where what an app asks for and what its page does do not match, said to whoever wrote it. */
+function appMismatches(app) {
+  const html = app.html;
+  const sorts = /\boa\.sort\s*\(/.test(html);
+  const acts = /\boa\.act\s*\(/.test(html);
+  const notes = [];
+  if (app.permissions.model && !sorts) notes.push('The app asks to sort with the AI but its page never calls oa.sort. Call it, or drop "model" from permissions.');
+  if (!app.permissions.model && sorts) notes.push('The page calls oa.sort but permissions has no "model": true, so every call is refused.');
+  if (app.permissions.jobs?.length && !acts) notes.push('The app asks to run saved jobs but its page never calls oa.act, so nothing it does reaches the site. Call oa.act(id, values) from the button, or drop "jobs".');
+  if (!app.permissions.jobs?.length && acts) notes.push('The page calls oa.act but permissions.jobs is empty, so every call is refused.');
+  if (!sorts && /(classif|triage|isNoise|isUrgent|needs(Me|You|Reply|Action)|priorit)\w*\s*(=|\()/i.test(html)) {
+    notes.push('The page decides what matters with its own rule (keywords, question marks or senders). That is wrong in Arabic and in every case the rule did not foresee. Delete the rule and use oa.sort(texts, question, labels) with "model": true in permissions; save the app again with save_app, since permissions change.');
+  }
+  return notes;
+}
+
 /**
  * Runs a saved job in ctx's tab, step by step, with no model.
  * Never throws for a step that fails: says where it stopped.
@@ -933,7 +951,9 @@ async function locateTarget(tabId, target, waitMs = 8000) {
  */
 export async function runJob(job, values, ctx) {
   const store = adapters.createChromeStore();
-  const filled = job.steps.map((step) => jobs.fillStep(step, values || {}));
+  const filled = job.steps.map((step) => jobs.fillStep(step, values || {}, job.site));
+  const problem = filled.find((fill) => !fill.ok && fill.problem)?.problem;
+  if (problem) return { ok: false, text: `"${job.name}" was not run: ${problem}` };
   const missing = [...new Set(filled.flatMap((fill) => (fill.ok ? [] : fill.missing)))];
   if (missing.length) {
     return { ok: false, text: `"${job.name}" needs a value for: ${missing.join(', ')}. Its inputs: ${job.inputs.map((i) => `${i.name} (${i.description || `e.g. "${i.example}"`})`).join('; ')}.` };
@@ -1176,8 +1196,14 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const head =
         `${saved.replaced ? 'Updated' : 'Created'} app "${saved.app.name}" (${saved.app.id}) v${saved.app.version} and opened it in its own tab. ` +
         (unknown.length ? `WARNING: no adapter named ${unknown.join(', ')} is installed, so the app will show nothing for it. Build it with save_adapter or fix the id. ` : '');
+      const jobNotes = [];
+      for (const id of saved.app.permissions.jobs ?? []) {
+        const job = await jobs.getJob(store, id);
+        if (!job) jobNotes.push(`WARNING: no saved job named ${id}; oa.act("${id}") will fail. Do the task once on the site and save_job it, or fix the id.`);
+        else if (job.steps[0]?.tool !== 'navigate') jobNotes.push(`WARNING: the job ${id} does not begin by opening a page, so it cannot run from an app. Save it again starting from navigate.`);
+      }
       const checked = await checkApp(saved.app.id);
-      return { text: `${head}\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
+      return { text: `${head}${jobNotes.join(' ')}\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
     }
 
     case 'edit_app': {
@@ -1205,6 +1231,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         description: typeof input.description === 'string' && input.description ? input.description : app.description,
         permissions: app.permissions,
         html,
+        refresh: app.refresh,
       });
       if (!saved.ok) throw new Error(`App refused:\n- ${saved.errors.join('\n- ')}`);
       const checked = await checkApp(saved.app.id);

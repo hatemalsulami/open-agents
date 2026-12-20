@@ -119,3 +119,13 @@ test('jobs: among elements that read the same, the one in the same place is take
   // A stronger match wins over place.
   assert.equal(pickTarget({ tag: 'button', text: 'Post reply', id: 'r2', nth: 0 }, [{ ref: 'a', target: reply }, { ref: 'b', target: { ...reply, id: 'r2' } }]).ref, 'b');
 });
+
+test('jobs: a whole address as an input is taken as given, but only on the job\'s own site', () => {
+  const step = { tool: 'navigate', input: { url: '{{post}}' }, says: 'Opened {{post}}' };
+  assert.deepEqual(fillStep(step, { post: 'https://community.test/p/7?x=a b' }, 'community.test'), { ok: true, input: { url: 'https://community.test/p/7?x=a b' } });
+  assert.equal(fillStep(step, { post: 'https://forum.community.test/p/7' }, 'community.test').ok, true);
+  assert.match(fillStep(step, { post: 'https://evil.test/p/7' }, 'community.test').problem, /must be an address on community\.test/);
+  assert.match(fillStep(step, { post: 'https://notcommunity.test/p/7' }, 'community.test').problem, /must be an address on/);
+  assert.match(fillStep(step, { post: 'javascript:alert(1)' }, 'community.test').problem, /web address/);
+  assert.deepEqual(fillStep(step, {}, 'community.test'), { ok: false, missing: ['post'] });
+});

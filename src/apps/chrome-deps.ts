@@ -13,7 +13,9 @@ import {
 } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts, type UserScriptsApi } from './boost-scripts.js';
-import type { BrokerDeps } from './broker.js';
+import { getJob } from '../jobs/index.js';
+import type { BrokerDeps, JobCard } from './broker.js';
+import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
 
 interface AppTab {
@@ -23,7 +25,7 @@ interface AppTab {
 }
 
 declare const chrome: {
-  runtime: { getURL(path: string): string };
+  runtime: { getURL(path: string): string; sendMessage(message: unknown): Promise<unknown> };
   tabs: {
     create(options: { url: string; active?: boolean }): Promise<AppTab>;
     query(filter: Record<string, never>): Promise<AppTab[]>;
@@ -136,7 +138,38 @@ async function setFrameReferer(tabId: number, frameUrl: string, referer: string)
   });
 }
 
-export function createChromeBrokerDeps(language: BrokerDeps['language'], pane: Pane, tabId?: number): BrokerDeps {
+/** Asks the person, in the app's own tab but outside the app, whether a job may run with these values. */
+export type ConfirmJob = (job: JobCard, values: Record<string, string>) => Promise<boolean>;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/**
+ * Reads every source of an approved app again and keeps the results, so the
+ * app opens with fresh data. Sources are read one after another.
+ */
+export async function refreshAppSources(appId: string): Promise<{ read: number; failed: number } | null> {
+  const store = createChromeStore();
+  const app = await getApp(store, appId);
+  if (!app || !app.refresh || !(await isApproved(store, app))) return null;
+  let read = 0;
+  let failed = 0;
+  for (const id of app.permissions.adapters) {
+    const spec = await getAdapter(store, id);
+    if (!spec) continue;
+    const result = await runAdapter(spec, createChromeDriver(), { store }).catch(() => null);
+    if (result) await saveLastRun(store, result);
+    if (result?.ok) read += 1;
+    else failed += 1;
+  }
+  return { read, failed };
+}
+
+export function createChromeBrokerDeps(
+  language: BrokerDeps['language'],
+  pane: Pane,
+  tabId?: number,
+  confirmJob: ConfirmJob = async () => false,
+): BrokerDeps {
   const store = createChromeStore();
   const images = new Map<string, Promise<string>>();
 
@@ -152,6 +185,31 @@ export function createChromeBrokerDeps(language: BrokerDeps['language'], pane: P
   return {
     store,
     language,
+    confirmJob,
+    async askModel(prompt) {
+      const reply = await chrome.runtime.sendMessage({ type: 'oa-app-ask', prompt });
+      if (!isRecord(reply) || reply.ok !== true) {
+        throw new Error(isRecord(reply) && typeof reply.text === 'string' ? reply.text : 'The AI could not be reached.');
+      }
+      return String(reply.text ?? '');
+    },
+    async jobCard(id) {
+      const job = await getJob(store, id);
+      if (!job) return undefined;
+      return {
+        id: job.id,
+        name: job.name,
+        description: job.description,
+        site: job.site,
+        inputs: job.inputs.map((input) => ({ name: input.name, description: input.description })),
+      };
+    },
+    async runJob(id, values) {
+      const reply = await chrome.runtime.sendMessage({ type: 'oa-job-run', id, values, own: true });
+      return isRecord(reply)
+        ? { ok: reply.ok === true, text: String(reply.text ?? '') }
+        : { ok: false, text: 'The job could not be started.' };
+    },
     async showView(original) {
       // The site's own player or post card when a source knows one; the
       // whole page beside the app when none does.

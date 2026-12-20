@@ -13,6 +13,18 @@ Where this is going: see [ROADMAP.md](ROADMAP.md).
 
 No server, no telemetry, and nothing to build to use it (the compiled output is committed). Keys stay in `chrome.storage.local` and requests go **directly** from your browser to the provider you chose — or never leave your machine at all.
 
+## What an app can ask for
+
+Beyond reading its sources, an app may ask for three things, each shown to
+you before it first runs:
+
+- **Sorting by your AI** (`oa.sort`): what needs you and what is noise. The
+  text goes to your own Claude Code through the connector, with no tools.
+- **Acting on a site** (`oa.act`): runs one of your saved jobs, only after
+  you say yes to the exact words, in a dialog the app cannot touch.
+- **A schedule** (`refresh`): its sources are read again at a time of day or
+  every so many minutes, while Chrome is open.
+
 ## Install
 
 1. Clone or download this repo.

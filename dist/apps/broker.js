@@ -5,6 +5,7 @@
 //     adapter returned to it
 //   - keep its own small private storage
 // The app has no network of its own, so data it reads cannot leave through it.
+import { readTriageRequest, triage } from './triage.js';
 const STORAGE_BYTES = 200_000;
 const HTTP = /^https?:\/\//i;
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -38,12 +39,28 @@ export function createBroker(app, deps) {
             throw new Error('Apps can only use addresses that one of their adapters returned.');
         return url;
     };
+    const jobs = new Set(app.permissions.jobs ?? []);
+    const jobId = (params) => {
+        const id = text(params, 'id');
+        if (!jobs.has(id))
+            throw new Error(`This app has no permission to run the job "${id}".`);
+        return id;
+    };
+    let acting = false;
     const readData = async () => (await deps.store.get(dataKey)) ?? {};
     return {
         async handle(method, params) {
             switch (method) {
                 case 'app.info':
-                    return { id: app.id, name: app.name, version: app.version, adapters: [...allowed], ...deps.language() };
+                    return {
+                        id: app.id,
+                        name: app.name,
+                        version: app.version,
+                        adapters: [...allowed],
+                        model: app.permissions.model === true,
+                        jobs: [...jobs],
+                        ...deps.language(),
+                    };
                 case 'adapters.run':
                     return remember(await deps.runAdapter(adapterId(params)));
                 case 'adapters.last':
@@ -68,6 +85,45 @@ export function createBroker(app, deps) {
                         throw new Error('This app\'s storage is full.');
                     await deps.store.set(dataKey, data);
                     return true;
+                }
+                case 'model.sort': {
+                    if (!app.permissions.model)
+                        throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
+                    const { answers } = await triage(deps.store, app.id, readTriageRequest(params), deps.askModel);
+                    return answers;
+                }
+                case 'jobs.info': {
+                    const card = await deps.jobCard(jobId(params));
+                    if (!card)
+                        throw new Error('That job is no longer saved.');
+                    return card;
+                }
+                case 'jobs.run': {
+                    // The lock: nothing is done on a site from an app until the person
+                    // has seen the job and the exact values, and said yes, every time.
+                    const id = jobId(params);
+                    const card = await deps.jobCard(id);
+                    if (!card)
+                        return { ok: false, text: 'That job is no longer saved.' };
+                    const given = isRecord(params) && isRecord(params.values) ? params.values : {};
+                    const values = {};
+                    for (const input of card.inputs) {
+                        const value = given[input.name];
+                        if (typeof value !== 'string' || !value.trim())
+                            return { ok: false, text: `The job needs "${input.name}".` };
+                        values[input.name] = value.slice(0, 4000);
+                    }
+                    if (acting)
+                        return { ok: false, text: 'Another action is still waiting for an answer.' };
+                    acting = true;
+                    try {
+                        if (!(await deps.confirmJob(card, values)))
+                            return { ok: false, text: 'The person said no.' };
+                        return await deps.runJob(id, values);
+                    }
+                    finally {
+                        acting = false;
+                    }
                 }
                 default:
                     throw new Error(`Unknown request "${method}".`);

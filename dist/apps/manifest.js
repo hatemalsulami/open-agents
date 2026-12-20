@@ -1,6 +1,7 @@
 // Validates an app before it is stored. Anything not listed here is dropped,
 // so an imported file cannot smuggle extra fields into storage.
-export const APP_LIMITS = { htmlBytes: 300_000, adapters: 20, name: 60, description: 240 };
+import { readRefreshPlan } from './refresh.js';
+export const APP_LIMITS = { htmlBytes: 300_000, adapters: 20, jobs: 10, name: 60, description: 240 };
 const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const ADAPTER_ID = /^[a-z0-9]+(\.[a-z0-9_]+)+$/;
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -30,6 +31,18 @@ export function validateApp(input) {
         errors.push('Every adapter id must look like "site.capability".');
     if (adapters.length > APP_LIMITS.adapters)
         errors.push(`An app may read at most ${APP_LIMITS.adapters} adapters.`);
+    const rawJobs = Array.isArray(permissions.jobs) ? permissions.jobs : [];
+    const jobs = [...new Set(rawJobs.filter((value) => typeof value === 'string'))];
+    if (jobs.length !== rawJobs.length || jobs.some((value) => !ID.test(value))) {
+        errors.push('"permissions.jobs" must be a list of distinct saved-job ids, as list_jobs shows them.');
+    }
+    if (jobs.length > APP_LIMITS.jobs)
+        errors.push(`An app may run at most ${APP_LIMITS.jobs} saved jobs.`);
+    const model = permissions.model === true;
+    const refresh = readRefreshPlan(input.refresh);
+    errors.push(...refresh.errors);
+    if (refresh.plan && adapters.length === 0)
+        errors.push('"refresh" needs at least one adapter to read.');
     const html = typeof input.html === 'string' ? input.html : '';
     if (!html.trim())
         errors.push('"html" is required: the app\'s whole page.');
@@ -38,5 +51,16 @@ export function validateApp(input) {
     }
     if (errors.length > 0)
         return { ok: false, errors };
-    return { ok: true, app: { id, name, version, description, permissions: { adapters: adapters.sort() }, html } };
+    return {
+        ok: true,
+        app: {
+            id,
+            name,
+            version,
+            description,
+            permissions: { adapters: adapters.sort(), ...(model ? { model: true } : {}), ...(jobs.length ? { jobs: jobs.sort() } : {}) },
+            html,
+            ...(refresh.plan ? { refresh: refresh.plan } : {}),
+        },
+    };
 }

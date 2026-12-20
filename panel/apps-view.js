@@ -88,9 +88,19 @@ export function createAppsView({ list, create, onAsk, onBuild = null }) {
       head,
       el('p', '', app.description),
       el('p', 'reads', t('apps.reads', app.adapters.map((id) => titles.get(id) || id).join(' · '))),
+      ...(also(app).length ? [el('p', 'reads also', also(app).join(' · '))] : []),
       actions,
     );
     return card;
+  }
+
+  /** What an app asks for beyond reading, as short tags for its card. */
+  function also(app) {
+    return [
+      app.model ? t('apps.also.model') : '',
+      app.jobs?.length ? t('apps.also.jobs', String(app.jobs.length)) : '',
+      app.refresh?.at ? t('apps.also.refreshAt', app.refresh.at) : app.refresh?.everyMinutes ? t('apps.also.refreshEvery', String(app.refresh.everyMinutes)) : '',
+    ].filter(Boolean);
   }
 
   let scriptsAvailable = true;

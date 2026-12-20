@@ -7,7 +7,23 @@
 // The app has no network of its own, so data it reads cannot leave through it.
 
 import type { Item, KeyValueStore } from '../adapters/types.js';
+import { readTriageRequest, triage } from './triage.js';
 import type { AppManifest } from './types.js';
+
+/** A saved job as the app and the person see it: its name and what it needs, never its steps. */
+export interface JobCard {
+  id: string;
+  name: string;
+  description: string;
+  site: string;
+  inputs: Array<{ name: string; description: string }>;
+}
+
+export interface JobOutcome {
+  ok: boolean;
+  /** What happened, in a sentence. "The person said no." when they did. */
+  text: string;
+}
 
 export interface AdapterReading {
   ok: boolean;
@@ -28,6 +44,12 @@ export interface BrokerDeps {
   /** Returns the image as a data: address. */
   fetchImage(url: string): Promise<string>;
   language: () => { lang: string; dir: 'ltr' | 'rtl' };
+  /** One message to the person's own model, with no tools. Resolves to its text. */
+  askModel(prompt: string): Promise<string>;
+  jobCard(id: string): Promise<JobCard | undefined>;
+  /** Shows the person the job and the exact values, and resolves to their answer. */
+  confirmJob(job: JobCard, values: Record<string, string>): Promise<boolean>;
+  runJob(id: string, values: Record<string, string>): Promise<JobOutcome>;
 }
 
 export interface Broker {
@@ -70,6 +92,14 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
     return url;
   };
 
+  const jobs = new Set(app.permissions.jobs ?? []);
+  const jobId = (params: unknown): string => {
+    const id = text(params, 'id');
+    if (!jobs.has(id)) throw new Error(`This app has no permission to run the job "${id}".`);
+    return id;
+  };
+  let acting = false;
+
   const readData = async (): Promise<Record<string, unknown>> =>
     (await deps.store.get<Record<string, unknown>>(dataKey)) ?? {};
 
@@ -77,7 +107,15 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
     async handle(method, params) {
       switch (method) {
         case 'app.info':
-          return { id: app.id, name: app.name, version: app.version, adapters: [...allowed], ...deps.language() };
+          return {
+            id: app.id,
+            name: app.name,
+            version: app.version,
+            adapters: [...allowed],
+            model: app.permissions.model === true,
+            jobs: [...jobs],
+            ...deps.language(),
+          };
         case 'adapters.run':
           return remember(await deps.runAdapter(adapterId(params)));
         case 'adapters.last':
@@ -101,6 +139,38 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
           if (JSON.stringify(data).length > STORAGE_BYTES) throw new Error('This app\'s storage is full.');
           await deps.store.set(dataKey, data);
           return true;
+        }
+        case 'model.sort': {
+          if (!app.permissions.model) throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
+          const { answers } = await triage(deps.store, app.id, readTriageRequest(params), deps.askModel);
+          return answers;
+        }
+        case 'jobs.info': {
+          const card = await deps.jobCard(jobId(params));
+          if (!card) throw new Error('That job is no longer saved.');
+          return card;
+        }
+        case 'jobs.run': {
+          // The lock: nothing is done on a site from an app until the person
+          // has seen the job and the exact values, and said yes, every time.
+          const id = jobId(params);
+          const card = await deps.jobCard(id);
+          if (!card) return { ok: false, text: 'That job is no longer saved.' } satisfies JobOutcome;
+          const given = isRecord(params) && isRecord(params.values) ? params.values : {};
+          const values: Record<string, string> = {};
+          for (const input of card.inputs) {
+            const value = given[input.name];
+            if (typeof value !== 'string' || !value.trim()) return { ok: false, text: `The job needs "${input.name}".` } satisfies JobOutcome;
+            values[input.name] = value.slice(0, 4000);
+          }
+          if (acting) return { ok: false, text: 'Another action is still waiting for an answer.' } satisfies JobOutcome;
+          acting = true;
+          try {
+            if (!(await deps.confirmJob(card, values))) return { ok: false, text: 'The person said no.' } satisfies JobOutcome;
+            return await deps.runJob(id, values);
+          } finally {
+            acting = false;
+          }
         }
         default:
           throw new Error(`Unknown request "${method}".`);

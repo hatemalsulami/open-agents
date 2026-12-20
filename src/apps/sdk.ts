@@ -62,6 +62,21 @@ export const SDK_SOURCE = `(() => {
       get: (key) => call('storage.get', { key }),
       set: (key, value) => call('storage.set', { key, value }),
     },
+    // Items go in as they are (objects from a source, or plain texts) and come
+    // back in the same order with .label and .why added; label is null where
+    // the AI could not decide. Only the text of an item is sent, never its addresses.
+    sort: async (items, question, labels) => {
+      const list = Array.isArray(items) ? items : [];
+      const textOf = (item) => typeof item === 'string' ? item
+        : Object.entries(item || {}).filter(([key, value]) => typeof value === 'string' && value && key !== 'source' && !/^(https?:|data:)/i.test(value)).map(([, value]) => value).join(' — ');
+      const answers = await call('model.sort', { items: list.map(textOf), question, labels });
+      return list.map((item, index) => {
+        const answer = answers[index] || { label: null, why: '' };
+        return typeof item === 'string' ? { text: item, label: answer.label, why: answer.why } : { ...item, label: answer.label, why: answer.why };
+      });
+    },
+    job: (id) => call('jobs.info', { id }),
+    act: (id, values) => call('jobs.run', { id, values }),
   };
 })();`;
 
@@ -84,7 +99,15 @@ export const APP_GUIDE =
   'await oa.view(url) shows the REAL item at an address an adapter returned (the video playing, the post with its replies) over your page, inside the same tab, with the user signed in; call it when the user clicks an item, so they stay in the app; oa.view(null) closes it; ' +
   'await oa.open(url) opens such an address in a new tab instead; ' +
   'await oa.storage.get(key) / oa.storage.set(key, value) keep small private state between visits. ' +
-  'Only adapters listed in permissions.adapters can be read; if the site the user wants has none, build one first with save_adapter. ' +
+  'Only adapters listed in permissions.adapters can be read; if the site the user wants has none, build one first with save_adapter. A number on a dashboard is a source too: items are the tiles, with fields such as label and value. ' +
+  'THREE THINGS AN APP MAY ASK FOR, each shown to the user before the app first runs. ' +
+  '(1) SORTING BY THE USER\'S OWN AI. Whenever the user wants items marked, ranked or separated by meaning (needs me / noise, urgent, a question for me, worth reading), you MUST use oa.sort and MUST NOT write your own rule from keywords, question marks or senders: such rules are wrong in Arabic and in every case you did not think of. Put "model": true in permissions, then: ' +
+  'const sorted = await oa.sort(items, "Which of these need a reply or an action from me?", ["needs you", "noise"]); // pass the items exactly as the source gave them; you get the SAME items back in the SAME order, each with .label (one of your labels, or null where undecided) and .why (a few words to show under the item) added. ' +
+  'At most 60 items a call. Answers are remembered, so the same item is never sent twice. It takes seconds: draw the items first, then draw again with the labels when they arrive, and show the error text if it throws. ' +
+  '(2) ACTING ON A SITE THROUGH A SAVED JOB. Put the job ids in permissions.jobs (call list_jobs; if the job does not exist, tell the user you need to do the task once on the site, with their yes, then save_job it). ' +
+  'const result = await oa.act("reply-post", { post: item.url, words: box.value }); // the input names are the job\'s own, from list_jobs. The user is shown the job and these exact values and must say yes; resolves to {ok, text}; show text when not ok. ' +
+  'Call oa.act only from a click, never when the page loads; give the user a box to write or edit the words first; do not build your own confirmation, the browser shows one. This is the ONLY way an app can change anything on a site. ' +
+  '(3) FRESH DATA WITHOUT BEING ASKED: add "refresh": {"at": "07:30"} or {"everyMinutes": 60} (15 at least) beside "permissions". The sources are then read in the background while the browser is open, and oa.feed shows the saved reading at once. ' +
   'START FROM THE COMPLETE EXAMPLE BELOW and change it into what was asked: keep its oa.ready, oa.strings, oa.feed and kit classes. ' +
   KIT_GUIDE +
   ' Rules: every visible text goes through oa.strings with "en" and "ar" (Saudi Arabic) entries, whatever language the user wrote in; use CSS logical properties; it must work from 360px wide to a full tab; never innerHTML with data from a site. ' +
