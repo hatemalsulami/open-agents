@@ -63,6 +63,7 @@ The agent has three tools for the same runtime:
 
 - `list_adapters` — what is installed, and whether each one is currently working.
 - `run_adapter` — run one and get its items.
+- `suggest_adapter` — looks at the open page and proposes the lists on it (items, fields, a ready spec), so the agent does not hunt for selectors.
 - `save_adapter` — the agent writes a new adapter, or repairs a broken one, after working out the selectors once.
 
 When a site changes, the contract fails loudly instead of returning wrong data, and the agent is told to repair the adapter. Adapters are data, not code: read-only, https-only, confined to their own site, and validated before they are stored.

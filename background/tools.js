@@ -362,9 +362,16 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'suggest_adapter',
+    description:
+      'TEACHING A NEW SITE STARTS HERE. On the page that shows the list the user wants (stories, posts, messages, orders, tiles of numbers), call this once: it finds what repeats on the page and returns, for each list it sees, the item selector, the fields with their selectors, three sample items, and a spec ready for save_adapter. ' +
+      'Pick the candidate whose samples are what the user wants, give it an id and a title, then save_adapter and run_adapter. Do not probe the page with query_dom or find first; use them only to repair a field this got wrong. If no candidate fits, scroll or open the right page and call it again.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
     name: 'save_adapter',
     description:
-      'Create or repair an adapter so a read never has to be worked out again. Use it after you have found, with find/query_dom, the CSS selectors for a repeated list the user will want again. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
+      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1168,6 +1175,37 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const result = await adapters.runAdapter(spec, driver, { store });
       const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
       return { text: adapters.formatRun(result, limit) };
+    }
+
+    case 'suggest_adapter': {
+      const found = await callPageTool(ctx.tabId, 'suggest_source', {});
+      if (!found?.candidates?.length) {
+        return { text: `Nothing repeats on this page (${found?.url || 'no page'}) in a way that can be read as a list. Open the page that shows the list, wait for it to load or scroll once, and call suggest_adapter again.` };
+      }
+      const slug = found.site.split('.').slice(-2, -1)[0]?.replace(/[^a-z0-9]/g, '') || 'site';
+      const lines = [`Lists found on "${found.title}" (${found.url}), most likely first:`];
+      found.candidates.forEach((candidate, index) => {
+        const spec = {
+          id: `${slug}.items`,
+          version: 1,
+          title: found.title.slice(0, 60),
+          site: found.site,
+          kind: 'read',
+          source: { url: found.url, waitFor: candidate.items, scrolls: 0 },
+          extract: { items: candidate.items, limit: 40, fields: candidate.fields },
+          contract: {
+            minItems: Math.min(3, candidate.count),
+            fields: Object.fromEntries(Object.keys(candidate.fields).filter((name) => name === 'title' || name === 'url').map((name) => [name, { type: name === 'url' ? 'url' : 'string' }])),
+          },
+        };
+        lines.push(
+          `\n${index + 1}. ${candidate.count} items matching ${candidate.items}`,
+          ...candidate.sample.map((item) => `   - ${Object.entries(item).map(([name, value]) => `${name}: ${value ?? '(empty)'}`).join(' | ')}`),
+          `   spec: ${JSON.stringify(spec)}`,
+        );
+      });
+      lines.push('\nChoose the one whose samples are what the user wants, set "id" (site.capability) and "title", drop or rename fields, then save_adapter and run_adapter. A field that reads (empty) for every sample needs fixing or dropping.');
+      return { text: lines.join('\n') };
     }
 
     case 'save_adapter': {

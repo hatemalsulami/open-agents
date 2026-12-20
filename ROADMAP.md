@@ -204,6 +204,23 @@ Other problems of the same shape, for after the desk: a waiting-on tracker
 that shows only what changed, a merchant's store desk, repeated form work
 as saved jobs.
 
+**Learning a site in one step, and a first test on a dashboard (2026-12-20).**
+`suggest_adapter` looks at the open page and proposes its lists with a ready
+spec. Checked on six fixture pages, and with a real Claude Code on a stand-in
+store admin (top nav; orders, customers and number tiles):
+
+- *Change the site:* "move the top navigation to the left as a sidebar" gave a
+  CSS boost in 64 s; it holds on the site's other pages.
+- *Build on the site:* one page with orders, customers, the day's numbers and
+  one search took 93 s. Three sources were learned with three
+  `suggest_adapter` calls and no selector probing (the author's earlier real
+  run took 328 s, mostly probing).
+
+Not tried on a real site, and not on Salla. Still missing for "customize any
+SaaS": a source that reads a site's own API with the signed-in session (today
+sources read pages only), and one entry point so a person never chooses
+between "app" and "boost".
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

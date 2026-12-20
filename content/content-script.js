@@ -184,6 +184,205 @@
     return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
   }
 
+  // ---- finding what repeats on a page
+  // A class worth putting in a selector: a readable name, not a generated hash
+  // or a utility class with punctuation in it.
+  const steadyClass = (name) =>
+    /^[A-Za-z][A-Za-z0-9_-]{1,40}$/.test(name) && !/\d{3,}/.test(name) && !/^(css|sc|jsx|svelte|emotion|styled)-/i.test(name) &&
+    !/^(is|has|js|active|selected|hover|focus|open|hidden|visible|first|last|odd|even)(-|$)/i.test(name) &&
+    !/^(flex|grid|block|inline|relative|absolute|w|h|p|m|px|py|pt|pb|mx|my|mt|mb|gap|text|font|bg|border|rounded|items|justify|col|row|sm|md|lg|xl)(-|$)/i.test(name);
+  const steadyClasses = (el) => [...el.classList].filter(steadyClass).slice(0, 2);
+  const cssName = (el) => el.tagName.toLowerCase() + steadyClasses(el).map((name) => `.${CSS.escape(name)}`).join('');
+  const ownText = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+
+  /** A selector for the group, checked against the page: the same elements, or close to it. */
+  function groupSelector(members) {
+    const wanted = new Set(members);
+    const fits = (selector) => {
+      let found;
+      try { found = [...document.querySelectorAll(selector)]; } catch { return false; }
+      const hits = found.filter((el) => wanted.has(el)).length;
+      return hits >= members.length * 0.9 && found.length <= members.length * 1.25;
+    };
+    const own = cssName(members[0]);
+    if (fits(own)) return own;
+    // The same tag is used elsewhere: say where these ones live.
+    for (let up = members[0].parentElement, depth = 0; up && up !== document.body && depth < 4; up = up.parentElement, depth += 1) {
+      const anchor = up.id && /^[A-Za-z][\w-]{1,40}$/.test(up.id) && !/\d{3,}/.test(up.id) ? `#${CSS.escape(up.id)}` : steadyClasses(up).length ? cssName(up) : '';
+      if (!anchor) continue;
+      for (const joiner of [' > ', ' ']) if (fits(anchor + joiner + own)) return anchor + joiner + own;
+    }
+    return null;
+  }
+
+  /** A selector that finds this part first inside its item, or null when none of the simple ones does. */
+  function partSelector(item, part) {
+    const name = cssName(part);
+    const first = (selector) => {
+      try { return item.querySelector(selector) === part; } catch { return false; }
+    };
+    if (first(name)) return name;
+    const parent = part.parentElement;
+    const tag = part.tagName.toLowerCase();
+    const nth = parent ? [...parent.children].filter((child) => child.tagName === part.tagName).indexOf(part) + 1 : 0;
+    const options = [];
+    if (parent && parent !== item) options.push(`${cssName(parent)} > ${name}`);
+    if (nth > 0) options.push(`${name}:nth-of-type(${nth})`);
+    if (parent && parent !== item && nth > 0) options.push(`${cssName(parent)} > ${tag}:nth-of-type(${nth})`);
+    const simple = options.find(first);
+    if (simple) return simple;
+    // Last resort: the way down from the item, step by step. It always finds
+    // this part, and holds as long as the items keep the same shape.
+    const steps = [];
+    for (let el = part; el && el !== item; el = el.parentElement) {
+      const up = el.parentElement;
+      if (!up) return null;
+      steps.unshift(`${el.tagName.toLowerCase()}:nth-of-type(${[...up.children].filter((child) => child.tagName === el.tagName).indexOf(el) + 1})`);
+      if (steps.length > 6) return null;
+    }
+    const path = `:scope > ${steps.join(' > ')}`;
+    return first(path) ? path : null;
+  }
+
+  /** The parts found in most of the items, each with a selector relative to the item and a name. */
+  function groupFields(members) {
+    const sample = members.slice(0, 12);
+    const seen = new Map(); // relative selector -> { hits, values, kind }
+    const note = (selector, attr, value, hint) => {
+      if (!value) return;
+      const key = `${selector}|${attr || ''}`;
+      const entry = seen.get(key) || { selector, attr, values: [], items: new Set(), hint };
+      seen.set(key, entry);
+      return entry;
+    };
+    sample.forEach((item, index) => {
+      const parts = item.matches('a[href]') ? [item, ...item.querySelectorAll('*')] : [...item.querySelectorAll('*')];
+      const taken = new Set();
+      for (const part of parts) {
+        if (part !== item && !isVisible(part) && part.tagName !== 'TIME') continue;
+        const selector = part === item ? '' : partSelector(item, part);
+        if (selector === null) continue; // a field reads the first match only, and this one cannot be told apart
+        const tag = part.tagName.toLowerCase();
+        const cls = part.className && typeof part.className === 'string' ? part.className : '';
+        const add = (attr, value, hint) => {
+          const key = `${selector}|${attr || ''}`;
+          if (taken.has(key)) return;
+          taken.add(key);
+          const entry = note(selector, attr, value, hint);
+          if (entry) {
+            entry.items.add(index);
+            entry.values.push(String(value));
+            // Which link this text sits in, so a headline is paired with its own address.
+            const link = part.closest('a[href]');
+            if (!attr && link && (link === item || item.contains(link))) entry.link = link === item ? '' : partSelector(item, link);
+          }
+        };
+        if (tag === 'a' && part.href && /^https?:/.test(part.href)) add('href', part.href, 'url');
+        if (tag === 'img' && (part.currentSrc || part.src) && /^https?:/.test(part.currentSrc || part.src)) add('src', part.currentSrc || part.src, 'image');
+        if (tag === 'time') add(part.dateTime ? 'datetime' : '', part.dateTime || ownText(part), 'time');
+        const leaf = ![...part.children].some((child) => ownText(child).length > 0) || /^(a|h[1-6]|p|time|strong|b|span|em|small|label|td|th)$/.test(tag);
+        const words = ownText(part);
+        if (part !== item && leaf && words && words.length <= 600 && tag !== 'time' && tag !== 'img') {
+          add('', words, /^h[1-6]$/.test(tag) || /title|headline|subject/i.test(cls) ? 'title'
+            : /author|byline|user|channel|sender|who|name/i.test(cls) ? 'author'
+            : /label|caption|kicker|category|tag/i.test(cls) ? 'label'
+            : /price|amount|value|count|total|number|figure/i.test(cls) ? 'value'
+            : /date|time|ago|when/i.test(cls) ? 'time' : 'text');
+        }
+      }
+    });
+    const enough = Math.max(2, Math.ceil(sample.length * 0.7));
+    const kept = [...seen.values()].filter((entry) => entry.items.size >= enough);
+    const varied = (entry) => new Set(entry.values).size > 1 || sample.length < 3;
+    const average = (entry) => entry.values.reduce((sum, value) => sum + value.length, 0) / entry.values.length;
+    const fields = {};
+    const use = (name, entry) => {
+      if (!entry || fields[name]) return false;
+      fields[name] = { ...(entry.selector ? { sel: entry.selector } : {}), ...(entry.attr ? { attr: entry.attr } : {}) };
+      entry.used = true;
+      return true;
+    };
+    const texts = kept.filter((entry) => !entry.attr && varied(entry));
+    const links = kept.filter((entry) => entry.attr === 'href' && varied(entry));
+    // The headline: a marked title, else the link with the most to say, else the longest varied text.
+    const linked = texts.filter((entry) => entry.link !== undefined && entry.link !== null && entry.hint !== 'label' && entry.hint !== 'author');
+    const headline = texts.filter((entry) => entry.hint === 'title').sort((a, b) => b.items.size - a.items.size)[0]
+      || linked.sort((a, b) => average(b) - average(a))[0];
+    use('title', headline);
+    use('url', links.find((link) => headline && headline.link !== undefined && link.selector === headline.link) || links.sort((a, b) => b.items.size - a.items.size)[0]);
+    use('image', kept.find((entry) => entry.attr === 'src'));
+    use('time', kept.find((entry) => entry.hint === 'time' && entry.attr === 'datetime') || kept.find((entry) => entry.hint === 'time' && varied(entry)));
+    for (const hint of ['author', 'value', 'label']) use(hint, texts.filter((entry) => entry.hint === hint && !entry.used).sort((a, b) => b.items.size - a.items.size)[0]);
+    // What is left that says something: body text, longest first, skipping parts that repeat a field already taken.
+    const takenValues = () => new Set(Object.values(fields).map((field) => JSON.stringify(field)));
+    let extra = 0;
+    for (const entry of texts.filter((entry) => !entry.used).sort((a, b) => average(b) - average(a))) {
+      if (extra >= 3 || Object.keys(fields).length >= 8) break;
+      const same = [...seen.values()].some((other) => other.used && !other.attr && other.values.join('|') === entry.values.join('|'));
+      if (same || takenValues().has(JSON.stringify({ sel: entry.selector }))) continue;
+      use(!fields.title ? 'title' : extra === 0 ? 'text' : `text${extra + 1}`, entry);
+      extra += 1;
+    }
+    return fields;
+  }
+
+  const readField = (item, field) => {
+    const part = field.sel ? item.querySelector(field.sel) : item;
+    if (!part) return null;
+    const attr = field.attr;
+    const value = !attr ? ownText(part) : attr === 'href' ? part.href : attr === 'src' ? part.currentSrc || part.src : part.getAttribute(attr);
+    return value ? String(value).slice(0, 160) : null;
+  };
+
+  function suggestSources() {
+    const groups = new Map();
+    for (const el of document.body.querySelectorAll('article, li, tr, section, div, a, [role="listitem"], [role="row"], [role="article"]')) {
+      if (el.closest('nav, header, footer, [role="navigation"], [role="banner"], [aria-hidden="true"], #__openagent')) continue;
+      const words = ownText(el);
+      if (words.length < 3 || words.length > 3000 || !isVisible(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      if ((tag === 'div' || tag === 'section' || tag === 'a') && !steadyClasses(el).length) continue;
+      // Grouped by what it is and where it sits, so two lists of the same tag stay apart.
+      const key = `${cssName(el)}@${el.parentElement ? cssName(el.parentElement) : ''}`;
+      (groups.get(key) || groups.set(key, []).get(key)).push(el);
+    }
+    const candidates = [];
+    for (const members of groups.values()) {
+      if (members.length < 3) continue;
+      const outer = members.filter((el) => !members.some((other) => other !== el && other.contains(el)));
+      if (outer.length < 3) continue;
+      const selector = groupSelector(outer);
+      if (!selector) continue;
+      let all;
+      try { all = [...document.querySelectorAll(selector)].filter(isVisible); } catch { continue; }
+      const fields = groupFields(all);
+      if (!Object.keys(fields).length) continue;
+      const averageWords = all.reduce((sum, el) => sum + Math.min(ownText(el).length, 300), 0) / all.length;
+      const linked = all.filter((el) => el.matches('a[href]') || el.querySelector('a[href]')).length / all.length;
+      const score = Math.min(all.length, 40) * (20 + averageWords) * (0.6 + linked) * (1 + Math.min(Object.keys(fields).length, 5) / 5);
+      candidates.push({ selector, members: all, fields, score });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    // A list and the card inside each of its rows are one finding: keep the outer one.
+    const chosen = [];
+    for (const candidate of candidates) {
+      const inside = chosen.some((other) => candidate.members.every((el) => other.members.some((outer) => outer.contains(el))) || other.members.every((el) => candidate.members.some((outer) => outer.contains(el))));
+      if (!inside) chosen.push(candidate);
+      if (chosen.length >= 4) break;
+    }
+    return {
+      url: location.href,
+      title: document.title,
+      site: location.hostname.replace(/^www\./, ''),
+      candidates: chosen.map((candidate) => ({
+        items: candidate.selector,
+        count: candidate.members.length,
+        fields: candidate.fields,
+        sample: candidate.members.slice(0, 3).map((item) => Object.fromEntries(Object.entries(candidate.fields).map(([name, field]) => [name, readField(item, field)]))),
+      })),
+    };
+  }
+
   function truncate(text, max = 90) {
     text = (text || '').replace(/\s+/g, ' ').trim();
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
@@ -592,6 +791,12 @@
       const alike = [...document.querySelectorAll(INTERACTIVE_SELECTOR)].filter((other) => other.tagName === el.tagName && isVisible(other) && JSON.stringify(targetOf(other)) === same);
       if (alike.length > 1) target.nth = alike.indexOf(el);
       return target;
+    },
+    // The repeated things on this page (stories, posts, rows, tiles), each with
+    // the selectors that read them, so a source can be saved without probing.
+    suggest_source: () => {
+      showActivity('Looking for the repeated items on this page', { scanning: true });
+      return suggestSources();
     },
     // Every visible element of one kind, each with a ref, for a saved job to pick its element from.
     target_candidates: (input) => {
