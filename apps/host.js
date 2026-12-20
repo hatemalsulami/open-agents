@@ -4,6 +4,7 @@
 
 import { listAdapters } from '../dist/adapters/index.js';
 import {
+  allowFramingInTab,
   approveApp,
   buildAppPage,
   createBroker,
@@ -26,6 +27,34 @@ function showNotice(title, text, sources = []) {
   $('notice').hidden = false;
   frame.hidden = true;
 }
+
+// ---- the pane: the real page of something the app pointed at
+const pane = $('pane');
+const paneFrame = $('pane-frame');
+let paneUrl = '';
+const viewerLoaded = new Promise((resolve) => {
+  if (paneFrame.contentDocument?.readyState === 'complete' && paneFrame.contentDocument.getElementById('site')) resolve();
+  else paneFrame.addEventListener('load', () => resolve(), { once: true });
+});
+const sendToViewer = async (url) => {
+  await viewerLoaded;
+  paneFrame.contentDocument.getElementById('site').src = url;
+};
+const paneControls = {
+  async showView(url) {
+    paneUrl = url;
+    $('pane-site').textContent = new URL(url).hostname.replace(/^www\./, '');
+    pane.hidden = false;
+    await sendToViewer(url);
+  },
+  async closeView() {
+    paneUrl = '';
+    pane.hidden = true;
+    await sendToViewer('about:blank');
+  },
+};
+$('pane-close').addEventListener('click', () => paneControls.closeView());
+$('pane-open').addEventListener('click', () => paneUrl && chrome.tabs.create({ url: paneUrl, active: true }));
 
 function run(app, deps) {
   const broker = createBroker(app, deps);
@@ -59,9 +88,12 @@ function run(app, deps) {
 async function start() {
   const config = await loadConfig();
   applyLanguage(config.language || 'auto');
+  $('pane-close').setAttribute('aria-label', t('apps.viewClose'));
 
   const id = new URLSearchParams(location.search).get('id') || '';
-  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }));
+  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls);
+  const tab = await chrome.tabs.getCurrent();
+  if (tab?.id !== undefined) await allowFramingInTab(tab.id);
   const app = await getApp(deps.store, id);
   if (!app) {
     showNotice(t('apps.missing'), t('apps.missingHelp'));

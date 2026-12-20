@@ -45,6 +45,8 @@ function brokerFor(manifest = app()) {
     runAdapter: async (id) => (calls.push(['run', id]), reading),
     lastReading: async (id) => (calls.push(['last', id]), reading),
     openUrl: async (url) => void calls.push(['open', url]),
+    showView: async (url) => void calls.push(['view', url]),
+    closeView: async () => void calls.push(['view.close']),
     fetchImage: async (url) => (calls.push(['image', url]), 'data:image/png;base64,AA=='),
     language: () => ({ lang: 'ar', dir: 'rtl' }),
   };
@@ -120,6 +122,9 @@ test('the broker opens and loads only addresses an adapter returned', async () =
   await broker.handle('adapters.run', { id: 'youtube.subscriptions' });
   assert.equal(await broker.handle('open', { url: 'https://site.test/a' }), true);
   assert.match(await broker.handle('image', { url: 'https://site.test/a' }), /^data:image/);
+  assert.equal(await broker.handle('view', { url: 'https://site.test/a' }), true);
+  assert.equal(await broker.handle('view.close'), true);
+  await assert.rejects(broker.handle('view', { url: 'https://evil.test/?leak=A' }), /only use addresses/);
   await assert.rejects(broker.handle('open', { url: 'https://evil.test/?leak=A' }), /only use addresses/);
   await assert.rejects(broker.handle('image', { url: 'https://evil.test/?leak=A' }), /only use addresses/);
   assert.equal(calls.some(([, url]) => String(url).includes('evil')), false);

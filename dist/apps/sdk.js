@@ -25,6 +25,7 @@ export const SDK_SOURCE = `(() => {
       last: (id) => call('adapters.last', { id }),
     },
     open: (url) => call('open', { url }),
+    view: (url) => (url ? call('view', { url }) : call('view.close')),
     image: (url) => call('image', { url }),
     storage: {
       get: (key) => call('storage.get', { key }),
@@ -41,7 +42,8 @@ export const APP_GUIDE = 'An app is {"id":"calm-feed","name":"…","description"
     'await oa.info() → {lang, dir, adapters}; ' +
     'await oa.adapters.last(id) (instant, the saved reading) and await oa.adapters.run(id) (reads the site now in a background tab; seconds) → {ok, items, fetchedAt, problem}; items are flat objects of strings whose fields list_adapters shows; ' +
     'await oa.image(url) → a data: address for <img src>, only for an address an adapter returned; ' +
-    'await oa.open(url) opens an address an adapter returned in a new tab; ' +
+    'await oa.view(url) shows the REAL page at an address an adapter returned (the video playing, the post with its replies) in a pane beside your page, inside the same tab, with the user signed in; the user closes it, or call oa.view(null); your page cannot read the pane. Prefer oa.view when the user clicks an item, so they stay in the app; ' +
+    'await oa.open(url) opens such an address in a new tab instead; ' +
     'await oa.storage.get(key) / oa.storage.set(key, value) keep small private state between visits. ' +
     'Only adapters listed in permissions.adapters can be read; call list_adapters to see which exist and, if the site the user wants has none, build one first with save_adapter. ' +
-    'Write it well: show oa.adapters.last first and offer a refresh control that calls oa.adapters.run; set document.documentElement.lang and dir from oa.info(); put every visible text in one table with "ar" (Saudi Arabic) and "en" entries; use CSS logical properties; support light and dark with prefers-color-scheme; work from 360px wide up to a full tab; build the page with textContent, never innerHTML with data from a site.';
+    'Before writing, call get_app with id "my-feed" and treat it as the reference for structure and quality; aim to do more than it, not less. Write it well: show oa.adapters.last first and offer a refresh control that calls oa.adapters.run; set document.documentElement.lang and dir from oa.info(); put every visible text in one table with "ar" (Saudi Arabic) and "en" entries; use CSS logical properties; support light and dark with prefers-color-scheme; work from 360px wide up to a full tab; build the page with textContent, never innerHTML with data from a site.';

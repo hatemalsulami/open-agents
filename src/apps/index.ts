@@ -1,7 +1,7 @@
 export { createBroker } from './broker.js';
 export type { AdapterReading, Broker, BrokerDeps } from './broker.js';
 export { BUILTIN_APPS } from './builtin/index.js';
-export { appPageUrl, createChromeBrokerDeps, openAppTab } from './chrome-deps.js';
+export { allowFramingInTab, appPageUrl, createChromeBrokerDeps, openAppTab } from './chrome-deps.js';
 export { formatAppList } from './format.js';
 export { APP_LIMITS, validateApp } from './manifest.js';
 export { readingFromLastRun } from './readings.js';

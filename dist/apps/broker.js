@@ -1,7 +1,8 @@
 // The only door between an app and the browser. An app asks; the broker
 // answers only what the app's manifest allows:
 //   - read the adapters it declared, and nothing else
-//   - open or load as an image only addresses that an adapter returned to it
+//   - open, show beside itself, or load as an image only addresses that an
+//     adapter returned to it
 //   - keep its own small private storage
 // The app has no network of its own, so data it reads cannot leave through it.
 const STORAGE_BYTES = 200_000;
@@ -49,6 +50,12 @@ export function createBroker(app, deps) {
                     return remember(await deps.lastReading(adapterId(params)));
                 case 'open':
                     await deps.openUrl(knownUrl(params));
+                    return true;
+                case 'view':
+                    await deps.showView(knownUrl(params));
+                    return true;
+                case 'view.close':
+                    await deps.closeView();
                     return true;
                 case 'image':
                     return deps.fetchImage(knownUrl(params));

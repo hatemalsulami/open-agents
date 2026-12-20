@@ -2,6 +2,36 @@
 // file under src/apps that touches chrome.* or the network.
 import { createChromeDriver, createChromeStore, getAdapter, readLastRuns, runAdapter, saveLastRun, } from '../adapters/index.js';
 import { readingFromLastRun } from './readings.js';
+// Most sites refuse to be shown inside another page. For frames inside an
+// app's own tab, and nowhere else, those refusals are taken off, so the app
+// can show the real page beside itself. Rule ids are kept clear of any other
+// rules the extension has.
+const FRAMING_RULE_BASE = 700_000;
+export async function allowFramingInTab(tabId) {
+    const open = new Set((await chrome.tabs.query({})).map((tab) => tab.id));
+    const stale = (await chrome.declarativeNetRequest.getSessionRules())
+        .filter((rule) => rule.id >= FRAMING_RULE_BASE && !(rule.condition.tabIds ?? []).some((id) => open.has(id)))
+        .map((rule) => rule.id);
+    const id = FRAMING_RULE_BASE + (tabId % 200_000);
+    await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [...stale, id],
+        addRules: [
+            {
+                id,
+                priority: 1,
+                action: {
+                    type: 'modifyHeaders',
+                    responseHeaders: [
+                        { header: 'x-frame-options', operation: 'remove' },
+                        { header: 'content-security-policy', operation: 'remove' },
+                        { header: 'content-security-policy-report-only', operation: 'remove' },
+                    ],
+                },
+                condition: { tabIds: [tabId], resourceTypes: ['sub_frame'] },
+            },
+        ],
+    });
+}
 const IMAGE_BYTES = 1_500_000;
 const HOST_PAGE = 'apps/host.html';
 export const appPageUrl = (id) => chrome.runtime.getURL(`${HOST_PAGE}?id=${encodeURIComponent(id)}`);
@@ -30,7 +60,7 @@ function asDataUrl(blob) {
         reader.readAsDataURL(blob);
     });
 }
-export function createChromeBrokerDeps(language) {
+export function createChromeBrokerDeps(language, pane) {
     const store = createChromeStore();
     const images = new Map();
     const fetchImage = async (url) => {
@@ -47,6 +77,7 @@ export function createChromeBrokerDeps(language) {
     return {
         store,
         language,
+        ...pane,
         async runAdapter(id) {
             const spec = await getAdapter(store, id);
             if (!spec)

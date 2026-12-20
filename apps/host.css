@@ -18,3 +18,20 @@ body { background: var(--paper); color: var(--ink); font: 15px/1.5 system-ui, -a
   font: inherit; font-weight: 600; cursor: pointer; min-block-size: 44px; padding: 8px 18px;
   background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px;
 }
+
+body { display: flex; }
+#frame { flex: 1; min-inline-size: 0; }
+.notice { flex: 1; }
+.pane[hidden] { display: none; }
+.pane {
+  display: flex; flex-direction: column; inline-size: min(520px, 46vw); block-size: 100%;
+  border-inline-start: 1px solid var(--line); background: var(--paper);
+}
+.pane-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-block-end: 1px solid var(--line); }
+.pane-site { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8125rem; }
+.pane-button { font: inherit; color: inherit; cursor: pointer; background: none; border: 1px solid var(--line); border-radius: 8px; min-block-size: 36px; min-inline-size: 36px; padding: 4px 10px; }
+.pane-button:hover { border-color: var(--accent); }
+#pane-frame { flex: 1; border: 0; inline-size: 100%; }
+@media (max-width: 760px) {
+  .pane { position: fixed; inset: 0; inline-size: 100%; border: 0; }
+}

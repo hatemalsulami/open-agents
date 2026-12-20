@@ -27,7 +27,43 @@ declare const chrome: {
     reload(tabId: number): Promise<void>;
   };
   windows: { update(windowId: number, options: { focused: boolean }): Promise<unknown> };
+  declarativeNetRequest: {
+    getSessionRules(): Promise<Array<{ id: number; condition: { tabIds?: number[] } }>>;
+    updateSessionRules(change: { removeRuleIds?: number[]; addRules?: unknown[] }): Promise<void>;
+  };
 };
+
+// Most sites refuse to be shown inside another page. For frames inside an
+// app's own tab, and nowhere else, those refusals are taken off, so the app
+// can show the real page beside itself. Rule ids are kept clear of any other
+// rules the extension has.
+const FRAMING_RULE_BASE = 700_000;
+
+export async function allowFramingInTab(tabId: number): Promise<void> {
+  const open = new Set((await chrome.tabs.query({})).map((tab) => tab.id));
+  const stale = (await chrome.declarativeNetRequest.getSessionRules())
+    .filter((rule) => rule.id >= FRAMING_RULE_BASE && !(rule.condition.tabIds ?? []).some((id) => open.has(id)))
+    .map((rule) => rule.id);
+  const id = FRAMING_RULE_BASE + (tabId % 200_000);
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [...stale, id],
+    addRules: [
+      {
+        id,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          responseHeaders: [
+            { header: 'x-frame-options', operation: 'remove' },
+            { header: 'content-security-policy', operation: 'remove' },
+            { header: 'content-security-policy-report-only', operation: 'remove' },
+          ],
+        },
+        condition: { tabIds: [tabId], resourceTypes: ['sub_frame'] },
+      },
+    ],
+  });
+}
 
 const IMAGE_BYTES = 1_500_000;
 const HOST_PAGE = 'apps/host.html';
@@ -59,7 +95,10 @@ function asDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-export function createChromeBrokerDeps(language: BrokerDeps['language']): BrokerDeps {
+export function createChromeBrokerDeps(
+  language: BrokerDeps['language'],
+  pane: Pick<BrokerDeps, 'showView' | 'closeView'>,
+): BrokerDeps {
   const store = createChromeStore();
   const images = new Map<string, Promise<string>>();
 
@@ -75,6 +114,7 @@ export function createChromeBrokerDeps(language: BrokerDeps['language']): Broker
   return {
     store,
     language,
+    ...pane,
     async runAdapter(id) {
       const spec = await getAdapter(store, id);
       if (!spec) return { ok: false, items: [], problem: `No source named "${id}" is installed.` };

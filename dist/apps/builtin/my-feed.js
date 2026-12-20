@@ -202,7 +202,8 @@ const SCRIPT = String.raw `
         state.seen[entry.url] = true;
         card.classList.add('seen');
         oa.storage.set('seen', Object.keys(state.seen).slice(-500));
-        oa.open(entry.url);
+        // Plays or opens here, beside the feed, instead of leaving the app.
+        oa.view(entry.url);
       };
       main.appendChild(card);
     });

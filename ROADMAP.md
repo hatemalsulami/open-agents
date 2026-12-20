@@ -99,8 +99,10 @@ The goal above was restated on 2026-12-20: the app a person builds is the produc
 - *Not proven:* a real agent (Claude Code from the panel) writing a good app from one sentence. That is the author's run, and it is what closes step 2.
 
 Asked for next by the author, in this order:
-1. **A deeper view inside an app.** Clicking an item only opens the site. Playing a video or reading a post inside the app needs a new, narrow ability in the runtime (the host shows an address a source returned, in a pane the app cannot read).
+1. **A deeper view inside an app.** Built: an app can ask for the real page of an item (the video playing, the post with its replies) to be shown in a pane beside it, in the same tab, with the person signed in. The app cannot read the pane. It works for any site, because inside an app's tab the site's refusal to be framed is taken off. *Proven* with a stand-in page that refuses framing; *not proven* on the real sites, where a site may still resist being framed or not see the person as signed in.
 2. **TikTok and Instagram in the main feed, so one page covers the social sites.** Both are now built-in sources (`instagram.feed`, `tiktok.following`) and "My feed" reads all four. They were written without seeing the live pages and are NOT proven: expect one or both to need their selectors corrected after the first live run. A source that fails says so in the app and does not stop the others.
+
+3. **Apps that change a site itself** (remove Shorts from YouTube, restyle it, add something to it), like Arc's Boosts but able to add behaviour. Not built. A per-site style and hide feature already exists (`customize_page`, `content/customizer.js`) but it is not an app: it has no name, cannot be listed, remixed or shared. The plan is a second kind of app, a *boost*, that lives in the same Apps list. Styling and hiding are safe to share; added behaviour runs inside the real site as the person and cannot be sandboxed, which has to be said plainly when one is installed.
 
 Building step 1 turned up two faults in reading sources, both fixed: two sources read at the same moment could overwrite each other's saved result, and about one such read in twenty failed because the tab was sent to the site before its first blank page had finished.
 

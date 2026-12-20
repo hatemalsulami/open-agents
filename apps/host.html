@@ -20,6 +20,16 @@
     </div>
   </main>
   <iframe id="frame" sandbox="allow-scripts" hidden></iframe>
+  <!-- The real page of something the app pointed at. It belongs to the host:
+       the app asks for it to be shown and cannot look inside. -->
+  <aside id="pane" class="pane" hidden>
+    <div class="pane-bar">
+      <button id="pane-close" class="pane-button" data-i18n-title="apps.viewClose">✕</button>
+      <span id="pane-site" class="pane-site" dir="ltr"></span>
+      <button id="pane-open" class="pane-button" data-i18n="apps.viewOpen"></button>
+    </div>
+    <iframe id="pane-frame" src="viewer.html" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+  </aside>
   <script type="module" src="host.js"></script>
 </body>
 </html>
