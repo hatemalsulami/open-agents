@@ -386,3 +386,5 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .section-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; margin-block-end: 12px; }
 .section-head h2 { margin: 0; font-size: 1rem; }
 .section-head .hint { margin: 2px 0 0; }
+
+.import-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-block-start: 8px; }

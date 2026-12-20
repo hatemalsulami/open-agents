@@ -12,7 +12,7 @@ import {
   openAppTab,
   removeApp,
   removeBoost,
-  allowBoost, boostScriptsAvailable, setBoostOn,
+  allowBoost, boostScriptsAvailable, importBoost, setBoostOn,
 } from '../dist/apps/index.js';
 import { listRecordings, removeRecording } from '../dist/record/index.js';
 import { getLanguage, t } from '../ui/i18n.js';
@@ -69,6 +69,7 @@ export function createAppsView({ list, create, onAsk }) {
   }
 
   let scriptsAvailable = true;
+  let importSaid = '';
 
   // A boost changes a site instead of being a page, so it is switched on and
   // off rather than opened.
@@ -99,6 +100,7 @@ export function createAppsView({ list, create, onAsk }) {
       toggle.dataset.action = 'toggle';
       toggle.setAttribute('aria-pressed', String(boost.on));
     }
+    button('button quiet', t('boostSet.open'), () => chrome.tabs.create({ url: chrome.runtime.getURL(`apps/boost.html?id=${encodeURIComponent(boost.id)}`) })).dataset.action = 'settings';
     button('button quiet', t('apps.customize'), () => onAsk(t('boosts.customizePrompt', boost.name, boost.id, boost.site))).dataset.action = 'customize';
     button('button quiet', t('apps.remix'), () => onAsk(t('boosts.remixPrompt', boost.name, boost.id, boost.site))).dataset.action = 'remix';
     if (boost.origin === 'user') {
@@ -145,6 +147,26 @@ export function createAppsView({ list, create, onAsk }) {
     return card;
   }
 
+  // A boost someone saved as a file is added here; it arrives switched off.
+  function importRow() {
+    const row = el('div', 'import-row');
+    const pick = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json', hidden: true });
+    const open = el('button', 'link', t('boostSet.import'));
+    open.dataset.action = 'import-boost';
+    const said = el('span', 'hint');
+    open.addEventListener('click', () => pick.click());
+    pick.addEventListener('change', async () => {
+      const file = pick.files?.[0];
+      if (!file) return;
+      const result = await importBoost(store, await file.text());
+      importSaid = result.ok ? t('boostSet.imported', result.boost.name) : t('boostSet.importFailed', result.errors[0]);
+      refresh();
+    });
+    said.textContent = importSaid;
+    row.append(open, pick, said);
+    return row;
+  }
+
   function recordingsSection(recordings) {
     const section = el('section', 'recordings');
     const head = el('div', 'section-head');
@@ -162,7 +184,7 @@ export function createAppsView({ list, create, onAsk }) {
     const [apps, adapters, boosts, recordings] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store)]);
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
-    list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow), recordingsSection(recordings));
+    list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow), importRow(), recordingsSection(recordings));
   }
 
   // An app saved by the agent shows up without the panel being reopened.

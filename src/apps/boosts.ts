@@ -19,6 +19,8 @@ export interface Boost {
   site: string;
   /** CSS selectors of things to remove from the page. */
   hide: string[];
+  /** Selectors from `hide` that the person switched off: kept, not applied. */
+  off?: string[];
   /** Extra CSS, applied after the hiding. */
   css: string;
   /** JavaScript that adds a feature to the site. Empty for a boost that only restyles. */
@@ -142,12 +144,16 @@ export function validateBoost(input: unknown): BoostValidation {
   if (!hide.length && !(css ?? '').trim() && !(script ?? '')) errors.push('A boost must hide something, carry some CSS, or carry a script.');
 
   if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, boost: { id, name, description, site, hide: hide.map((selector) => selector.trim()), css: css ?? '', script: script ?? '' } };
+  const kept = hide.map((selector) => selector.trim());
+  // Only what is in "hide" can be switched off; anything else is dropped.
+  const off = Array.isArray(input.off) ? kept.filter((selector) => (input.off as unknown[]).includes(selector)) : [];
+  return { ok: true, boost: { id, name, description, site, hide: kept, ...(off.length ? { off } : {}), css: css ?? '', script: script ?? '' } };
 }
 
 /** The stylesheet a boost comes down to. */
 export function boostCss(boost: Boost): string {
-  const hidden = boost.hide.length ? `${boost.hide.join(',\n')} { display: none !important; }\n` : '';
+  const hiding = boost.hide.filter((selector) => !boost.off?.includes(selector));
+  const hidden = hiding.length ? `${hiding.join(',\n')} { display: none !important; }\n` : '';
   return hidden + boost.css;
 }
 
@@ -211,7 +217,7 @@ export async function allowBoost(store: KeyValueStore, id: string): Promise<bool
   return true;
 }
 
-export async function saveBoost(store: KeyValueStore, input: unknown): Promise<SaveBoostResult> {
+export async function saveBoost(store: KeyValueStore, input: unknown, { keepSwitch = false }: { keepSwitch?: boolean } = {}): Promise<SaveBoostResult> {
   const checked = validateBoost(input);
   if (!checked.ok) return checked;
   const user = await readUser(store);
@@ -221,8 +227,8 @@ export async function saveBoost(store: KeyValueStore, input: unknown): Promise<S
   }
   user[checked.boost.id] = checked.boost;
   await store.set(USER_KEY, user);
-  // Asking for a boost means wanting it applied.
-  await store.set(ON_KEY, { ...(await readOn(store)), [checked.boost.id]: true });
+  // Asking for a boost means wanting it applied; editing one by hand leaves its switch alone.
+  if (!keepSwitch) await store.set(ON_KEY, { ...(await readOn(store)), [checked.boost.id]: true });
   await syncActiveBoosts(store);
   const needsAllow = checked.boost.script !== '' && (await readAllowed(store))[checked.boost.id] !== checked.boost.script;
   return { ok: true, boost: checked.boost, replaced, needsAllow };
@@ -231,6 +237,37 @@ export async function saveBoost(store: KeyValueStore, input: unknown): Promise<S
 export async function setBoostOn(store: KeyValueStore, id: string, on: boolean): Promise<void> {
   await store.set(ON_KEY, { ...(await readOn(store)), [id]: on });
   await syncActiveBoosts(store);
+}
+
+/** A boost as one file's text, to keep or to give to someone. */
+export function exportBoost(boost: Boost): string {
+  const { id, name, description, site, hide, off, css, script } = boost;
+  return JSON.stringify({ openagent: 'boost', version: 1, boost: { id, name, description, site, hide, ...(off?.length ? { off } : {}), css, script } }, null, 2);
+}
+
+/**
+ * Takes a boost from a file's text. It arrives switched off, and its script,
+ * if it has one, still has to be allowed: someone else wrote it.
+ */
+export async function importBoost(store: KeyValueStore, text: string): Promise<SaveBoostResult> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, errors: ['This file is not a boost: it is not JSON.'] };
+  }
+  if (!isRecord(parsed) || parsed.openagent !== 'boost' || !isRecord(parsed.boost)) {
+    return { ok: false, errors: ['This file is not an OpenAgent boost.'] };
+  }
+  const allowed = await readAllowed(store);
+  const id = typeof parsed.boost.id === 'string' ? parsed.boost.id : '';
+  const saved = await saveBoost(store, parsed.boost, { keepSwitch: true });
+  if (!saved.ok) return saved;
+  delete allowed[id];
+  await store.set(ALLOWED_KEY, allowed);
+  await store.set(ON_KEY, { ...(await readOn(store)), [saved.boost.id]: false });
+  await syncActiveBoosts(store);
+  return { ...saved, needsAllow: saved.boost.script !== '' };
 }
 
 /** Removes a boost the person made. A changed built-in one goes back to the original, switched off. */

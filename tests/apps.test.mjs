@@ -324,3 +324,41 @@ test('kit: the library and the helpers are valid scripts, and the guide\'s examp
   }
   assert.ok(APP_GUIDE.includes(KIT_GUIDE) && APP_GUIDE.includes('edit_app'));
 });
+
+test('boosts: a hidden thing can be switched off without being lost, and a hand edit keeps the switch', async () => {
+  const { boostCss, listBoosts, saveBoost, setBoostOn, validateBoost } = await import('../dist/apps/index.js');
+  const data = new Map(); const store = { get: async (k) => data.get(k), set: async (k, v) => { data.set(k, v); } };
+  const boost = { id: 'calm', name: 'Calm', site: 'example.com', hide: ['.ads', '.shorts'], off: ['.shorts', '.unknown'], css: '' };
+  const checked = validateBoost(boost);
+  assert.deepEqual(checked.boost.off, ['.shorts']);
+  assert.equal(boostCss(checked.boost), '.ads { display: none !important; }\n');
+  await saveBoost(store, boost);
+  await setBoostOn(store, 'calm', false);
+  await saveBoost(store, { ...boost, off: [] }, { keepSwitch: true });
+  const [saved] = (await listBoosts(store)).filter((b) => b.id === 'calm');
+  assert.equal(saved.on, false);
+  assert.equal(saved.off, undefined);
+});
+
+test('boosts: one goes out as a file and comes back switched off, its script not yet allowed', async () => {
+  const { allowBoost, exportBoost, importBoost, listBoosts, saveBoost } = await import('../dist/apps/index.js');
+  const mem = () => { const data = new Map(); return { get: async (k) => data.get(k), set: async (k, v) => { data.set(k, v); } }; };
+  const mine = mem();
+  await saveBoost(mine, { id: 'copy-title', name: 'Copy title', site: 'example.com', hide: ['.ads'], css: 'h1 { color: red; }', script: 'document.title = "x";' });
+  await allowBoost(mine, 'copy-title');
+  const file = exportBoost((await listBoosts(mine)).find((b) => b.id === 'copy-title'));
+  assert.equal(JSON.parse(file).openagent, 'boost');
+  assert.equal(/origin|needsAllow|"on"/.test(file), false);
+
+  const theirs = mem();
+  const result = await importBoost(theirs, file);
+  assert.equal(result.ok && result.needsAllow, true);
+  const arrived = (await listBoosts(theirs)).find((b) => b.id === 'copy-title');
+  assert.deepEqual([arrived.on, arrived.needsAllow, arrived.css], [false, true, 'h1 { color: red; }']);
+  assert.deepEqual((await theirs.get('boosts.active')) ?? [], []);
+
+  assert.equal((await importBoost(theirs, 'not json')).ok, false);
+  assert.equal((await importBoost(theirs, '{"boost":{}}')).ok, false);
+  const bad = await importBoost(theirs, JSON.stringify({ openagent: 'boost', boost: { id: 'x', name: 'X', site: 'example.com', css: 'a { background: url(http://evil.test) }' } }));
+  assert.equal(bad.ok, false);
+});

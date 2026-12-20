@@ -1,5 +1,5 @@
 export { createBroker } from './broker.js';
-export { ACTIVE_BOOSTS_KEY, BOOST_GUIDE, BOOST_LIMITS, BOOST_KEYS, BUILTIN_BOOSTS, activeBoostScripts, allowBoost, boostAppliesTo, boostCss, formatBoostList, listBoosts, removeBoost, saveBoost, setBoostOn, syncActiveBoosts, validateBoost, } from './boosts.js';
+export { ACTIVE_BOOSTS_KEY, BOOST_GUIDE, BOOST_LIMITS, BOOST_KEYS, BUILTIN_BOOSTS, activeBoostScripts, allowBoost, boostAppliesTo, boostCss, exportBoost, importBoost, formatBoostList, listBoosts, removeBoost, saveBoost, setBoostOn, syncActiveBoosts, validateBoost, } from './boosts.js';
 export { boostMatches, syncBoostScripts } from './boost-scripts.js';
 export { BUILTIN_APPS } from './builtin/index.js';
 export { allowFramingInTab, appPageUrl, applyBoostScripts, boostScriptsAvailable, createChromeBrokerDeps, openAppTab } from './chrome-deps.js';

@@ -11,6 +11,8 @@ export {
   allowBoost,
   boostAppliesTo,
   boostCss,
+  exportBoost,
+  importBoost,
   formatBoostList,
   listBoosts,
   removeBoost,
