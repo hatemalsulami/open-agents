@@ -10,6 +10,7 @@
     "tabs",
     "tabGroups",
     "scripting",
+    "userScripts",
     "activeTab",
     "alarms",
     "notifications",

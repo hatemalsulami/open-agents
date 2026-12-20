@@ -13,7 +13,7 @@ import { Session, SESSION_COLORS } from './session.js';
 import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode } from './harness.js';
-import { syncActiveBoosts } from '../dist/apps/index.js';
+import { BOOST_KEYS, applyBoostScripts, syncActiveBoosts } from '../dist/apps/index.js';
 import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
@@ -730,3 +730,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // Boosts are applied by a page script that reads one prepared list; make sure it is there.
 syncActiveBoosts(createBoostStore()).catch(() => undefined);
+// A boost's script runs only while the boost is on and allowed. Whatever
+// changes that (the panel, an agent's tool) is seen here, in one place.
+applyBoostScripts().catch(() => undefined);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && BOOST_KEYS.some((key) => key in changes)) applyBoostScripts().catch(() => undefined);
+});

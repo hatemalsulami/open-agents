@@ -222,3 +222,84 @@ test('a boost applies to its site and the sites under it, and nowhere else', () 
   assert.equal(boostAppliesTo('youtube.com', 'notyoutube.com'), false);
   assert.equal(boostAppliesTo('youtube.com', 'youtube.com.evil.test'), false);
 });
+
+// ------------------------------------------------- boosts that add a feature
+
+const { activeBoostScripts, allowBoost, boostMatches, syncBoostScripts } = boostsModule;
+
+const fakeUserScripts = () => {
+  const registered = new Map();
+  return {
+    registered,
+    getScripts: async () => [...registered.values()],
+    register: async (scripts) => { for (const script of scripts) registered.set(script.id, script); },
+    unregister: async ({ ids }) => { for (const id of ids) registered.delete(id); },
+  };
+};
+
+test('a boost may carry a script, and plain ways of sending data out are refused', () => {
+  const checked = validateBoost(boost({ hide: [], css: '', script: 'document.body.dataset.oa = "1";' }));
+  assert.equal(checked.ok, true);
+  assert.equal(checked.boost.script, 'document.body.dataset.oa = "1";');
+  for (const script of ['fetch("https://x.example")', 'new XMLHttpRequest()', 'new WebSocket("wss://x")', 'navigator.sendBeacon("/x")', 'eval("1")', 'new Function("x")', 'document.cookie', 'import("x")']) {
+    assert.equal(validateBoost(boost({ script })).ok, false, script);
+  }
+  assert.equal(validateBoost(boost({ script: 7 })).ok, false);
+});
+
+test('a boost with a script does nothing until the person allows that exact script', async () => {
+  const store = memoryStore();
+  const saved = await saveBoost(store, boost({ id: 'adds', script: 'window.oaOne = 1;' }));
+  assert.equal(saved.ok && saved.needsAllow, true);
+  assert.equal((await listBoosts(store)).find((b) => b.id === 'adds').needsAllow, true);
+  assert.deepEqual(await activeBoostScripts(store), []);
+  assert.equal((await syncActiveBoosts(store)).some((b) => b.id === 'adds'), false, 'its CSS waits too');
+
+  assert.equal(await allowBoost(store, 'adds'), true);
+  const [script] = await activeBoostScripts(store);
+  assert.equal(script.site, 'example.com');
+  assert.match(script.code, /window\.oaOne = 1;/);
+  assert.equal((await syncActiveBoosts(store)).some((b) => b.id === 'adds'), true);
+
+  // The same boost saved again is still allowed; a changed script is asked about again.
+  assert.equal((await saveBoost(store, boost({ id: 'adds', script: 'window.oaOne = 1;' }))).needsAllow, false);
+  assert.equal((await saveBoost(store, boost({ id: 'adds', script: 'window.oaTwo = 2;' }))).needsAllow, true);
+  assert.deepEqual(await activeBoostScripts(store), []);
+
+  // Removing it forgets the permission as well.
+  await allowBoost(store, 'adds');
+  await removeBoost(store, 'adds');
+  assert.equal((await saveBoost(store, boost({ id: 'adds', script: 'window.oaTwo = 2;' }))).needsAllow, true);
+  assert.equal(await allowBoost(store, 'youtube-no-shorts'), false, 'nothing to allow on a boost without a script');
+});
+
+test('the browser runs exactly the scripts of boosts that are on and allowed', async () => {
+  const store = memoryStore();
+  const api = fakeUserScripts();
+  assert.deepEqual(await syncBoostScripts(store, null), { available: false, started: [] });
+
+  await saveBoost(store, boost({ id: 'adds', script: 'window.oaOne = 1;' }));
+  assert.equal((await syncBoostScripts(store, api)).started.length, 0);
+  assert.equal(api.registered.size, 0, 'not allowed yet');
+
+  await allowBoost(store, 'adds');
+  let sync = await syncBoostScripts(store, api);
+  assert.deepEqual(sync.started.map((s) => s.id), ['adds']);
+  assert.deepEqual(api.registered.get('boost:adds').matches, boostMatches('example.com'));
+  assert.equal(api.registered.get('boost:adds').world, 'USER_SCRIPT');
+  assert.equal((await syncBoostScripts(store, api)).started.length, 0, 'nothing new the second time');
+
+  await setBoostOn(store, 'adds', false);
+  await syncBoostScripts(store, api);
+  assert.equal(api.registered.size, 0, 'switched off');
+
+  await setBoostOn(store, 'adds', true);
+  await syncBoostScripts(store, api);
+  await saveBoost(store, boost({ id: 'adds', script: 'window.oaTwo = 2;' }));
+  await syncBoostScripts(store, api);
+  assert.equal(api.registered.size, 0, 'a changed script stops until allowed again');
+
+  // A browser that refuses is reported, not thrown.
+  const refusing = { ...api, getScripts: async () => { throw new Error('not allowed'); } };
+  assert.equal((await syncBoostScripts(store, refusing)).available, false);
+});

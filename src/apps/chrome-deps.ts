@@ -11,6 +11,8 @@ import {
   runAdapter,
   saveLastRun,
 } from '../adapters/index.js';
+import { boostAppliesTo } from './boosts.js';
+import { syncBoostScripts, type UserScriptsApi } from './boost-scripts.js';
 import type { BrokerDeps } from './broker.js';
 import { readingFromLastRun } from './readings.js';
 
@@ -29,6 +31,10 @@ declare const chrome: {
     reload(tabId: number): Promise<void>;
   };
   windows: { update(windowId: number, options: { focused: boolean }): Promise<unknown> };
+  /** Absent until the person lets the extension run scripts on sites (a switch on its page in chrome://extensions). */
+  userScripts?: UserScriptsApi & {
+    execute?(injection: { target: { tabId: number }; js: { code: string }[]; world: 'USER_SCRIPT' }): Promise<unknown>;
+  };
   declarativeNetRequest: {
     getSessionRules(): Promise<Array<{ id: number; condition: { tabIds?: number[] } }>>;
     updateSessionRules(change: { removeRuleIds?: number[]; addRules?: unknown[] }): Promise<void>;
@@ -179,4 +185,43 @@ export function createChromeBrokerDeps(language: BrokerDeps['language'], pane: P
       return pending;
     },
   };
+}
+
+// ------------------------------------------------------------ boost scripts
+
+/**
+ * Brings the browser's registered scripts in line with the boosts that are
+ * on and allowed, and starts a newly allowed one in tabs of its site that are
+ * already open. Resolves to false when the browser does not let this
+ * extension run scripts on sites yet.
+ */
+export async function applyBoostScripts(): Promise<boolean> {
+  const api = typeof chrome.userScripts?.getScripts === 'function' ? chrome.userScripts : null;
+  const { available, started } = await syncBoostScripts(createChromeStore(), api);
+  if (!available || !started.length || typeof api?.execute !== 'function') return available;
+  for (const tab of await chrome.tabs.query({})) {
+    if (tab.id == null || !tab.url) continue;
+    let host: string;
+    try {
+      host = new URL(tab.url).hostname;
+    } catch {
+      continue;
+    }
+    for (const script of started) {
+      if (!boostAppliesTo(script.site, host)) continue;
+      // A tab that cannot be scripted (still loading, an error page) picks the boost up on its next load.
+      await api.execute({ target: { tabId: tab.id }, js: [{ code: script.code }], world: 'USER_SCRIPT' }).catch(() => undefined);
+    }
+  }
+  return true;
+}
+
+/** Whether the browser lets this extension run boost scripts. */
+export async function boostScriptsAvailable(): Promise<boolean> {
+  try {
+    await chrome.userScripts!.getScripts();
+    return true;
+  } catch {
+    return false;
+  }
 }

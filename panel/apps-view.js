@@ -12,7 +12,7 @@ import {
   openAppTab,
   removeApp,
   removeBoost,
-  setBoostOn,
+  allowBoost, boostScriptsAvailable, setBoostOn,
 } from '../dist/apps/index.js';
 import { t } from '../ui/i18n.js';
 
@@ -67,6 +67,8 @@ export function createAppsView({ list, create, onAsk }) {
     return card;
   }
 
+  let scriptsAvailable = true;
+
   // A boost changes a site instead of being a page, so it is switched on and
   // off rather than opened.
   function boostRow(boost) {
@@ -82,12 +84,20 @@ export function createAppsView({ list, create, onAsk }) {
       actions.append(node);
       return node;
     };
-    const toggle = button(boost.on ? 'button' : 'button quiet', t(boost.on ? 'boosts.on' : 'boosts.off'), async () => {
-      await setBoostOn(store, boost.id, !boost.on);
-      refresh();
-    });
-    toggle.dataset.action = 'toggle';
-    toggle.setAttribute('aria-pressed', String(boost.on));
+    if (boost.needsAllow) {
+      // Its script has not been allowed as it stands, so none of it is applied.
+      button('button', t('boosts.allow'), async () => {
+        await allowBoost(store, boost.id);
+        refresh();
+      }).dataset.action = 'allow';
+    } else {
+      const toggle = button(boost.on ? 'button' : 'button quiet', t(boost.on ? 'boosts.on' : 'boosts.off'), async () => {
+        await setBoostOn(store, boost.id, !boost.on);
+        refresh();
+      });
+      toggle.dataset.action = 'toggle';
+      toggle.setAttribute('aria-pressed', String(boost.on));
+    }
     button('button quiet', t('apps.customize'), () => onAsk(t('boosts.customizePrompt', boost.name, boost.id, boost.site))).dataset.action = 'customize';
     button('button quiet', t('apps.remix'), () => onAsk(t('boosts.remixPrompt', boost.name, boost.id, boost.site))).dataset.action = 'remix';
     if (boost.origin === 'user') {
@@ -97,13 +107,27 @@ export function createAppsView({ list, create, onAsk }) {
       }).dataset.action = 'remove';
     }
 
-    const does = [boost.hide.length ? t('boosts.hides', boost.hide.length) : '', boost.css.trim() ? t('boosts.restyles') : ''].filter(Boolean).join(' · ');
-    card.append(head, el('p', '', boost.description), el('p', 'reads', does), actions);
+    const does = [
+      boost.hide.length ? t('boosts.hides', boost.hide.length) : '',
+      boost.css.trim() ? t('boosts.restyles') : '',
+      boost.script ? t('boosts.addsFeature') : '',
+    ].filter(Boolean).join(' · ');
+    card.append(head, el('p', '', boost.description), el('p', 'reads', does));
+    if (boost.script) {
+      // What it means to let code run on a site, said before the button, and the code itself for anyone who wants it.
+      if (boost.needsAllow) card.append(el('p', 'notice', t('boosts.allowWhy', boost.site)));
+      if (!scriptsAvailable) card.append(el('p', 'notice', t('boosts.needsSwitch')));
+      const code = el('details', 'code');
+      code.append(el('summary', '', t('boosts.seeCode')), el('pre', '', boost.script));
+      card.append(code);
+    }
+    card.append(actions);
     return card;
   }
 
   async function refresh() {
     const [apps, adapters, boosts] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store)]);
+    scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
     list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow));
   }

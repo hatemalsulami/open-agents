@@ -1,7 +1,13 @@
 // A boost is the second kind of app: instead of being a page of its own, it
-// changes a site whenever the person visits it. This first version restyles
-// and hides; it cannot add behaviour. That keeps a boost safe to pass on:
-// it is only CSS, and CSS that could send anything anywhere is refused.
+// changes a site whenever the person visits it.
+//
+// A boost that only restyles and hides is CSS, and CSS that could send
+// anything anywhere is refused, so it is safe to pass on.
+//
+// A boost may also carry a script, to add a feature to the site. That script
+// runs on the real site, signed in as the person, and cannot be boxed in the
+// way an app's page is. So it never runs until the person has allowed that
+// exact script, and is asked again whenever the script changes.
 
 import type { KeyValueStore } from '../adapters/types.js';
 
@@ -15,11 +21,22 @@ export interface Boost {
   hide: string[];
   /** Extra CSS, applied after the hiding. */
   css: string;
+  /** JavaScript that adds a feature to the site. Empty for a boost that only restyles. */
+  script: string;
 }
 
 export interface BoostSummary extends Boost {
   origin: 'builtin' | 'user';
   on: boolean;
+  /** It carries a script the person has not allowed yet, so nothing of it is applied. */
+  needsAllow: boolean;
+}
+
+/** One script to run on a site, ready for the browser. */
+export interface BoostScript {
+  id: string;
+  site: string;
+  code: string;
 }
 
 /** What the page script reads: one ready stylesheet per active boost. */
@@ -29,10 +46,12 @@ export interface ActiveBoost {
   css: string;
 }
 
-export const BOOST_LIMITS = { cssBytes: 20_000, hide: 80, selector: 300, name: 60, description: 240 };
+export const BOOST_LIMITS = { cssBytes: 20_000, scriptBytes: 30_000, hide: 80, selector: 300, name: 60, description: 240 };
 
 const USER_KEY = 'boosts.user';
 const ON_KEY = 'boosts.on';
+const ALLOWED_KEY = 'boosts.allowed';
+export const BOOST_KEYS = [USER_KEY, ON_KEY, ALLOWED_KEY] as const;
 export const ACTIVE_BOOSTS_KEY = 'boosts.active';
 const MAX_USER_BOOSTS = 100;
 const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -55,14 +74,17 @@ export const BUILTIN_BOOSTS: readonly Boost[] = [
       'ytd-mini-guide-entry-renderer:has(a[title="Shorts"])',
     ],
     css: '',
+    script: '',
   },
 ];
 
 type UserBoosts = Record<string, Boost>;
 type OnMap = Record<string, boolean>;
+/** The script the person allowed for each boost, word for word. */
+type AllowedMap = Record<string, string>;
 
 export type BoostValidation = { ok: true; boost: Boost } | { ok: false; errors: string[] };
-export type SaveBoostResult = { ok: true; boost: Boost; replaced: boolean } | { ok: false; errors: string[] };
+export type SaveBoostResult = { ok: true; boost: Boost; replaced: boolean; needsAllow: boolean } | { ok: false; errors: string[] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -71,6 +93,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 // carry what is on the page to someone else. None of that is needed to
 // restyle or hide, so none of it is allowed.
 const REACHES_OUT = /url\s*\(|@import|image-set\s*\(|expression\s*\(|\\[0-9a-f]/i;
+
+// A boost's script works on the page in front of the person. It has no reason
+// to talk to a server, read cookies or build code from text. This refuses the
+// plain ways of doing so; it is a bar, not a wall, which is why the person is
+// asked before any script runs.
+const SCRIPT_REACHES_OUT =
+  /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts|\beval\s*\(|new\s+Function|document\s*\.\s*cookie|RTCPeerConnection/;
 
 export function validateBoost(input: unknown): BoostValidation {
   if (!isRecord(input)) return { ok: false, errors: ['A boost must be a JSON object.'] };
@@ -101,12 +130,19 @@ export function validateBoost(input: unknown): BoostValidation {
   else if (new TextEncoder().encode(css).length > BOOST_LIMITS.cssBytes) errors.push(`"css" may be at most ${BOOST_LIMITS.cssBytes} bytes.`);
 
   if ([css ?? '', ...hide].some((text) => REACHES_OUT.test(text))) {
-    errors.push('A boost may not load anything: no url(), @import or escapes. Use colours, sizes, spacing and display only.');
+    errors.push('A boost\'s CSS may not load anything: no url(), @import or escapes. Use colours, sizes, spacing and display only.');
   }
-  if (!hide.length && !(css ?? '').trim()) errors.push('A boost must hide something or carry some CSS.');
+
+  const script = input.script === undefined ? '' : typeof input.script === 'string' ? input.script.trim() : null;
+  if (script === null) errors.push('"script" must be text (JavaScript).');
+  else if (new TextEncoder().encode(script).length > BOOST_LIMITS.scriptBytes) errors.push(`"script" may be at most ${BOOST_LIMITS.scriptBytes} bytes.`);
+  else if (SCRIPT_REACHES_OUT.test(script)) {
+    errors.push('A boost\'s script works on the page only: no fetch, XMLHttpRequest, WebSocket, sendBeacon, import(), eval, new Function or document.cookie.');
+  }
+  if (!hide.length && !(css ?? '').trim() && !(script ?? '')) errors.push('A boost must hide something, carry some CSS, or carry a script.');
 
   if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, boost: { id, name, description, site, hide: hide.map((selector) => selector.trim()), css: css ?? '' } };
+  return { ok: true, boost: { id, name, description, site, hide: hide.map((selector) => selector.trim()), css: css ?? '', script: script ?? '' } };
 }
 
 /** The stylesheet a boost comes down to. */
@@ -120,24 +156,59 @@ export const boostAppliesTo = (site: string, hostname: string): boolean =>
 
 const readUser = async (store: KeyValueStore): Promise<UserBoosts> => (await store.get<UserBoosts>(USER_KEY)) ?? {};
 const readOn = async (store: KeyValueStore): Promise<OnMap> => (await store.get<OnMap>(ON_KEY)) ?? {};
+const readAllowed = async (store: KeyValueStore): Promise<AllowedMap> => (await store.get<AllowedMap>(ALLOWED_KEY)) ?? {};
 
 export async function listBoosts(store: KeyValueStore): Promise<BoostSummary[]> {
   const user = await readUser(store);
   const on = await readOn(store);
+  const allowed = await readAllowed(store);
   const all = new Map<string, BoostSummary>();
   // A built-in boost stays off until switched on; one the person made is on until switched off.
-  for (const boost of BUILTIN_BOOSTS) all.set(boost.id, { ...boost, origin: 'builtin', on: on[boost.id] ?? false });
-  for (const boost of Object.values(user)) all.set(boost.id, { ...boost, origin: 'user', on: on[boost.id] ?? true });
+  for (const boost of BUILTIN_BOOSTS) all.set(boost.id, { ...boost, origin: 'builtin', on: on[boost.id] ?? false, needsAllow: false });
+  for (const stored of Object.values(user)) {
+    const boost = { ...stored, script: stored.script ?? '' }; // saved before boosts could carry a script
+    all.set(boost.id, { ...boost, origin: 'user', on: on[boost.id] ?? true, needsAllow: boost.script !== '' && allowed[boost.id] !== boost.script });
+  }
   return [...all.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** A boost is applied when it is switched on and, if it carries a script, that script was allowed. */
+const applied = (boost: BoostSummary): boolean => boost.on && !boost.needsAllow;
 
 /** Writes the stylesheets the page script applies. Called after every change. */
 export async function syncActiveBoosts(store: KeyValueStore): Promise<ActiveBoost[]> {
   const active = (await listBoosts(store))
-    .filter((boost) => boost.on)
-    .map((boost) => ({ id: boost.id, site: boost.site, css: boostCss(boost) }));
+    .filter(applied)
+    .map((boost) => ({ id: boost.id, site: boost.site, css: boostCss(boost) }))
+    .filter((boost) => boost.css !== '');
   await store.set(ACTIVE_BOOSTS_KEY, active);
   return active;
+}
+
+/**
+ * The scripts that should be running: one per applied boost that carries one.
+ * Each is wrapped so that it runs once per page, and a fault in it stays its own.
+ */
+export async function activeBoostScripts(store: KeyValueStore): Promise<BoostScript[]> {
+  return (await listBoosts(store))
+    .filter((boost) => applied(boost) && boost.script !== '')
+    .map((boost) => {
+      const mark = `__openagentBoost_${boost.id.replace(/-/g, '_')}`;
+      return {
+        id: boost.id,
+        site: boost.site,
+        code: `(() => { if (globalThis.${mark}) return; globalThis.${mark} = true; try {\n${boost.script}\n} catch (error) { console.warn('[OpenAgent boost ${boost.id}]', error); } })();`,
+      };
+    });
+}
+
+/** The person allows a boost's script as it stands now. Returns false if there is nothing to allow. */
+export async function allowBoost(store: KeyValueStore, id: string): Promise<boolean> {
+  const boost = (await listBoosts(store)).find((entry) => entry.id === id);
+  if (!boost || boost.script === '') return false;
+  await store.set(ALLOWED_KEY, { ...(await readAllowed(store)), [id]: boost.script });
+  await syncActiveBoosts(store);
+  return true;
 }
 
 export async function saveBoost(store: KeyValueStore, input: unknown): Promise<SaveBoostResult> {
@@ -153,7 +224,8 @@ export async function saveBoost(store: KeyValueStore, input: unknown): Promise<S
   // Asking for a boost means wanting it applied.
   await store.set(ON_KEY, { ...(await readOn(store)), [checked.boost.id]: true });
   await syncActiveBoosts(store);
-  return { ok: true, boost: checked.boost, replaced };
+  const needsAllow = checked.boost.script !== '' && (await readAllowed(store))[checked.boost.id] !== checked.boost.script;
+  return { ok: true, boost: checked.boost, replaced, needsAllow };
 }
 
 export async function setBoostOn(store: KeyValueStore, id: string, on: boolean): Promise<void> {
@@ -170,6 +242,9 @@ export async function removeBoost(store: KeyValueStore, id: string): Promise<boo
   const on = await readOn(store);
   delete on[id];
   await store.set(ON_KEY, on);
+  const allowed = await readAllowed(store);
+  delete allowed[id];
+  await store.set(ALLOWED_KEY, allowed);
   await syncActiveBoosts(store);
   return true;
 }
@@ -177,14 +252,20 @@ export async function removeBoost(store: KeyValueStore, id: string): Promise<boo
 export function formatBoostList(boosts: BoostSummary[]): string {
   if (!boosts.length) return 'No boosts yet.';
   return boosts
-    .map((boost) => `${JSON.stringify({ id: boost.id, name: boost.name, description: boost.description, site: boost.site, hide: boost.hide, css: boost.css })} — ${boost.origin}, ${boost.on ? 'on' : 'off'}`)
+    .map((boost) => {
+      const state = boost.needsAllow ? 'NOT RUNNING: waiting for the user to allow its script in the Apps tab' : boost.on ? 'on' : 'off';
+      return `${JSON.stringify({ id: boost.id, name: boost.name, description: boost.description, site: boost.site, hide: boost.hide, css: boost.css, script: boost.script })} — ${boost.origin}, ${state}`;
+    })
     .join('\n');
 }
 
 /** What an agent needs to know to write a boost. */
 export const BOOST_GUIDE =
-  'A boost is {"id":"youtube-no-shorts","name":"…","description":"one line","site":"youtube.com","hide":["css selector", …],"css":"extra CSS"}. ' +
-  'It is applied on every page of that site and its subdomains, each time the user visits, until they switch it off. "hide" removes elements; "css" restyles (colours, sizes, spacing, layout, fonts already on the device). ' +
-  'It cannot add behaviour and cannot load anything: url(), @import and escapes are refused. ' +
+  'A boost is {"id":"youtube-no-shorts","name":"…","description":"one line","site":"youtube.com","hide":["css selector", …],"css":"extra CSS","script":"JavaScript"}. ' +
+  'It is applied on every page of that site and its subdomains, each time the user visits, until they switch it off. "hide" removes elements; "css" restyles (colours, sizes, spacing, layout, fonts already on the device); CSS may not load anything (no url(), @import, escapes). ' +
+  'Use "script" ONLY when the user wants the site to DO something new that hiding and CSS cannot: a button, a keyboard shortcut, a counter, a limit, reordering, remembering something. Leave it out otherwise. ' +
+  'The script is plain JavaScript run once on each page of the site after it loads, It sees the page\'s DOM and may use localStorage to remember things, but it cannot call the site\'s own functions and has no extension APIs. It works on the page only: no fetch, XMLHttpRequest, WebSocket, import(), eval or cookies (refused). ' +
+  'Sites like YouTube change pages without reloading, so watch for that with a MutationObserver or a timer and make every step safe to repeat (check whether your button is already there before adding it). Give what you add an id or class starting with "oa-". ' +
+  'A boost with a script does NOT run until the user presses Allow on it in the Apps tab, and must be allowed again each time its script changes; say so to the user and wait. After a script changes, a page that already ran the old one shows the new one only when reloaded. ' +
   'Find the real selectors first: open the site in a tab and use find / query_dom; prefer stable tag names, attributes and :has() over generated class names. ' +
-  'After saving, look at the page again to confirm the change took effect, and fix the selectors if it did not.';
+  'After saving (and, for a script, after the user allowed it), look at the page again to confirm the change took effect, and fix it if it did not.';

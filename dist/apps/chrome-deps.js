@@ -1,6 +1,8 @@
 // The browser side of the broker, for an extension page. This is the only
 // file under src/apps that touches chrome.* or the network.
 import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLastRuns, resolveView, runAdapter, saveLastRun, } from '../adapters/index.js';
+import { boostAppliesTo } from './boosts.js';
+import { syncBoostScripts } from './boost-scripts.js';
 import { readingFromLastRun } from './readings.js';
 // Most sites refuse to be shown inside another page. For frames inside an
 // app's own tab, and nowhere else, those refusals are taken off, so the app
@@ -128,4 +130,45 @@ export function createChromeBrokerDeps(language, pane, tabId) {
             return pending;
         },
     };
+}
+// ------------------------------------------------------------ boost scripts
+/**
+ * Brings the browser's registered scripts in line with the boosts that are
+ * on and allowed, and starts a newly allowed one in tabs of its site that are
+ * already open. Resolves to false when the browser does not let this
+ * extension run scripts on sites yet.
+ */
+export async function applyBoostScripts() {
+    const api = typeof chrome.userScripts?.getScripts === 'function' ? chrome.userScripts : null;
+    const { available, started } = await syncBoostScripts(createChromeStore(), api);
+    if (!available || !started.length || typeof api?.execute !== 'function')
+        return available;
+    for (const tab of await chrome.tabs.query({})) {
+        if (tab.id == null || !tab.url)
+            continue;
+        let host;
+        try {
+            host = new URL(tab.url).hostname;
+        }
+        catch {
+            continue;
+        }
+        for (const script of started) {
+            if (!boostAppliesTo(script.site, host))
+                continue;
+            // A tab that cannot be scripted (still loading, an error page) picks the boost up on its next load.
+            await api.execute({ target: { tabId: tab.id }, js: [{ code: script.code }], world: 'USER_SCRIPT' }).catch(() => undefined);
+        }
+    }
+    return true;
+}
+/** Whether the browser lets this extension run boost scripts. */
+export async function boostScriptsAvailable() {
+    try {
+        await chrome.userScripts.getScripts();
+        return true;
+    }
+    catch {
+        return false;
+    }
 }

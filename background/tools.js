@@ -408,12 +408,12 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'save_boost',
     description:
-      'Create or change a boost when the user wants an EXISTING SITE to look or be arranged differently every time they visit it (remove Shorts from YouTube, hide a sidebar, change colours or sizes). Use save_app instead when they want a new page of their own. ' +
-      'To CHANGE one: list_boosts, edit, save under the SAME id. To REMIX: save under a NEW id and name. Saving switches it on at once, including in tabs already open. ' +
+      'Create or change a boost when the user wants an EXISTING SITE to look, be arranged or behave differently every time they visit it (remove Shorts from YouTube, hide a sidebar, change colours or sizes, add a button or a shortcut). Use save_app instead when they want a new page of their own. ' +
+      'To CHANGE one: list_boosts, edit, save under the SAME id. To REMIX: save under a NEW id and name. Saving switches it on at once, including in tabs already open, unless it carries a script: that waits for the user to allow it. ' +
       apps.BOOST_GUIDE,
     input_schema: {
       type: 'object',
-      properties: { boost: { type: 'object', description: 'The full boost: id, name, description, site, hide, css.' } },
+      properties: { boost: { type: 'object', description: 'The full boost: id, name, description, site, hide, css, and script only if it adds a feature.' } },
       required: ['boost'],
     },
   },
@@ -795,8 +795,16 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
     case 'save_boost': {
       const saved = await apps.saveBoost(adapters.createChromeStore(), input.boost);
       if (!saved.ok) throw new Error(`Boost refused:\n- ${saved.errors.join('\n- ')}`);
+      const what = `${saved.replaced ? 'Updated' : 'Created'} boost "${saved.boost.name}" (${saved.boost.id}) for ${saved.boost.site}.`;
+      if (saved.needsAllow) {
+        const ready = await apps.boostScriptsAvailable();
+        return {
+          text: `${what} It carries a script, so NOTHING of it is running yet: the user must press Allow on it in the Apps tab of the OpenAgent panel. Tell them that now, in one sentence, and stop; do not check the page until they say they allowed it.` +
+            (ready ? '' : ' Also tell them this browser does not let OpenAgent run scripts on sites yet: open chrome://extensions, press Details on OpenAgent, and switch on "Allow User Scripts".'),
+        };
+      }
       return {
-        text: `${saved.replaced ? 'Updated' : 'Created'} boost "${saved.boost.name}" (${saved.boost.id}) for ${saved.boost.site}. It is on now, including in open tabs of that site. Look at the page to confirm it did what was asked.`,
+        text: `${what} It is on now, including in open tabs of that site${saved.boost.script ? ' (a page that already ran its earlier script shows the new one after a reload)' : ''}. Look at the page to confirm it did what was asked.`,
       };
     }
 
@@ -806,6 +814,9 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
       if (!boost) throw new Error(`No boost named "${input.id}". Call list_boosts to see what is there.`);
       if (typeof input.on !== 'boolean') throw new Error('Say whether to switch it on (on: true) or off (on: false).');
       await apps.setBoostOn(store, boost.id, input.on);
+      if (input.on && boost.needsAllow) {
+        return { text: `"${boost.name}" is switched on, but it carries a script the user has not allowed, so nothing of it is running. Ask them to press Allow on it in the Apps tab of the OpenAgent panel.` };
+      }
       return { text: `"${boost.name}" is now ${input.on ? 'on' : 'off'} for ${boost.site}, including in open tabs of that site.` };
     }
 
