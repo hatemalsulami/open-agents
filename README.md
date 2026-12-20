@@ -43,7 +43,7 @@ Then reload the extension and pick *"Local open-source model (WebLLM + WebGPU)"*
 
 Driving a page click by click costs a model call per step. An **adapter** removes the model from the loop: it is a small JSON description of how to read one thing from one site (which page, which elements, which fields) plus a **contract** its output must meet. Running one opens a background tab in your own signed-in session, extracts, checks the contract, closes the tab, and returns clean items — zero model calls.
 
-The **Apps** tab is the home screen of the side panel. An app is a page built on top of the sites you are signed in to: it opens as its own tab, reads only the adapters it declares, and runs in a sandbox with no network of its own. One example ships built in ("My feed": YouTube, X, Instagram and TikTok in one page).
+The **Apps** tab is the home screen of the side panel. An app is a page built on top of the sites you are signed in to: it opens as its own tab, reads only the adapters it declares, and runs in a sandbox with no network of its own. One example ships built in ("My feed": YouTube, X, Instagram and TikTok in one page). A **boost** is the other kind of app: it changes a site itself whenever you visit it (hide parts, restyle), is switched on and off from the same list, and is only CSS, so it is safe to pass on.
 
 The **Feed** tab sits next to it: it lists every adapter with its health, runs them with one button, and shows the items they return. It needs no AI provider at all. A broken adapter offers a one-click hand-off to the agent with a ready-made repair task.
 

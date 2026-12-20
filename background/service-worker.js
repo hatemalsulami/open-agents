@@ -13,6 +13,8 @@ import { Session, SESSION_COLORS } from './session.js';
 import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode } from './harness.js';
+import { syncActiveBoosts } from '../dist/apps/index.js';
+import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
   scheduleRoutine, rescheduleAll, routineIdFromAlarm,
@@ -725,3 +727,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: true });
   }
 });
+
+// Boosts are applied by a page script that reads one prepared list; make sure it is there.
+syncActiveBoosts(createBoostStore()).catch(() => undefined);

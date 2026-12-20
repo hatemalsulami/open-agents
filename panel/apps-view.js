@@ -4,7 +4,16 @@
 // the request. Listing and opening are decided in dist/apps.
 
 import { BUILTIN_ADAPTERS, createChromeStore, listAdapters } from '../dist/adapters/index.js';
-import { BUILTIN_APPS, listApps, openAppTab, removeApp } from '../dist/apps/index.js';
+import {
+  BUILTIN_APPS,
+  BUILTIN_BOOSTS,
+  listApps,
+  listBoosts,
+  openAppTab,
+  removeApp,
+  removeBoost,
+  setBoostOn,
+} from '../dist/apps/index.js';
 import { t } from '../ui/i18n.js';
 
 const el = (tag, className, text) => {
@@ -15,6 +24,7 @@ const el = (tag, className, text) => {
 };
 
 const builtInIds = new Set(BUILTIN_APPS.map((app) => app.id));
+const builtInBoostIds = new Set(BUILTIN_BOOSTS.map((boost) => boost.id));
 
 export function createAppsView({ list, create, onAsk }) {
   const store = createChromeStore();
@@ -57,15 +67,50 @@ export function createAppsView({ list, create, onAsk }) {
     return card;
   }
 
+  // A boost changes a site instead of being a page, so it is switched on and
+  // off rather than opened.
+  function boostRow(boost) {
+    const card = el('article', 'app');
+    card.dataset.boost = boost.id;
+    const head = el('div', 'app-head');
+    head.append(el('h2', '', boost.name), el('span', 'tag', t('boosts.tag', boost.site)));
+
+    const actions = el('div', 'app-actions');
+    const button = (className, label, onClick) => {
+      const node = el('button', className, label);
+      node.addEventListener('click', onClick);
+      actions.append(node);
+      return node;
+    };
+    const toggle = button(boost.on ? 'button' : 'button quiet', t(boost.on ? 'boosts.on' : 'boosts.off'), async () => {
+      await setBoostOn(store, boost.id, !boost.on);
+      refresh();
+    });
+    toggle.dataset.action = 'toggle';
+    toggle.setAttribute('aria-pressed', String(boost.on));
+    button('button quiet', t('apps.customize'), () => onAsk(t('boosts.customizePrompt', boost.name, boost.id, boost.site))).dataset.action = 'customize';
+    button('button quiet', t('apps.remix'), () => onAsk(t('boosts.remixPrompt', boost.name, boost.id, boost.site))).dataset.action = 'remix';
+    if (boost.origin === 'user') {
+      button('link', t(builtInBoostIds.has(boost.id) ? 'apps.reset' : 'apps.remove'), async () => {
+        await removeBoost(store, boost.id);
+        refresh();
+      }).dataset.action = 'remove';
+    }
+
+    const does = [boost.hide.length ? t('boosts.hides', boost.hide.length) : '', boost.css.trim() ? t('boosts.restyles') : ''].filter(Boolean).join(' · ');
+    card.append(head, el('p', '', boost.description), el('p', 'reads', does), actions);
+    return card;
+  }
+
   async function refresh() {
-    const [apps, adapters] = await Promise.all([listApps(store), listAdapters(store)]);
+    const [apps, adapters, boosts] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store)]);
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
-    list.replaceChildren(...apps.map((app) => row(app, titles)));
+    list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow));
   }
 
   // An app saved by the agent shows up without the panel being reopened.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'])) refresh();
+    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'])) refresh();
   });
 
   return { refresh };

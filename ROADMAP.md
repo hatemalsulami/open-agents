@@ -77,6 +77,7 @@ fork, polishing individual sources beyond what an app needs.
 | `providers/` | Model connections. |
 | `connector/`, `src/connector/` | Lets agent apps on this computer (Claude Code, Gemini CLI) use the browser. |
 | `panel/` | The side panel: Apps, Feed, Agent, Settings. |
+| `content/` | Scripts that run in the sites: `boosts.js` applies boosts. |
 | `ui/` | Shared strings (Arabic and English) and icons. |
 | `sidepanel/` | The classic panel. Frozen: no new work. |
 
@@ -102,7 +103,8 @@ Asked for next by the author, in this order:
 1. **A deeper view inside an app.** Built: an app can ask for the real page of an item (the video playing, the post with its replies) to be shown in a pane beside it, in the same tab, with the person signed in. The app cannot read the pane. It works for any site, because inside an app's tab the site's refusal to be framed is taken off. *Proven* with a stand-in page that refuses framing; *not proven* on the real sites, where a site may still resist being framed or not see the person as signed in.
 2. **TikTok and Instagram in the main feed, so one page covers the social sites.** Both are now built-in sources (`instagram.feed`, `tiktok.following`) and "My feed" reads all four. They were written without seeing the live pages and are NOT proven: expect one or both to need their selectors corrected after the first live run. A source that fails says so in the app and does not stop the others.
 
-3. **Apps that change a site itself** (remove Shorts from YouTube, restyle it, add something to it), like Arc's Boosts but able to add behaviour. Not built. A per-site style and hide feature already exists (`customize_page`, `content/customizer.js`) but it is not an app: it has no name, cannot be listed, remixed or shared. The plan is a second kind of app, a *boost*, that lives in the same Apps list. Styling and hiding are safe to share; added behaviour runs inside the real site as the person and cannot be sandboxed, which has to be said plainly when one is installed.
+3. **Apps that change a site itself** (remove Shorts from YouTube, restyle it), like Arc's Boosts. First version built: a *boost* is a second kind of app in the same Apps list, with a name, a site, things to hide and CSS. It is created, changed and remixed by asking (`save_boost`, `list_boosts`), switched on and off from the list, and applies at once to open tabs and on every later visit. One ships built in, "YouTube without Shorts", switched off. A boost is only CSS, and CSS that could load anything is refused, so a boost is safe to pass on. *Proven* in Chromium on a stand-in site; *not proven* on a real site, and the built-in one's selectors have not been checked against YouTube. *Not built:* a boost that adds behaviour to a site. That runs inside the real site as the person and cannot be sandboxed, so it needs its own decision.
+4. **One item on its own.** Built: a source can say how one of its items is shown alone (the site's own player or post card), and the app's tab shows that as a centred pop-up instead of the whole page. The four built-in sources each have such a rule. *Not proven* on the real players.
 
 Building step 1 turned up two faults in reading sources, both fixed: two sources read at the same moment could overwrite each other's saved result, and about one such read in twenty failed because the tab was sent to the site before its first blank page had finished.
 

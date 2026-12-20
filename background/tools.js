@@ -401,6 +401,23 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'list_boosts',
+    description: 'List the user\'s boosts in full: changes applied to a site whenever they visit it (hide parts, restyle). Call this before changing or remixing one.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'save_boost',
+    description:
+      'Create or change a boost when the user wants an EXISTING SITE to look or be arranged differently every time they visit it (remove Shorts from YouTube, hide a sidebar, change colours or sizes). Use save_app instead when they want a new page of their own. ' +
+      'To CHANGE one: list_boosts, edit, save under the SAME id. To REMIX: save under a NEW id and name. Saving switches it on at once, including in tabs already open. ' +
+      apps.BOOST_GUIDE,
+    input_schema: {
+      type: 'object',
+      properties: { boost: { type: 'object', description: 'The full boost: id, name, description, site, hide, css.' } },
+      required: ['boost'],
+    },
+  },
+  {
     name: 'open_app',
     description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
     input_schema: {
@@ -757,6 +774,17 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
           `${saved.replaced ? 'Updated' : 'Created'} app "${saved.app.name}" (${saved.app.id}) v${saved.app.version} and opened it in its own tab. ` +
           ((await apps.isApproved(store, saved.app)) ? '' : 'The user has to press Allow in that tab before it runs. ') +
           (unknown.length ? `WARNING: no adapter named ${unknown.join(', ')} is installed, so the app will show nothing for it. Build it with save_adapter or fix the id.` : ''),
+      };
+    }
+
+    case 'list_boosts':
+      return { text: apps.formatBoostList(await apps.listBoosts(adapters.createChromeStore())) };
+
+    case 'save_boost': {
+      const saved = await apps.saveBoost(adapters.createChromeStore(), input.boost);
+      if (!saved.ok) throw new Error(`Boost refused:\n- ${saved.errors.join('\n- ')}`);
+      return {
+        text: `${saved.replaced ? 'Updated' : 'Created'} boost "${saved.boost.name}" (${saved.boost.id}) for ${saved.boost.site}. It is on now, including in open tabs of that site. Look at the page to confirm it did what was asked.`,
       };
     }
 
