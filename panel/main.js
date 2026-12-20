@@ -24,6 +24,7 @@ function showView(name) {
   if (name === 'settings') {
     setupForm.load();
     renderConnector();
+    agent.log.refresh();
   }
 }
 
@@ -126,6 +127,11 @@ chrome.storage.onChanged.addListener((changes) => {
 // --------------------------------------------------------------- settings
 
 $('open-options').addEventListener('click', () => chrome.runtime.openOptionsPage());
+// The build log: what the agent was asked and did, kept for improving it.
+agent.log.onCount((runs) => { $('log-count').textContent = t('log.count', runs); });
+$('log-export').addEventListener('click', () => agent.log.export());
+$('log-clear').addEventListener('click', () => agent.log.clear());
+
 $('open-classic').addEventListener('click', () => {
   chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel/panel.html') });
 });

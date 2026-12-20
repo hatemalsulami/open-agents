@@ -97,12 +97,16 @@ test('claude events: text, tool call and result, conversation id, error', async 
   assert.equal(finished[0].name, 'open_tab');
   assert.equal(finished[0].summary, 'Opened tab.');
 
-  assert.deepEqual(map({ type: 'result', subtype: 'success', is_error: false, session_id: 'abc', result: 'done' }), [
-    { kind: 'conversation', id: 'abc' },
-  ]);
+  assert.deepEqual(
+    map({ type: 'result', subtype: 'success', is_error: false, session_id: 'abc', result: 'done', num_turns: 3, total_cost_usd: 0.0123,
+      usage: { input_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 900, output_tokens: 40 } }),
+    [
+      { kind: 'usage', usage: { input: 15, output: 40, cached: 900, costUsd: 0.0123, turns: 3 } },
+      { kind: 'conversation', id: 'abc' },
+    ],
+  );
   const failed = map({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' });
-  assert.equal(failed[0].kind, 'error');
-  assert.equal(failed[0].needsSetup, true);
+  assert.equal(failed.find((event) => event.kind === 'error')?.needsSetup, true);
   assert.deepEqual(map('garbage'), []);
 });
 

@@ -63,6 +63,8 @@ export function createAgentView({ onOpenSettings }) {
     port.postMessage({ type: 'hello' });
   }
 
+  let logListener = null;
+
   function post(message) {
     if (!port) connect();
     port.postMessage(message);
@@ -106,6 +108,20 @@ export function createAgentView({ onOpenSettings }) {
           usageBySession.set(msg.sessionId, msg.event.usage);
           renderStatus();
         }
+        break;
+      }
+      case 'log_info':
+        logListener?.(msg.runs);
+        break;
+      case 'log_data': {
+        // The build log as one file, for whoever improves the extension.
+        const blob = new Blob([JSON.stringify(msg.payload, null, 2)], { type: 'application/json' });
+        const link = Object.assign(document.createElement('a'), {
+          href: URL.createObjectURL(blob),
+          download: `openagent-build-log-${new Date().toISOString().slice(0, 10)}.json`,
+        });
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
         break;
       }
       case 'session_lost': {
@@ -259,6 +275,10 @@ export function createAgentView({ onOpenSettings }) {
         node = el('div', 'turn note', event.text);
         break;
 
+      case 'run_logged':
+        node = renderVerdict(event);
+        break;
+
       case 'error': {
         node = el('div', 'turn error', event.text);
         if (event.needsSetup) {
@@ -306,6 +326,42 @@ export function createAgentView({ onOpenSettings }) {
 
     if (node) ui.transcript.appendChild(node);
     if (follow) scrollToEnd();
+  }
+
+  /**
+   * Under a finished run: how long it took, and a place to say whether it was
+   * good and why. The verdict goes into the build log, next to what the agent did.
+   */
+  function renderVerdict(event) {
+    const row = el('div', 'turn verdict');
+    const seconds = Math.max(1, Math.round((event.durationMs || 0) / 1000));
+    row.append(el('span', 'verdict-time', t('log.took', seconds)));
+    const note = Object.assign(document.createElement('input'), { type: 'text', className: 'verdict-note', placeholder: t('log.notePlaceholder'), hidden: true });
+    let rating = '';
+    const saved = el('span', 'verdict-saved', t('log.saved'));
+    saved.hidden = true;
+    const send = () => {
+      post({ type: 'log_note', runId: event.runId, rating, note: note.value });
+      saved.hidden = false;
+    };
+    const buttons = ['good', 'bad'].map((value) => {
+      const button = el('button', 'verdict-button', t(value === 'good' ? 'log.good' : 'log.bad'));
+      button.type = 'button';
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', () => {
+        rating = rating === value ? '' : value;
+        for (const other of buttons) other.setAttribute('aria-pressed', String(other === button && rating !== ''));
+        note.hidden = false;
+        send();
+        if (rating) note.focus();
+      });
+      return button;
+    });
+    note.addEventListener('input', () => { saved.hidden = true; });
+    note.addEventListener('change', send);
+    note.addEventListener('keydown', (keyEvent) => { if (keyEvent.key === 'Enter') { send(); note.blur(); } });
+    row.append(...buttons, saved, note);
+    return row;
   }
 
   function renderPlan(steps) {
@@ -512,5 +568,12 @@ export function createAgentView({ onOpenSettings }) {
       ui.input.setSelectionRange(text.length, text.length);
     },
     reportError: (message, stack) => post({ type: 'panel_error', message, stack }),
+    /** The build log: how many runs it holds, as a file, or emptied. */
+    log: {
+      onCount(listener) { logListener = listener; },
+      refresh: () => post({ type: 'log_get' }),
+      export: () => post({ type: 'log_export' }),
+      clear: () => post({ type: 'log_clear' }),
+    },
   };
 }

@@ -15,6 +15,7 @@ import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode, warmClaudeCode } from './harness.js';
 import { BOOST_KEYS, applyBoostScripts, syncActiveBoosts } from '../dist/apps/index.js';
 import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
+import { addRun, annotateRun, clearRuns, eventsToKeep, exportLog, listRuns, summarizeRun } from '../dist/log/index.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
   scheduleRoutine, rescheduleAll, routineIdFromAlarm,
@@ -58,12 +59,53 @@ function broadcastSessions() {
 function emitTo(session, event) {
   const entry = session.addEvent(event);
   send({ type: 'event', sessionId: session.id, event: entry });
+  if (event.kind !== 'assistant_delta') saveSessionsSoon();
 }
 
 function setStatus(session, status) {
   session.status = status;
   broadcastSessions();
+  saveSessionsSoon();
 }
+
+// ------------------------------------------------- conversations that last
+
+// Conversations live in this worker's memory, which is wiped whenever the
+// extension is reloaded or updated, or Chrome puts the worker to sleep. They
+// are written to the extension's storage as they change and read back at
+// start, so a restart costs nothing but whatever was running at the time.
+const SESSIONS_KEY = 'sessions.saved';
+const SESSIONS_MAX = 20;
+const logStore = createBoostStore();
+let saveTimer = null;
+
+function saveSessionsSoon() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    const stored = [...sessions.values()].slice(-SESSIONS_MAX).map((session) => session.toStored(eventsToKeep));
+    chrome.storage.local.set({ [SESSIONS_KEY]: stored }).catch((error) => record('save-sessions-error', { message: error?.message }));
+  }, 800);
+}
+
+const sessionsRestored = (async () => {
+  const { [SESSIONS_KEY]: stored, config } = await chrome.storage.local.get([SESSIONS_KEY, 'config']);
+  if (!Array.isArray(stored)) return;
+  const arabic = (config?.resolvedLanguage || config?.language) === 'ar';
+  for (const entry of stored) {
+    if (!entry?.id || sessions.has(entry.id)) continue;
+    const session = Session.fromStored(entry, sessionsCreated++);
+    if (session.wasInterrupted) {
+      session.addEvent({
+        kind: 'system',
+        text: arabic
+          ? 'الإضافة أعادت التشغيل وهذا الوكيل كان يشتغل، فتوقف. أرسل رسالة عشان يكمل.'
+          : 'The extension restarted while this agent was working, so it stopped. Send a message to continue.',
+      });
+    }
+    sessions.set(session.id, session);
+  }
+})().catch((error) => record('restore-sessions-error', { message: error?.message }));
 
 // ------------------------------------------- approval for connector calls
 
@@ -151,6 +193,13 @@ async function runHarnessTask(session, text, userTabId, { voice = false } = {}) 
     resume: session.harnessConversation,
     context: session.connectorContext,
     onEvent: (event) => {
+      if (event.kind === 'usage') {
+        session.usage = {
+          input: session.usage.input + event.usage.input + event.usage.cached,
+          output: session.usage.output + event.usage.output,
+          calls: session.usage.calls + (event.usage.turns || 1),
+        };
+      }
       trackActivity(session, event);
       emitTo(session, event);
     },
@@ -171,6 +220,7 @@ function createSession(title) {
   const session = new Session({ title, colorIndex: sessionsCreated++ });
   sessions.set(session.id, session);
   broadcastSessions();
+  saveSessionsSoon();
   return session;
 }
 
@@ -198,7 +248,37 @@ async function addTabToGroup(session, tabId) {
 
 // -------------------------------------------------------------------- runner
 
-async function runTask(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false } = {}) {
+/**
+ * Runs one request and writes its record in the build log: what was asked,
+ * what the agent did, how long each step took and how it ended.
+ */
+async function runTask(session, text, options = {}) {
+  if (session.run) return runTaskUnlogged(session, text, options);
+  const from = session.events.length;
+  const startedAt = Date.now();
+  try {
+    return await runTaskUnlogged(session, text, options);
+  } finally {
+    try {
+      const config = await loadConfig();
+      const run = summarizeRun(session.events.slice(from), {
+        id: `r${startedAt.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        sessionId: session.id,
+        provider: config.provider || '',
+        voice: options.voice === true,
+        startedAt,
+        endedAt: Date.now(),
+      });
+      await addRun(logStore, run);
+      // The panel offers a verdict and a note on the run it has just seen.
+      emitTo(session, { kind: 'run_logged', runId: run.id, durationMs: run.durationMs });
+    } catch (error) {
+      record('build-log-error', { message: error?.message });
+    }
+  }
+}
+
+async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -488,6 +568,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
     switch (msg.type) {
       case 'hello': {
+        await sessionsRestored;
         if (sessions.size === 0) createSession('New agent');
         broadcastSessions();
         send({ type: 'routines', routines: await getRoutines() });
@@ -517,6 +598,7 @@ chrome.runtime.onConnect.addListener((port) => {
         sessions.delete(session.id);
         if (sessions.size === 0) createSession('New agent');
         broadcastSessions();
+        saveSessionsSoon();
         break;
       }
 
@@ -525,6 +607,7 @@ chrome.runtime.onConnect.addListener((port) => {
         session.title = (msg.title || '').trim() || session.title;
         session.autoTitled = true;
         broadcastSessions();
+        saveSessionsSoon();
         break;
       }
 
@@ -563,6 +646,26 @@ chrome.runtime.onConnect.addListener((port) => {
         session.approvalResolver = null;
         break;
       }
+
+      case 'log_get':
+        send({ type: 'log_info', runs: (await listRuns(logStore)).length });
+        break;
+
+      case 'log_export':
+        send({
+          type: 'log_data',
+          payload: await exportLog(logStore, { extensionVersion: chrome.runtime.getManifest().version, provider: (await loadConfig()).provider || '' }),
+        });
+        break;
+
+      case 'log_clear':
+        await clearRuns(logStore);
+        send({ type: 'log_info', runs: 0 });
+        break;
+
+      case 'log_note':
+        await annotateRun(logStore, String(msg.runId || ''), { rating: msg.rating, note: msg.note });
+        break;
 
       case 'export': {
         if (session) send({ type: 'export_data', payload: session.exportPayload() });
