@@ -353,9 +353,32 @@ export function createAgentView({ onOpenSettings }) {
     ui.input.style.height = `${Math.min(ui.input.scrollHeight, 130)}px`;
   }
 
+  // A request handed over half-written (Customize, Remix, Create): it is sent
+  // only once the person has said what they want.
+  let unfinished = null;
+  let hint = null;
+  function showHint(show) {
+    if (!hint && show) {
+      hint = document.createElement('p');
+      hint.className = 'composer-hint';
+      hint.setAttribute('role', 'status');
+      ui.input.closest('.composer-wrap')?.append(hint);
+    }
+    if (!hint) return;
+    hint.textContent = show ? t('agent.finishSentence') : '';
+    hint.hidden = !show;
+    ui.input.classList.toggle('needs-more', show);
+  }
+  ui.input.addEventListener('input', () => showHint(false));
+
   async function send() {
     const text = ui.input.value.trim();
     if (!text || !activeId || starting) return;
+    if (unfinished && text === unfinished) {
+      showHint(true);
+      ui.input.focus();
+      return;
+    }
     const session = activeSession();
     if (session?.status === 'running' || session?.status === 'waiting') return;
 
@@ -372,6 +395,7 @@ export function createAgentView({ onOpenSettings }) {
         restrictOrigins: mentions.getRestrictOrigins(),
       });
       ui.input.value = '';
+      unfinished = null;
       autosize();
       mentions.clear();
     } finally {
@@ -421,11 +445,17 @@ export function createAgentView({ onOpenSettings }) {
       refreshModel();
       if (!(snapshots.get(activeId) || []).length) renderTranscript();
     },
-    /** Puts a ready-made instruction in the composer for the user to send. */
-    compose(text) {
+    /**
+     * Puts a ready-made instruction in the composer for the user to send.
+     * With `unfinished`, it is the start of a sentence the person must finish.
+     */
+    compose(text, { unfinished: needsMore = false } = {}) {
       ui.input.value = text;
+      unfinished = needsMore ? text.trim() : null;
+      showHint(false);
       autosize();
       ui.input.focus();
+      ui.input.setSelectionRange(text.length, text.length);
     },
     reportError: (message, stack) => post({ type: 'panel_error', message, stack }),
   };

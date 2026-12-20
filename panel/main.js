@@ -46,7 +46,7 @@ const apps = createAppsView({
   // composer so the person finishes the sentence and sends it.
   onAsk: (prompt) => {
     showView('agent');
-    agent.compose(prompt);
+    agent.compose(prompt, { unfinished: true });
   },
 });
 

@@ -167,35 +167,40 @@ function checkClaude() {
   });
 }
 
-function startRun({ prompt, resume }) {
-  const run = { id: `${BOOT}-${nextRun++}`, events: [], done: false, waiters: [], child: null };
-  runs.set(run.id, run);
-  const push = (event) => {
-    run.events.push(event);
-    for (const wake of run.waiters.splice(0)) wake();
-  };
-  const finish = () => {
-    run.done = true;
-    fs.rmSync(configFile, { force: true });
-    for (const wake of run.waiters.splice(0)) wake();
-    setTimeout(() => runs.delete(run.id), 10 * 60 * 1000).unref();
-  };
+// One Claude Code process per conversation, kept open between messages. It
+// connects to the browser tools once, when it starts, and every later message
+// goes to the same process. Starting a new process for each message does not
+// work: a resumed Claude Code can begin its turn before its tools have
+// connected, and then tells the user the browser is disconnected.
+const agents = new Map(); // by the name given to the agent's tool server
+const IDLE_MS = 10 * 60 * 1000;
+const TOOLS_WAIT_MS = 10000;
+
+/** The run a tool server's messages belong to right now. */
+const currentRunOf = (name) => agents.get(name)?.run?.id;
+
+function startAgent(name, resume) {
+  const agent = { name, child: null, run: null, conversation: resume ? String(resume) : null, idle: null, closed: false, stray: '' };
+  let toolsListed;
+  agent.tools = new Promise((resolve) => { toolsListed = resolve; });
+  agent.toolsListed = () => toolsListed(true);
 
   // Claude Code gets the browser tools and nothing else: no shell, no files.
   const workdir = path.join(STATE_DIR, 'workspace');
   fs.mkdirSync(workdir, { recursive: true });
-  // Each run gets its own tool server, told which run it serves, so that two
-  // agents working at once are kept apart in the browser.
-  const configFile = path.join(STATE_DIR, `claude-tools-${run.id}.json`);
+  // Each agent gets its own tool server, told which agent it serves, so that
+  // two working at once are kept apart in the browser.
+  const configFile = path.join(STATE_DIR, `claude-tools-${name}.json`);
   fs.writeFileSync(
     configFile,
     JSON.stringify({
-      mcpServers: { openagent: { command: process.execPath, args: [SELF], env: { OPENAGENT_PORT: String(PORT), OPENAGENT_RUN: run.id } } },
+      mcpServers: { openagent: { command: process.execPath, args: [SELF], env: { OPENAGENT_PORT: String(PORT), OPENAGENT_RUN: name } } },
     }),
     { mode: 0o600 }
   );
   const args = [
     '-p',
+    '--input-format', 'stream-json',
     '--output-format', 'stream-json',
     '--verbose',
     '--mcp-config', configFile,
@@ -205,39 +210,72 @@ function startRun({ prompt, resume }) {
     ...(resume ? ['--resume', String(resume)] : []),
   ];
 
+  const push = (event) => {
+    const run = agent.run;
+    if (!run) return;
+    run.events.push(event);
+    for (const wake of run.waiters.splice(0)) wake();
+  };
+  const finishRun = () => {
+    const run = agent.run;
+    if (!run) return;
+    agent.run = null;
+    run.done = true;
+    for (const wake of run.waiters.splice(0)) wake();
+    setTimeout(() => runs.delete(run.id), 10 * 60 * 1000).unref();
+    if (!agent.closed) {
+      agent.idle = setTimeout(() => agent.child?.stdin.end(), IDLE_MS);
+      agent.idle.unref();
+    }
+  };
+  const close = () => {
+    agent.closed = true;
+    clearTimeout(agent.idle);
+    agents.delete(name);
+    fs.rmSync(configFile, { force: true });
+    finishRun();
+  };
+  agent.push = push;
+
   const map = createClaudeMapper();
-  let stray = '';
   let child;
   try {
-    // The prompt goes in on standard input, so nothing a user types can be
-    // mistaken for a command-line option.
     child = spawn(CLAUDE, args, { cwd: workdir, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.on('error', () => {});
-    child.stdin.end(String(prompt));
   } catch (error) {
-    push({ kind: 'error', text: `Could not start Claude Code: ${error.message}`, needsSetup: true });
-    finish();
-    return run;
+    agent.failure = { kind: 'error', text: `Could not start Claude Code: ${error.message}`, needsSetup: true };
+    agent.closed = true;
+    fs.rmSync(configFile, { force: true });
+    return agent;
   }
-  run.child = child;
+  agent.child = child;
+  agents.set(name, agent);
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (!line.trim()) return;
+    let parsed;
     try {
-      const parsed = JSON.parse(line);
-      // What Claude Code itself reports it was started with. It is meant to
-      // have the browser tools and nothing else, so anything more is named.
-      if (parsed?.type === 'system' && parsed.subtype === 'init' && Array.isArray(parsed.tools)) {
-        const extra = parsed.tools.filter((name) => !String(name).startsWith('mcp__openagent__'));
-        log(`Run ${run.id}: Claude Code started with ${parsed.tools.length - extra.length} browser tools` +
-          (extra.length ? ` AND ${extra.length} of its own: ${extra.join(', ')}` : ' and none of its own.'));
-      }
-      for (const event of map(parsed)) push(event);
+      parsed = JSON.parse(line);
     } catch {
-      stray += `${line}\n`; // not JSON: usually a plain-text complaint
+      agent.stray += `${line}\n`; // not JSON: usually a plain-text complaint
+      return;
     }
+    // What Claude Code itself reports it has. It is meant to have the browser
+    // tools and nothing else, so anything more is named, and so is having none.
+    if (parsed?.type === 'system' && parsed.subtype === 'init' && Array.isArray(parsed.tools)) {
+      const extra = parsed.tools.filter((tool) => !String(tool).startsWith('mcp__openagent__'));
+      const mine = parsed.tools.length - extra.length;
+      log(`Run ${agent.run?.id ?? name}: Claude Code started with ${mine} browser tools` +
+        (extra.length ? ` AND ${extra.length} of its own: ${extra.join(', ')}` : ' and none of its own.'));
+      if (mine === 0) log(`Run ${agent.run?.id ?? name}: its browser tools did not connect, so it cannot use the browser in this message.`);
+    }
+    for (const event of map(parsed)) {
+      if (event.kind === 'conversation') agent.conversation = event.id;
+      push(event);
+    }
+    if (parsed?.type === 'result') finishRun(); // the message is answered; the process waits for the next
   });
-  child.stderr.on('data', (chunk) => { stray += chunk; });
+  child.stderr.on('data', (chunk) => { agent.stray = (agent.stray + chunk).slice(-4000); });
   child.on('error', (error) => {
     push({
       kind: 'error',
@@ -246,16 +284,51 @@ function startRun({ prompt, resume }) {
         : `Could not start Claude Code: ${error.message}`,
       needsSetup: true,
     });
-    finish();
+    close();
   });
   child.on('close', (code) => {
-    const failed = run.events.some((event) => event.kind === 'error');
-    if (code !== 0 && !failed && !run.stopped) {
-      const text = stray.trim().slice(-600) || `Claude Code exited with code ${code}.`;
+    const run = agent.run;
+    if (run && code !== 0 && !run.stopped && !run.events.some((event) => event.kind === 'error')) {
+      const text = agent.stray.trim().slice(-600) || `Claude Code exited with code ${code}.`;
       push({ kind: 'error', text, needsSetup: /log ?in|logged in|authenticat/i.test(text) });
     }
-    finish();
+    close();
   });
+  return agent;
+}
+
+function startRun({ prompt, resume }) {
+  const run = { id: `${BOOT}-${nextRun++}`, events: [], done: false, waiters: [], child: null };
+  runs.set(run.id, run);
+
+  // The conversation's own process, if it is still open and not busy.
+  let agent = resume ? [...agents.values()].find((a) => a.conversation === String(resume) && !a.run && !a.closed) : undefined;
+  const fresh = !agent;
+  if (!agent) agent = startAgent(run.id, resume);
+  if (agent.failure) {
+    run.events.push(agent.failure);
+    run.done = true;
+    return run;
+  }
+  clearTimeout(agent.idle);
+  agent.run = run;
+  run.child = agent.child;
+
+  // The message goes in on standard input, as data, so nothing a user types
+  // can be mistaken for a command-line option. A process that has just been
+  // started is given the message only once it has its tools.
+  const send = () => {
+    if (agent.run !== run) return; // stopped, or the process ended, while waiting
+    agent.child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: String(prompt) } })}\n`);
+  };
+  if (!fresh) send();
+  else {
+    const giveUp = new Promise((resolve) => setTimeout(() => resolve(false), TOOLS_WAIT_MS).unref());
+    Promise.race([agent.tools, giveUp]).then((listed) => {
+      if (!listed) log(`Run ${run.id}: Claude Code had not asked for its browser tools after ${TOOLS_WAIT_MS / 1000} s; sending the message anyway.`);
+      setTimeout(send, listed ? 150 : 0);
+    });
+  }
   return run;
 }
 
@@ -285,9 +358,15 @@ const server = http.createServer(async (request, response) => {
     // A tool server started by an agent app, passing its messages through.
     if (request.url === '/mcp') {
       if (!fromLocalProgram(request)) return json(403, { error: 'forbidden' });
+      // A tool server belongs to one agent; its calls are for whichever
+      // message that agent is answering now.
       const named = String(request.headers['x-openagent-run'] || '');
-      const handle = runs.has(named) ? handlerFor(named) : handleLocally;
-      return json(200, { reply: await handle(await readJson(request)) });
+      const agent = agents.get(named);
+      const handle = agent ? handlerFor(currentRunOf(named) ?? named) : handleLocally;
+      const message = await readJson(request);
+      const reply = await handle(message);
+      if (agent && message?.method === 'tools/list') agent.toolsListed();
+      return json(200, { reply });
     }
 
     if (!fromExtension(request)) return json(403, { error: 'forbidden' });
@@ -386,6 +465,7 @@ if (SERVE) {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     fs.writeFileSync(STATE_FILE, JSON.stringify({ port: PORT, token, pid: process.pid }), { mode: 0o600 });
     const cleanUp = () => {
+      for (const agent of agents.values()) agent.child?.kill();
       try {
         fs.unlinkSync(STATE_FILE);
       } catch {

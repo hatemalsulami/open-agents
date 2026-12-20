@@ -418,6 +418,18 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'set_boost',
+    description: 'Switch one of the user\'s boosts on or off, by id from list_boosts, without changing it. Use this when a boost already does what the user asks but is off (list_boosts says "on" or "off" for each). It takes effect at once, including in tabs already open.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Boost id from list_boosts, e.g. "youtube-no-shorts".' },
+        on: { type: 'boolean', description: 'true to switch it on, false to switch it off.' },
+      },
+      required: ['id', 'on'],
+    },
+  },
+  {
     name: 'open_app',
     description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
     input_schema: {
@@ -786,6 +798,15 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
       return {
         text: `${saved.replaced ? 'Updated' : 'Created'} boost "${saved.boost.name}" (${saved.boost.id}) for ${saved.boost.site}. It is on now, including in open tabs of that site. Look at the page to confirm it did what was asked.`,
       };
+    }
+
+    case 'set_boost': {
+      const store = adapters.createChromeStore();
+      const boost = (await apps.listBoosts(store)).find((entry) => entry.id === String(input.id || ''));
+      if (!boost) throw new Error(`No boost named "${input.id}". Call list_boosts to see what is there.`);
+      if (typeof input.on !== 'boolean') throw new Error('Say whether to switch it on (on: true) or off (on: false).');
+      await apps.setBoostOn(store, boost.id, input.on);
+      return { text: `"${boost.name}" is now ${input.on ? 'on' : 'off'} for ${boost.site}, including in open tabs of that site.` };
     }
 
     case 'open_app': {
