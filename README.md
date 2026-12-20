@@ -141,6 +141,9 @@ After the agent has done something on a site (added a product, filed a form, ope
 ### Your apps, as a home page
 Everything you have built is a card with a picture: pages, boosts and recordings. Open it as a full tab (Alt+Shift+H, or the grid button in the panel), type what you want to build, and the side panel opens and builds it; the new app appears among the cards.
 
+### Changing a site by asking
+Ask in plain words ("turn the top nav into a side bar on the right"). The agent reads the part of the site involved (`inspect_element`), tries its change in your open tab as often as it needs (`try_boost`: nothing is saved and you are asked for nothing), and saves once it holds. A trial reports its own faults: a script error, an old part left showing, items that go nowhere, content covered. You press Allow once, on the saved result, if it carries a script.
+
 ### Boosts you can set by hand
 A boost changes a site every time you visit it. Besides asking the agent, each boost has a Settings page: untick or remove what it hides, add your own, edit its CSS and script, switch it on or off, and save it as a file. Add someone else's from a file in the Apps tab; it arrives switched off.
 

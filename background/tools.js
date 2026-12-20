@@ -416,6 +416,36 @@ export const TOOL_DEFINITIONS = [
     input_schema: { type: 'object', properties: {} },
   },
   {
+    name: 'inspect_element',
+    description:
+      'What an element really is: its tag, classes and attributes, where it sits, its computed colours, font, layout and spacing, what is inside it (with links and each child\'s colours), the site\'s colour tokens, and its HTML. Call it before writing CSS or a script for a site, so that selectors, colours and structure are read, not guessed. Give a CSS selector (or a ref from read_page); "depth" (0-4) is how far inside to list, "html" how many characters of HTML to return.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        selector: { type: 'string', description: 'CSS selector of the element, e.g. "header", "header nav", "header img".' },
+        ref: { type: 'string', description: 'A ref from read_page or find, instead of a selector.' },
+        index: { type: 'number', description: 'Which match, when the selector matches several (0 is the first).' },
+        depth: { type: 'number', description: 'How many levels inside to list (default 2).' },
+        html: { type: 'number', description: 'Characters of HTML to return (default 1200, at most 4000).' },
+      },
+    },
+  },
+  {
+    name: 'try_boost',
+    description:
+      'Try a change to the site in the open tab WITHOUT saving it and without asking the user for anything: the tab is loaded afresh, the css, hide list and script are applied to it, and you get back any script error and a screenshot. Use it again and again until the screenshot is right, then call save_boost once with the same css and script. Nothing tried here stays: it is gone when the tab reloads. Same rules for css and script as save_boost. If a saved boost for this site is on, name it in "instead_of" so it is switched off while you work.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        css: { type: 'string', description: 'CSS to apply.' },
+        hide: { type: 'array', items: { type: 'string' }, description: 'Selectors to hide.' },
+        script: { type: 'string', description: 'JavaScript to run, as in a boost (openagent.onRoute and openagent.whenReady are available).' },
+        instead_of: { type: 'string', description: 'Id of a saved boost to switch off while trying.' },
+        wait_ms: { type: 'number', description: 'How long to let the page and script settle before the screenshot (default 1500, at most 6000).' },
+      },
+    },
+  },
+  {
     name: 'save_boost',
     description:
       'Create or change a boost when the user wants an EXISTING SITE to look, be arranged or behave differently every time they visit it (remove Shorts from YouTube, hide a sidebar, change colours or sizes, add a button or a shortcut). Use save_app instead when they want a new page of their own. ' +
@@ -1330,6 +1360,111 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
 
     case 'list_boosts':
       return { text: apps.formatBoostList(await apps.listBoosts(adapters.createChromeStore())) };
+
+    case 'inspect_element':
+      return { text: await callPageTool(ctx.tabId, 'inspect_element', input) };
+
+    case 'try_boost': {
+      const tab = await getTab(ctx.tabId);
+      let host;
+      try { host = new URL(tab.url).hostname; } catch { host = ''; }
+      if (!/^https?:/.test(tab.url || '') || !host) throw new Error('Open the site in the tab first: try_boost works on the page the tab is showing.');
+      // Checked by the same rules as a saved boost, so what works here will save.
+      const checked = apps.validateBoost({ id: 'oa-try', name: 'try', description: 'try', site: host.replace(/^www\./, ''), hide: input.hide ?? [], css: String(input.css ?? ''), script: String(input.script ?? '') });
+      if (!checked.ok) throw new Error(`Not tried:\n- ${checked.errors.join('\n- ')}`);
+      const notes = [];
+      if (input.instead_of) {
+        const store = adapters.createChromeStore();
+        const saved = (await apps.listBoosts(store)).find((entry) => entry.id === String(input.instead_of));
+        if (saved?.on) {
+          await apps.setBoostOn(store, saved.id, false);
+          notes.push(`The saved boost "${saved.name}" is switched off while you work; save_boost under its id switches it on again.`);
+        }
+      }
+      // The script is run the way a saved boost's is: registered for the site and
+      // started by the browser as the page loads. A script that only works when
+      // started late would pass a looser trial and then fail for real.
+      let scriptNote = '';
+      const tryId = 'oa-try';
+      const scripts = typeof chrome.userScripts?.register === 'function' ? chrome.userScripts : null;
+      const clearTry = async () => { try { await scripts?.unregister({ ids: [tryId] }); } catch { /* not there */ } };
+      if (checked.boost.script) {
+        if (!scripts) {
+          scriptNote = 'This browser does not let OpenAgent run scripts on sites yet, so only the css was tried. Ask the user to open chrome://extensions, press Details on OpenAgent and switch on "Allow User Scripts"; then try again.';
+        } else {
+          try {
+            await clearTry();
+            await scripts.register([{ id: tryId, matches: [`*://${host}/*`], js: [{ code: apps.wrapBoostScript(`try-${Date.now()}`, checked.boost.script) }], runAt: 'document_idle', world: 'USER_SCRIPT' }]);
+          } catch (error) {
+            scriptNote = `The script could not be started (${error.message}), so only the css was tried. If it says user scripts are not allowed, ask the user to open chrome://extensions, press Details on OpenAgent and switch on "Allow User Scripts".`;
+          }
+        }
+      }
+      try {
+        await chrome.tabs.reload(ctx.tabId);
+        for (let i = 0; i < 60; i++) {
+          await sleep(250);
+          if (i > 1 && (await chrome.tabs.get(ctx.tabId)).status === 'complete') break;
+        }
+        const css = apps.boostCss(checked.boost);
+        if (css.trim()) await chrome.scripting.insertCSS({ target: { tabId: ctx.tabId }, css });
+      } finally {
+        await clearTry();
+      }
+      await sleep(Math.min(Math.max(Number(input.wait_ms) || 1500, 300), 6000));
+      const [probe] = await chrome.scripting.executeScript({
+        target: { tabId: ctx.tabId },
+        func: () => {
+          const mine = (node) => !!node.closest?.('[id^="oa-"], [class^="oa-"], [class*=" oa-"]');
+          const shown = (node) => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden'; };
+          const label = (node) => (node.textContent || '').replace(/\s+/g, ' ').trim();
+          const roots = [...document.querySelectorAll('[id^="oa-"], [class^="oa-"], [class*=" oa-"]')];
+          const own = [...new Set(roots.flatMap((node) => [node, ...node.querySelectorAll('*')]))];
+          // The same words showing twice (in what was added and in the site's own bar) means the old part was not hidden.
+          const said = new Set(own.filter((node) => !node.children.length || node.matches('a, button')).map(label).filter((text) => text.length > 1 && text.length < 40));
+          const twice = new Set();
+          for (const node of document.querySelectorAll('header a, header button, nav a, nav button, aside a, aside button, [role="navigation"] a, [role="navigation"] button')) {
+            if (!mine(node) && shown(node) && said.has(label(node))) twice.add(label(node));
+          }
+          const fixed = own.filter((node) => getComputedStyle(node).position === 'fixed' && shown(node)).map((node) => node.getBoundingClientRect()).sort((x, y) => y.width * y.height - x.width * x.height)[0];
+          let covered = '';
+          if (fixed && fixed.width < innerWidth * 0.6) {
+            const x = Math.min(Math.max(fixed.left + fixed.width / 2, 1), innerWidth - 2);
+            for (const y of [innerHeight * 0.3, innerHeight * 0.6]) {
+              const under = document.elementsFromPoint(x, y).find((node) => !mine(node) && node !== document.body && node !== document.documentElement && label(node).length > 0 && node.getBoundingClientRect().width < innerWidth * 0.95);
+              if (under) { covered = label(under).slice(0, 50); break; }
+            }
+          }
+          return {
+            ran: document.documentElement.hasAttribute('data-oa-boost-ran'),
+            items: own.filter((node) => node.matches('a[href], button, [role="button"], [data-href]') && shown(node)).length,
+            error: document.documentElement.getAttribute('data-oa-boost-error'),
+            added: roots.length,
+            dead: own.filter((node) => node.matches('a') && shown(node) && (!node.getAttribute('href') || /^(#|javascript:)/.test(node.getAttribute('href')))).map(label).filter(Boolean).slice(0, 8),
+            twice: [...twice].slice(0, 6),
+            covered,
+            overflow: document.documentElement.scrollWidth > innerWidth + 4,
+          };
+        },
+      }).catch(() => [null]);
+      const found = probe?.result ?? {};
+      if (found.error) scriptNote = `SCRIPT ERROR — fix it and try again: ${found.error.replace(/^try-\d+: /, '')}`;
+      else if (checked.boost.script && !scriptNote && !found.ran) scriptNote = 'SCRIPT DID NOT START — it is almost certainly not valid JavaScript (a syntax error stops the whole script before any of it runs). Read it again, fix it and try again.';
+      else if (checked.boost.script && !scriptNote) scriptNote = found.added ? `The script ran without an error and the page now holds ${found.added} element(s) of yours (id or class starting with "oa-").` : 'The script ran without an error but NOTHING of yours is on the page (no element with an id or class starting with "oa-"). The page probably draws itself after your script starts, or draws again and wipes what you added: build inside openagent.whenReady(selector, fn), add your element to document.body or document.documentElement, not inside the site\'s own containers, and give it an id starting with "oa-".';
+      if (found.twice?.length >= 2) notes.push(`NOT DONE — the old part is still showing: ${found.twice.map((text) => `"${text}"`).join(', ')} appear both in what you added and in the site's own bar. Hide the site's old part with css (inspect_element gives its selector) and try again.`);
+      if (found.dead?.length) notes.push(`NOT DONE — ${found.dead.length} of your items go nowhere (a link with no address or "#"): ${found.dead.map((text) => `"${text}"`).join(', ')}. If the site's own item is a button, make yours call openagent.press("css of the site's buttons", "its label") on a press.`);
+      if (found.covered) notes.push(`NOT DONE — what you added sits on top of the page's content (it covers "${found.covered}"). Move the page content over by the width of what you added.`);
+      const code = checked.boost.script;
+      if (code && /location\s*\.\s*(href\s*=|assign\s*\(|replace\s*\()|location\s*=[^=]/.test(code)) notes.push('Your script sets location itself, which loads the whole site again on every press (slow, and it flashes). Where the site has its own link or button for that place, press that one instead (find it at press time and call .click()), so the site moves without reloading.');
+      if (code && /oa-/.test(code) && !/openagent\s*\.\s*onRoute/.test(code)) notes.push('Your script never uses openagent.onRoute, so on a site that changes pages without reloading, the marked item will be wrong after the first move. Mark the current item inside openagent.onRoute as well.');
+      if (code && /oa-/.test(code) && !/openagent\s*\.\s*whenReady/.test(code) && /<svg|viewBox|innerHTML\s*=/.test(code)) notes.push('Your script writes the icons, labels or addresses out by hand. Copied by hand they go stale the day the site changes its menu: read them from the site at run time inside openagent.whenReady (clone the icons, take the labels and links from the real items).');
+      if (found.overflow) notes.push('The page is now wider than the window (it scrolls sideways): something you added or moved is pushing it out.');
+      const shot = await executeTool('screenshot', {}, ctx);
+      return {
+        text: [`Tried on ${tab.url} (not saved).`, scriptNote, ...notes, 'Look at the screenshot: is every part there, readable, and where the user asked? If not, change it and try_boost again.', found.items ? `Before saving, USE it: what you tried is still live in this tab. Press one of your ${found.items} item(s) with click, take a screenshot, and check that the page went there, your element is still there and the right item is marked; open one menu too.` : '', 'Only when all of that holds, save_boost with the same css and script.'].filter(Boolean).join(' '),
+        imageDataUrl: shot.imageDataUrl,
+      };
+    }
 
     case 'save_boost': {
       const saved = await apps.saveBoost(adapters.createChromeStore(), input.boost);

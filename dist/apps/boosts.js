@@ -133,6 +133,25 @@ export async function syncActiveBoosts(store) {
     return active;
 }
 /**
+ * A boost's script as it is run: once per page, with a fault in it kept its
+ * own and left where the agent can read it (an attribute on the page), and
+ * with two helpers every script on an app-like site ends up needing:
+ * openagent.onRoute(fn), called when the site moves to another page without
+ * reloading, and openagent.whenReady(selector, fn), called once that element
+ * exists. One light timer serves both; no watching of the whole page.
+ */
+export function wrapBoostScript(id, script) {
+    const mark = `__openagentBoost_${id.replace(/[^A-Za-z0-9]/g, '_')}`;
+    return (`(() => { if (globalThis.${mark}) return; globalThis.${mark} = true;\n` +
+        `try { document.documentElement.setAttribute('data-oa-boost-ran', ${JSON.stringify(id)}); } catch (_) {}\n` +
+        `const __report = (error) => { try { document.documentElement.setAttribute('data-oa-boost-error', ${JSON.stringify(id)} + ': ' + String(error && error.stack || error).slice(0, 600)); } catch (_) {} console.warn('[OpenAgent boost ${id}]', error); };\n` +
+        `const openagent = (() => { const routes = []; const waits = []; let last = location.href;\n` +
+        `  setInterval(() => { if (location.href !== last) { last = location.href; for (const fn of routes) { try { fn(last); } catch (error) { __report(error); } } }\n` +
+        `    for (let i = waits.length - 1; i >= 0; i--) { const found = document.querySelector(waits[i].selector); if (found) { const fn = waits[i].fn; waits.splice(i, 1); try { fn(found); } catch (error) { __report(error); } } } }, 300);\n` +
+        `  return { press(selector, text) { const want = String(text == null ? '' : text).replace(/\\s+/g, ' ').trim(); for (const el of document.querySelectorAll(selector)) { if (el.closest('[id^="oa-"]')) continue; const has = (el.textContent || '').replace(/\\s+/g, ' ').trim(); if (!want || has === want) { el.click(); return true; } } for (const el of document.querySelectorAll(selector)) { if (!el.closest('[id^="oa-"]') && (el.textContent || '').includes(want)) { el.click(); return true; } } return false; }, onRoute(fn) { routes.push(fn); }, whenReady(selector, fn) { const found = document.querySelector(selector); if (found) { try { fn(found); } catch (error) { __report(error); } } else waits.push({ selector, fn }); } }; })();\n` +
+        `try {\n${script}\n} catch (error) { __report(error); } })();`);
+}
+/**
  * The scripts that should be running: one per applied boost that carries one.
  * Each is wrapped so that it runs once per page, and a fault in it stays its own.
  */
@@ -140,12 +159,7 @@ export async function activeBoostScripts(store) {
     return (await listBoosts(store))
         .filter((boost) => applied(boost) && boost.script !== '')
         .map((boost) => {
-        const mark = `__openagentBoost_${boost.id.replace(/-/g, '_')}`;
-        return {
-            id: boost.id,
-            site: boost.site,
-            code: `(() => { if (globalThis.${mark}) return; globalThis.${mark} = true; try {\n${boost.script}\n} catch (error) { console.warn('[OpenAgent boost ${boost.id}]', error); } })();`,
-        };
+        return { id: boost.id, site: boost.site, code: wrapBoostScript(boost.id, boost.script) };
     });
 }
 /** The person allows a boost's script as it stands now. Returns false if there is nothing to allow. */
@@ -241,7 +255,13 @@ export const BOOST_GUIDE = 'A boost is {"id":"youtube-no-shorts","name":"…","d
     'It is applied on every page of that site and its subdomains, each time the user visits, until they switch it off. "hide" removes elements; "css" restyles (colours, sizes, spacing, layout, fonts already on the device); CSS may not load anything (no url(), @import, escapes). ' +
     'Use "script" ONLY when the user wants the site to DO something new that hiding and CSS cannot: a button, a keyboard shortcut, a counter, a limit, reordering, remembering something. Leave it out otherwise. ' +
     'The script is plain JavaScript run once on each page of the site after it loads, It sees the page\'s DOM and may use localStorage to remember things, but it cannot call the site\'s own functions and has no extension APIs. It works on the page only: no fetch, XMLHttpRequest, WebSocket, import(), eval or cookies (refused). ' +
-    'Sites like YouTube change pages without reloading, so watch for that with a MutationObserver or a timer and make every step safe to repeat (check whether your button is already there before adding it). Give what you add an id or class starting with "oa-". ' +
+    'Sites like YouTube and dashboards change pages without reloading. Three helpers are there for that: openagent.onRoute(fn) runs fn each time the address changes, openagent.whenReady("css", fn) runs fn(element) once that element exists, and openagent.press("css", "label") presses the site\'s own element with that label and returns whether it found one. Use them instead of a MutationObserver on the whole page, which makes the site lag. Make every step safe to repeat (check whether your element is already there before adding it). Give what you add an id or class starting with "oa-". ' +
+    'WORK IN THE TAB FIRST: try_boost applies css and script to the open tab only, reports a script error if there is one, and returns a screenshot. Use it as often as needed, with no Allow, until the screenshot is right; only then save_boost once. Before writing any CSS or script, call inspect_element on the parts involved: it gives classes, attributes, computed colours and sizes, and the HTML, so nothing is guessed. ' +
+    'TO MOVE OR REBUILD A PART OF A SITE (a nav turned into a side bar, a panel moved): do not restyle the site\'s own bar into a new shape and do not move its elements; the site redraws them, and its menus are placed for where the bar was. Build your own element instead, added to document.documentElement or document.body with an id starting with "oa-", and hide the old part with CSS (hide, do not remove: you will need it). ' +
+    'Fill yours from the real one, read at run time inside openagent.whenReady: the same sections in the same order, each icon cloned from the site (cloneNode(true)), the real logo, and the exact colours inspect_element reported; never emoji, never colours of your own. Keep everything the old part held: logo, every section, search, notifications, settings, profile. ' +
+    'How each item works: where the site has a link, make yours a link to the same address. Where the site has a BUTTON with no address, do not guess one and never write href="#": on a press call openagent.press("css of the site\'s buttons", "the item\'s label"), which finds the site\'s own item as it is now (hidden is fine) and presses it, so the site itself goes there. Where a button opens a menu, show that menu\'s links inside your element, under the item, instead of the site\'s floating panel. ' +
+    'Mark the current section, and mark it again in openagent.onRoute, by reading which one the site marks or by the address. Use logical CSS properties (inset-inline-end, padding-inline) so right-to-left pages come out right, and move the page content over by the width of what you added so nothing is covered. ' +
+    'A try is not finished at the screenshot: USE what you built before saving. Press one of your items with click, take a screenshot, and check three things: the page went where the item says, your element is still there, and the right item is now the marked one. Then open one menu. Fix and try again until all of it holds. ' +
     'A boost with a script does NOT run until the user presses Allow on it in the Apps tab, and must be allowed again each time its script changes; say so to the user and wait. After a script changes, a page that already ran the old one shows the new one only when reloaded. ' +
     'Find the real selectors first: open the site in a tab and use find / query_dom; prefer stable tag names, attributes and :has() over generated class names. ' +
     'After saving (and, for a script, after the user allowed it), look at the page again to confirm the change took effect, and fix it if it did not.';

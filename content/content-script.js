@@ -742,6 +742,67 @@
     find: findElements,
     extract_links: extractLinks,
     read_section: readSection,
+    // What an element really is: its classes, attributes, computed look and
+    // HTML. Needed before restyling or rebuilding a part of a site.
+    inspect_element: (input) => {
+      let el = null;
+      if (input.ref) el = resolveRef(String(input.ref));
+      else {
+        const selector = String(input.selector || '').trim();
+        if (!selector) throw new Error('inspect_element needs a "selector" or a "ref".');
+        let all;
+        try { all = document.querySelectorAll(selector); } catch (e) { throw new Error(`Invalid CSS selector: "${selector}"`); }
+        if (!all.length) return `No element matches "${selector}".`;
+        el = all[Math.min(Math.max(Number(input.index) || 0, 0), all.length - 1)];
+        if (all.length > 1) var matched = all.length;
+      }
+      if (!el) throw new Error('That element is no longer on the page. Read the page again.');
+      const name = (node) => {
+        const cls = typeof node.className === 'string' && node.className.trim() ? '.' + node.className.trim().split(/\s+/).slice(0, 6).join('.') : '';
+        return node.tagName.toLowerCase() + (node.id ? '#' + node.id : '') + cls;
+      };
+      const attrs = (node) => [...node.attributes].filter((a) => a.name !== 'class' && a.name !== 'style' && a.name !== 'd').map((a) => `${a.name}="${truncate(a.value, 80)}"`).join(' ');
+      const style = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      const KEYS = ['display', 'position', 'flex-direction', 'justify-content', 'align-items', 'gap', 'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'border', 'border-radius', 'box-shadow', 'z-index', 'overflow', 'direction', 'top', 'right', 'bottom', 'left', 'inline-size', 'block-size'];
+      const looks = KEYS.map((key) => [key, style.getPropertyValue(key)]).filter(([key, value]) => value && value !== 'none' && value !== 'normal' && value !== 'auto' && value !== '0px' && !(key === 'position' && value === 'static'));
+      const path = [];
+      for (let node = el; node && node.nodeType === 1 && path.length < 6; node = node.parentElement) path.unshift(name(node));
+      const depth = Math.min(Math.max(Number(input.depth) || 2, 0), 4);
+      const lines = [];
+      const walk = (node, level) => {
+        const kids = [...node.children];
+        for (const kid of kids.slice(0, 14)) {
+          const own = [...kid.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ');
+          const cs = getComputedStyle(kid);
+          const shown = cs.display === 'none' ? ' (hidden)' : '';
+          const extra = kid.tagName === 'A' ? ` href="${truncate(kid.getAttribute('href') || '', 70)}"` : kid.tagName === 'IMG' ? ` src="${truncate(kid.getAttribute('src') || '', 70)}"` : '';
+          lines.push(`${'  '.repeat(level)}- ${name(kid)}${extra}${own ? ` "${truncate(own, 40)}"` : ''}${shown} [color ${cs.color}, bg ${cs.backgroundColor}]`);
+          if (level < depth) walk(kid, level + 1);
+        }
+        if (kids.length > 14) lines.push(`${'  '.repeat(level)}- … ${kids.length - 14} more`);
+      };
+      walk(el, 1);
+      const rootStyle = getComputedStyle(document.documentElement);
+      const tokens = [];
+      for (const sheet of document.styleSheets) {
+        let rules; try { rules = sheet.cssRules; } catch (e) { continue; }
+        for (const rule of rules) {
+          if (rule.selectorText !== ':root' && rule.selectorText !== 'html') continue;
+          for (const prop of rule.style) if (prop.startsWith('--') && tokens.length < 24 && /color|primary|brand|bg|text|accent/i.test(prop)) tokens.push(`${prop}: ${rootStyle.getPropertyValue(prop).trim()}`);
+        }
+      }
+      return [
+        `${name(el)}${matched ? `  (first of ${matched} matches; pass "index" for another)` : ''}`,
+        `path: ${path.join(' > ')}`,
+        attrs(el) ? `attributes: ${attrs(el)}` : '',
+        `box: ${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)} (page is ${document.documentElement.dir || getComputedStyle(document.body).direction}, window ${innerWidth}x${innerHeight})`,
+        `computed: ${looks.map(([key, value]) => `${key}: ${truncate(value, 60)}`).join('; ')}`,
+        lines.length ? `inside:\n${lines.join('\n')}` : '',
+        tokens.length ? `site colour tokens: ${tokens.join('; ')}` : '',
+        `html: ${truncate(el.outerHTML.replace(/\s+/g, ' ').replace(/ d="[^"]{60,}"/g, ' d="…"'), Math.min(Math.max(Number(input.html) || 1200, 200), 4000))}`,
+      ].filter(Boolean).join('\n');
+    },
     query_dom: (input) => {
       const selector = String(input.selector || '').trim();
       if (!selector) throw new Error('query_dom needs a "selector".');

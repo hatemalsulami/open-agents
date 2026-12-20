@@ -277,6 +277,36 @@ to ask when a layout request can mean two things, to check a boost with a
 screenshot without loading the page again, and never to report a change the
 screenshot does not show.
 
+**Changing a site, after the author's Salla run failed six times (nav into a
+right side bar).** The agent had been working blind: it could not read an
+element's classes, colours or HTML, every script change needed Allow before it
+could be seen, and a failing script said nothing. Now:
+- `inspect_element` gives the real tag, classes, attributes, computed look,
+  what is inside (links, colours), the site's colour tokens and the HTML.
+- `try_boost` applies css and script to the open tab only, with no Allow and
+  nothing saved, loading the page the way a saved boost would. It reports by
+  itself: a script error, a script that never started, nothing of the agent's
+  on the page, the old part still showing beside the new one, items that go
+  nowhere, content covered, sideways scroll, a full reload on each press, no
+  handling of page changes, a menu copied by hand. It returns a screenshot.
+- Every boost script is given `openagent.onRoute`, `openagent.whenReady` and
+  `openagent.press` (press the site's own item by its label), and reports its
+  errors.
+- The guide has a recipe for rebuilding a part of a site: build your own
+  element, hide the old one, take the real logo, icons, links and colours,
+  use it before saving.
+
+Proven on a stand-in dashboard made awkward on purpose (Arabic, right to left,
+hashed class names, menus on buttons with no address, redrawn on every page
+change): 35 checks without a model, and a real Claude Code on the author's own
+sentence. Five runs, 157–343 s each; each run's fault became a finding the
+next trial reports. The last run's side bar moves the site without reloading,
+marks the current section, opens submenus inside itself and hides the old nav.
+Still weak: results differ from run to run, icons came out dark on the dark
+bar, and four minutes is slow. NOT tried on Salla: its real dashboard may
+resist in ways the stand-in does not. Not built: picking by clicking on the
+site, and running a script in the page's own world.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

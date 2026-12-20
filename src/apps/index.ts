@@ -9,6 +9,7 @@ export {
   BUILTIN_BOOSTS,
   activeBoostScripts,
   allowBoost,
+  wrapBoostScript,
   boostAppliesTo,
   boostCss,
   exportBoost,

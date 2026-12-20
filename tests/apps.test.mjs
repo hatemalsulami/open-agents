@@ -362,3 +362,28 @@ test('boosts: one goes out as a file and comes back switched off, its script not
   const bad = await importBoost(theirs, JSON.stringify({ openagent: 'boost', boost: { id: 'x', name: 'X', site: 'example.com', css: 'a { background: url(http://evil.test) }' } }));
   assert.equal(bad.ok, false);
 });
+
+// ---------------------------------------------------------------- boost scripts: what every script is given
+test('a boost script is wrapped so its faults can be read and it can follow a site that changes pages', () => {
+  const code = boostsModule.wrapBoostScript('my-boost', 'window.__ran = openagent;');
+  assert.doesNotThrow(() => new Function(code));
+  for (const part of ['data-oa-boost-ran', 'data-oa-boost-error', 'onRoute', 'whenReady', 'press(']) assert.ok(code.includes(part), part);
+});
+
+test('a wrapped boost script reports an error, runs once, and its helpers work', () => {
+  const attrs = {};
+  const button = { textContent: ' Reports ', clicked: 0, closest: () => null, click() { this.clicked++; } };
+  const mine = { textContent: 'Reports', closest: () => ({}), click() { throw new Error('pressed its own item'); } };
+  const sandbox = {
+    document: { documentElement: { setAttribute: (name, value) => { attrs[name] = value; } }, querySelector: (sel) => (sel === '#there' ? { id: 'there' } : null), querySelectorAll: () => [mine, button] },
+    location: { href: 'https://example.com/' }, console: { warn() {} }, setInterval: () => 0, seen: [],
+  };
+  const run = (script) => new Function('globalThis', 'document', 'location', 'console', 'setInterval', 'seen', boostsModule.wrapBoostScript('b', script))(sandbox, sandbox.document, sandbox.location, sandbox.console, sandbox.setInterval, sandbox.seen);
+  run('openagent.whenReady("#there", (el) => seen.push(el.id)); seen.push(openagent.press("button", "Reports")); seen.push(openagent.press("button", "Nope")); null.boom();');
+  assert.deepEqual(sandbox.seen, ['there', true, false]);
+  assert.equal(button.clicked, 1);
+  assert.equal(attrs['data-oa-boost-ran'], 'b');
+  assert.match(attrs['data-oa-boost-error'], /^b: TypeError/);
+  run('seen.push("again");');
+  assert.deepEqual(sandbox.seen, ['there', true, false]);
+});
