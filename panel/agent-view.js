@@ -9,6 +9,8 @@ import { formatCost } from '../providers/pricing.js';
 import { t, locale } from '../ui/i18n.js';
 import { loadConfig } from '../ui/setup.js';
 import { PROVIDER_INFO, configProblem } from '../providers/index.js';
+import { createVoice } from '../sidepanel/voice.js';
+import { createVoiceInput } from './voice-input.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,6 +27,7 @@ export function createAgentView({ onOpenSettings }) {
     transcript: $('transcript'),
     input: $('input'),
     send: $('send'),
+    mic: $('mic'),
     stop: $('stop'),
     status: $('status'),
     statusText: $('status-text'),
@@ -89,6 +92,13 @@ export function createAgentView({ onOpenSettings }) {
         const events = snapshots.get(msg.sessionId) || [];
         events.push(msg.event);
         snapshots.set(msg.sessionId, events);
+        if (spokenTurn?.sessionId === msg.sessionId) {
+          if (msg.event.kind === 'assistant') spokenTurn.text = msg.event.text;
+          if (msg.event.kind === 'done' || msg.event.kind === 'error') {
+            if (msg.event.kind === 'done' && spokenTurn.text) speaker.speak(spokenTurn.text, { lang: locale().slice(0, 2) });
+            spokenTurn = null;
+          }
+        }
         if (msg.sessionId !== activeId) break;
         if (msg.event.kind === 'status') renderStatus(msg.event);
         else appendEvent(msg.event);
@@ -357,7 +367,7 @@ export function createAgentView({ onOpenSettings }) {
   // only once the person has said what they want.
   let unfinished = null;
   let hint = null;
-  function showHint(show) {
+  function showHint(show, text = t('agent.finishSentence')) {
     if (!hint && show) {
       hint = document.createElement('p');
       hint.className = 'composer-hint';
@@ -365,13 +375,54 @@ export function createAgentView({ onOpenSettings }) {
       ui.input.closest('.composer-wrap')?.append(hint);
     }
     if (!hint) return;
-    hint.textContent = show ? t('agent.finishSentence') : '';
+    hint.textContent = show ? text : '';
     hint.hidden = !show;
     ui.input.classList.toggle('needs-more', show);
   }
   ui.input.addEventListener('input', () => showHint(false));
 
-  async function send() {
+  // A spoken command: press the mic, say it, and it is sent when you stop.
+  // The reply is spoken back, since the person is looking at the page.
+  const speaker = createVoice();
+  let spokenTurn = null; // the session whose reply is to be spoken, and the reply so far
+  const listener = createVoiceInput({
+    lang: () => locale(),
+    onInterim: (text) => {
+      ui.input.value = text;
+      autosize();
+    },
+    onFinal: (text) => {
+      ui.input.value = text;
+      send({ voice: true });
+    },
+    onState: (listening) => {
+      ui.mic.classList.toggle('listening', listening);
+      ui.mic.setAttribute('aria-pressed', String(listening));
+      if (listening) showHint(true, t('voice.listening'));
+      else if (hint?.textContent === t('voice.listening')) showHint(false);
+    },
+    onError: (code) => {
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        showHint(true, t('voice.needsMic'));
+        chrome.tabs.create({ url: chrome.runtime.getURL('panel/mic.html') });
+      } else if (code === 'no-speech') showHint(true, t('voice.heardNothing'));
+      else showHint(true, t('voice.failed'));
+    },
+  });
+  if (!listener.supported) ui.mic.hidden = true;
+  ui.mic.addEventListener('click', () => {
+    speaker.stop();
+    const session = activeSession();
+    if (!listener.listening() && (session?.status === 'running' || session?.status === 'waiting')) return;
+    if (!listener.listening()) {
+      ui.input.value = '';
+      unfinished = null;
+      if (activeId) post({ type: 'warm', sessionId: activeId });
+    }
+    listener.toggle();
+  });
+
+  async function send({ voice = false } = {}) {
     const text = ui.input.value.trim();
     if (!text || !activeId || starting) return;
     if (unfinished && text === unfinished) {
@@ -390,10 +441,13 @@ export function createAgentView({ onOpenSettings }) {
         type: 'start',
         sessionId: activeId,
         text,
-        tabId: isFirst ? tab?.id : undefined,
+        // A spoken command is about the page in front of the person, every time.
+        tabId: isFirst || voice ? tab?.id : undefined,
+        voice,
         mentions: mentions.getMentions(),
         restrictOrigins: mentions.getRestrictOrigins(),
       });
+      spokenTurn = voice ? { sessionId: activeId, text: '' } : null;
       ui.input.value = '';
       unfinished = null;
       autosize();

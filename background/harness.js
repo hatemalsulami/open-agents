@@ -10,11 +10,12 @@ const SERVICE_HELP =
   'To have it start by itself whenever you sign in to this computer, run once: npm run connector:install';
 
 /**
- * @param {{ prompt: string, resume?: string, context?: object, onEvent: (event: object) => void }} options
+ * @param {{ prompt: string, resume?: string, context?: object, onEvent: (event: object) => void, fast?: boolean }} options
+ *   `fast` asks for the quicker model, for a spoken command the person is waiting on.
  *   `context` (see createRunContext) is where this agent works; its calls are kept to it.
  * @returns {{ done: Promise<{ conversation?: string, stopped: boolean }>, stop: () => void }}
  */
-export function runWithClaudeCode({ prompt, resume, context, onEvent }) {
+export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = false }) {
   let stopped = false;
   let runId = null;
 
@@ -56,7 +57,7 @@ export function runWithClaudeCode({ prompt, resume, context, onEvent }) {
 
     let conversation;
     try {
-      ({ runId } = await connectorRequest('/agent/start', { prompt, resume }));
+      ({ runId } = await connectorRequest('/agent/start', { prompt, resume, fast }));
       if (context) registerRun(runId, context);
       let after = 0;
       for (;;) {
@@ -84,4 +85,17 @@ export function runWithClaudeCode({ prompt, resume, context, onEvent }) {
       if (runId) connectorRequest('/agent/stop', { runId }).catch(() => {});
     },
   };
+}
+
+/**
+ * Gets Claude Code ready for a message that is about to come, so the message
+ * is not kept waiting while it starts. Best effort: says nothing if it cannot.
+ */
+export async function warmClaudeCode({ resume, fast = false } = {}) {
+  try {
+    if ((await wakeConnector()) !== 'connected') return;
+    await connectorRequest('/agent/warm', { resume, fast }, 5000);
+  } catch {
+    // the message itself will report what is wrong
+  }
 }

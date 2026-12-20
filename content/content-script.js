@@ -124,6 +124,39 @@
     sweep.classList.remove('on');
   }
 
+  // A pointer the person can follow: it travels to the thing the agent is
+  // about to click or type in, so they see where it is acting. Only in a tab
+  // they can see; a hidden tab gains nothing and its timers are slowed.
+  let pointerNode = null;
+  let pointerAt = null;
+  let pointerIdle = null;
+  function movePointerTo(el) {
+    if (document.visibilityState !== 'visible') return Promise.resolve();
+    const rect = el.getBoundingClientRect();
+    const to = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    if (!pointerNode || !pointerNode.isConnected) {
+      pointerNode = document.createElement('div');
+      pointerNode.id = 'oa-pointer';
+      pointerNode.setAttribute('aria-hidden', 'true');
+      pointerNode.style.cssText =
+        'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:28px;height:28px;margin:-3px 0 0 -3px;' +
+        'transition:transform 260ms cubic-bezier(.2,.8,.2,1),opacity 300ms;will-change:transform;opacity:0;' +
+        'filter:drop-shadow(0 2px 6px rgba(0,0,0,.35));';
+      pointerNode.innerHTML =
+        '<svg width="28" height="28" viewBox="0 0 28 28"><path d="M4 3l7.5 20 3-8.2 8.2-3z" fill="#5b45e0" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
+      document.documentElement.appendChild(pointerNode);
+      pointerAt = pointerAt || { x: window.innerWidth / 2, y: window.innerHeight * 0.8 };
+      pointerNode.style.transform = `translate(${pointerAt.x}px, ${pointerAt.y}px)`;
+      void pointerNode.offsetWidth; // start the journey from here, not from the corner
+    }
+    pointerNode.style.opacity = '1';
+    pointerNode.style.transform = `translate(${to.x}px, ${to.y}px)`;
+    pointerAt = to;
+    clearTimeout(pointerIdle);
+    pointerIdle = setTimeout(() => { if (pointerNode) pointerNode.style.opacity = '0'; }, 2500);
+    return new Promise((resolve) => setTimeout(resolve, 280));
+  }
+
   function flashElement(el) {
     const rect = el.getBoundingClientRect();
     const spot = document.createElement('div');
@@ -509,18 +542,29 @@
       if (!results.length) return `Elements matching "${selector}" were found, but they are all invisible or empty.`;
       return `Results for "${selector}":\n${results.join('\n')}`;
     },
-    element_rect: elementRect,
+    element_rect: async (input) => {
+      const rect = elementRect(input); // scrolls it into view
+      await movePointerTo(resolveRef(input.ref));
+      return rect;
+    },
 
-    click: (input) => {
+    click: async (input) => {
       const el = resolveRef(input.ref);
       const { kind, detail } = describeElement(el);
       showActivity(`Clicking ${truncate(detail || kind, 40)}`);
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      await movePointerTo(el);
       flashElement(el);
       dispatchClickSequence(el);
       return `Clicked [${input.ref}] ${kind} ${detail}`.trimEnd();
     },
 
-    type_text: typeText,
+    type_text: async (input) => {
+      const el = resolveRef(input.ref);
+      el.scrollIntoView({ block: 'center' });
+      await movePointerTo(el);
+      return typeText(input);
+    },
 
     select_option: (input) => {
       const el = resolveRef(input.ref);

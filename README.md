@@ -173,7 +173,9 @@ Both ways work together when the service is running. Without the service, one ag
 
 The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` to change it). Browser-facing requests must come from a browser extension; the service's own route needs a secret kept in `~/.openagent/connector.json`, readable only by you. It is off until you turn it on. Agents started from the panel each work in their own tab, so several can run at once. Only one browser is driven at a time: a second browser with the switch on is told that another is connected. With **Ask me before every action** chosen in the settings, each action an agent app asks for waits for your answer in the panel, the same as the built-in agent's; if the panel is closed, the action is refused.
 
-Claude Code started from the panel runs with the browser tools only, and without your own Claude Code settings (plugins, hooks, skills), which are for your coding and get in the way here; your sign-in still applies. Start the connector with `OPENAGENT_KEEP_SETTINGS=1` to load them.
+The mic in the Agent tab takes a spoken command: say what to do on the page in front of you, and it is done and answered aloud. Chrome turns your speech into text with its own speech service.
+
+Claude Code started from the panel runs with the browser tools only, and without your own Claude Code settings (plugins, hooks, skills), which are for your coding and get in the way here; your sign-in still applies. Start the connector with `OPENAGENT_KEEP_SETTINGS=1` to load them. It also runs without Claude Code's update check and usage reporting, which could hold up the first message.
 
 To have the service start by itself whenever you sign in to your computer (macOS and Linux), run `npm run connector:install` once; `npm run connector:uninstall` undoes it. Its messages go to `~/.openagent/connector.log`.
 

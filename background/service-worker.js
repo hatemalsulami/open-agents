@@ -5,14 +5,14 @@ import { createProvider, DEFAULT_CONFIG, configProblem, PROVIDER_INFO } from '..
 import { localBridge } from './local-host.js';
 import { createScope, describeScopeForModel } from './scope.js';
 import { AgentRun } from './agent.js';
-import { clearPageActivity } from './tools.js';
+import { clearPageActivity, executeTool } from './tools.js';
 import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
 import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
-import { runWithClaudeCode } from './harness.js';
+import { runWithClaudeCode, warmClaudeCode } from './harness.js';
 import { BOOST_KEYS, applyBoostScripts, syncActiveBoosts } from '../dist/apps/index.js';
 import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
 import {
@@ -104,11 +104,36 @@ setApprovalGate(
   })
 );
 
+/** The page as the agent would read it, cut short so a spoken command is answered quickly. */
+async function pageForVoice(context) {
+  try {
+    const { text } = await executeTool('read_page', {}, { ...context, limits: { pageChars: 7000 } });
+    return `[The page now]\n${text}`;
+  } catch (error) {
+    return `[The page could not be read: ${error?.message || error}. Navigate somewhere, or read it yourself.]`;
+  }
+}
+
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text, userTabId) {
+// What a spoken command adds to the task. The person is watching and wants it
+// done now, so the agent is handed the page it would otherwise have to read,
+// and told to act in a single step.
+const VOICE_BRIEF =
+  'This was SPOKEN by the user, who is watching the page and wants it done at once. ' +
+  'The page they are looking at is given below with a [ref] for everything that can be clicked or typed in: do NOT call read_page first. ' +
+  'Do what they asked in ONE tool call: use batch for several steps, e.g. {"actions":[{"tool":"type_text","input":{"ref":"ref7","text":"…","press_enter":true}}]}, or navigate when they name a site. ' +
+  'Speech recognition makes mistakes: read the words for what was most likely meant. ' +
+  'What you type into the page is the user\'s own words in the language they spoke: never translate a search or a message. ' +
+  'Then answer in ONE short sentence, in the language they spoke, saying what you did. No lists, no markdown, no questions unless you truly cannot tell what they want. ' +
+  'Still ask before anything that posts, buys, sends or deletes.';
+
+/** Hands the task to Claude Code on this computer and relays its steps. */
+async function runHarnessTask(session, text, userTabId, { voice = false } = {}) {
   setStatus(session, 'running');
   // The agent keeps its tab from one message to the next, and never shares it.
   session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
+  // A spoken command is about the page in front of the person, whichever tab the agent used last.
+  if (voice && userTabId != null) session.connectorContext.tabId = null;
   // Telling the agent where it is saves it a wasted step, and tells it what
   // "this page" means when it was given a tab of its own.
   const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
@@ -118,8 +143,10 @@ async function runHarnessTask(session, text, userTabId) {
       ? `. The user is looking at "${(keptOutOf.title || '').slice(0, 80)}" at ${keptOutOf.url}, where another agent is already working, ` +
         'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
       : '') +
-    ']';
+    ']' +
+    (voice ? `\n\n[${VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
   const run = runWithClaudeCode({
+    fast: voice,
     prompt: situated,
     resume: session.harnessConversation,
     context: session.connectorContext,
@@ -171,7 +198,7 @@ async function addTabToGroup(session, tabId) {
 
 // -------------------------------------------------------------------- runner
 
-async function runTask(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false } = {}) {
+async function runTask(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -184,7 +211,7 @@ async function runTask(session, text, { tabId, notifyOnDone = false, mentions = 
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId);
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice });
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -507,10 +534,20 @@ chrome.runtime.onConnect.addListener((port) => {
             tabId: msg.tabId,
             mentions: msg.mentions || [],
             restrictOrigins: !!msg.restrictOrigins,
+            voice: msg.voice === true,
           });
         } else {
           send({ type: 'session_lost', text: msg.text });
         }
+        break;
+      }
+
+      // The person pressed the mic: have the agent ready by the time they have spoken.
+      case 'warm': {
+        if (!session || session.run) break;
+        loadConfig().then((config) => {
+          if (PROVIDER_INFO[config.provider]?.isHarness) warmClaudeCode({ resume: session.harnessConversation, fast: true });
+        }).catch(() => {});
         break;
       }
 

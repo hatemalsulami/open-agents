@@ -280,6 +280,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .app details.code { margin-block: 6px; font-size: 12px; }
 .app details.code summary { cursor: pointer; color: var(--muted, #777); }
 .app details.code pre { margin-block: 6px 0; padding: 8px; max-block-size: 220px; overflow: auto; border-radius: 8px; background: rgba(127,127,127,.12); direction: ltr; text-align: start; white-space: pre-wrap; word-break: break-word; }
+.composer .mic.listening { color: #fff; background: var(--danger, #c0392b); border-color: transparent; animation: oa-listening 1.2s ease-in-out infinite; }
+@keyframes oa-listening { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger, #c0392b) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .composer .mic.listening { animation: none; } }
 .composer-hint { margin-block: 6px 0; font-size: 12px; color: var(--danger, #c0392b); }
 .button.send { inline-size: 38px; block-size: 38px; padding: 0; }
 [dir="rtl"] .button.send .icon { transform: scaleX(-1); }

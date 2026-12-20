@@ -614,9 +614,12 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
       let failed = false;
 
       for (const [index, action] of actions.entries()) {
-        const step = `${index + 1}. ${action?.tool}`;
+        // An agent that reaches these tools through the connector knows them by a
+        // prefixed name, and tends to use that name inside a batch too.
+        const tool = String(action?.tool ?? '').replace(/^mcp__[^_]+(?:_[^_]+)*__/, '');
+        const step = `${index + 1}. ${tool}`;
         try {
-          const result = await executeTool(action.tool, action.input || {}, ctx, { inBatch: true });
+          const result = await executeTool(tool, action.input || {}, ctx, { inBatch: true });
           if (result.imageDataUrl) lastImage = result.imageDataUrl;
           lines.push(`${step}: ${result.text.slice(0, 700)}`);
         } catch (err) {

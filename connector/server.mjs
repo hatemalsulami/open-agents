@@ -34,6 +34,8 @@ const SERVE = process.argv.includes('--serve');
 const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
 const CLAUDE = process.env.OPENAGENT_CLAUDE || 'claude';
 const KEEP_SETTINGS = process.env.OPENAGENT_KEEP_SETTINGS === '1';
+// A spoken command is answered by a quicker model: the person is waiting, and the job is small.
+const FAST_MODEL = process.env.OPENAGENT_FAST_MODEL || 'haiku';
 const MAX_BODY = 12 * 1024 * 1024; // screenshots travel as base64
 const SELF = fileURLToPath(import.meta.url);
 const STATE_DIR = path.join(os.homedir(), '.openagent');
@@ -180,8 +182,8 @@ const TOOLS_WAIT_MS = 10000;
 /** The run a tool server's messages belong to right now. */
 const currentRunOf = (name) => agents.get(name)?.run?.id;
 
-function startAgent(name, resume) {
-  const agent = { name, child: null, run: null, conversation: resume ? String(resume) : null, idle: null, closed: false, stray: '' };
+function startAgent(name, resume, fast) {
+  const agent = { name, fast, child: null, run: null, conversation: resume ? String(resume) : null, idle: null, closed: false, stray: '' };
   let toolsListed;
   agent.tools = new Promise((resolve) => { toolsListed = resolve; });
   agent.toolsListed = () => toolsListed(true);
@@ -213,6 +215,7 @@ function startAgent(name, resume) {
     // none of their settings are loaded. Their sign-in is not a setting and
     // still applies. OPENAGENT_KEEP_SETTINGS=1 loads them as before.
     ...(KEEP_SETTINGS ? [] : ['--setting-sources', '', '--disable-slash-commands']),
+    ...(fast ? ['--model', FAST_MODEL] : []),
     ...(resume ? ['--resume', String(resume)] : []),
   ];
 
@@ -246,7 +249,10 @@ function startAgent(name, resume) {
   const map = createClaudeMapper();
   let child;
   try {
-    child = spawn(CLAUDE, args, { cwd: workdir, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Claude Code's update check and usage reporting are left out: on a network
+    // that blocks them, the first message waited about 25 seconds for them.
+    const env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...process.env };
+    child = spawn(CLAUDE, args, { cwd: workdir, env, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.on('error', () => {});
   } catch (error) {
     agent.failure = { kind: 'error', text: `Could not start Claude Code: ${error.message}`, needsSetup: true };
@@ -303,14 +309,34 @@ function startAgent(name, resume) {
   return agent;
 }
 
-function startRun({ prompt, resume }) {
+/** An open process that can take the next message of this conversation (or of a new one). */
+const idleAgentFor = (resume, fast) =>
+  [...agents.values()].find((a) => !a.run && !a.closed && a.fast === fast && a.conversation === (resume ? String(resume) : null));
+
+/**
+ * Starts the process a message is about to need, so the message does not wait
+ * for it. Used when the person presses the mic: by the time they have spoken,
+ * Claude Code is up and has its tools. One that is never used closes by itself.
+ */
+function warmAgent({ resume, fast = false }) {
+  if (idleAgentFor(resume, fast)) return;
+  const agent = startAgent(`${BOOT}-w${nextRun++}`, resume, fast);
+  if (agent.failure) return;
+  agent.idle = setTimeout(() => agent.child?.stdin.end(), 3 * 60 * 1000);
+  agent.idle.unref();
+}
+
+function startRun({ prompt, resume, fast = false }) {
   const run = { id: `${BOOT}-${nextRun++}`, events: [], done: false, waiters: [], child: null };
   runs.set(run.id, run);
 
   // The conversation's own process, if it is still open and not busy.
-  let agent = resume ? [...agents.values()].find((a) => a.conversation === String(resume) && !a.run && !a.closed) : undefined;
-  const fresh = !agent;
-  if (!agent) agent = startAgent(run.id, resume);
+  let agent = idleAgentFor(resume, fast);
+  if (!agent) {
+    // The conversation's process on the other model is closed, so the two never answer at once.
+    if (resume) for (const other of agents.values()) if (other.conversation === String(resume) && !other.run) other.child?.stdin.end();
+    agent = startAgent(run.id, resume, fast);
+  }
   if (agent.failure) {
     run.events.push(agent.failure);
     run.done = true;
@@ -327,8 +353,7 @@ function startRun({ prompt, resume }) {
     if (agent.run !== run) return; // stopped, or the process ended, while waiting
     agent.child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: String(prompt) } })}\n`);
   };
-  if (!fresh) send();
-  else {
+  {
     const giveUp = new Promise((resolve) => setTimeout(() => resolve(false), TOOLS_WAIT_MS).unref());
     Promise.race([agent.tools, giveUp]).then((listed) => {
       if (!listed) log(`Run ${run.id}: Claude Code had not asked for its browser tools after ${TOOLS_WAIT_MS / 1000} s; sending the message anyway.`);
@@ -413,7 +438,12 @@ const server = http.createServer(async (request, response) => {
       case '/agent/start': {
         if (!SERVE) return json(409, { error: 'not-a-service' });
         if (typeof body.prompt !== 'string' || !body.prompt.trim()) return json(400, { error: 'prompt is required' });
-        return json(200, { runId: startRun({ prompt: body.prompt, resume: body.resume }).id });
+        return json(200, { runId: startRun({ prompt: body.prompt, resume: body.resume, fast: body.fast === true }).id });
+      }
+
+      case '/agent/warm': {
+        if (SERVE) warmAgent({ resume: body.resume, fast: body.fast === true });
+        return json(200, {});
       }
 
       case '/agent/events': {
