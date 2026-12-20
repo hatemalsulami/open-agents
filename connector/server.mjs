@@ -20,7 +20,7 @@
 // When the service is running, tool servers started by agent apps pass their
 // calls through it, so both ways work at the same time.
 
-import { spawn, execFile, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync, fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -28,7 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED, OTHER_BROWSER, servicePlan } from '../dist/connector/index.js';
+import { createClaudeMapper, createMcpHandler, createQueue, createSettler, NOT_CONNECTED, OTHER_BROWSER, servicePlan, skipFolder, stampOf } from '../dist/connector/index.js';
 
 const SERVE = process.argv.includes('--serve');
 const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
@@ -107,6 +107,61 @@ if (process.argv.includes('--install') || process.argv.includes('--uninstall')) 
     process.exit(1);
   }
 }
+
+// ------------------------------------------------ updating without a restart
+
+// "--serve" is a small keeper that starts the real service and starts it again
+// when the service leaves because its own code changed on disk.
+const RESTART = 75;
+const SELF_UPDATE = process.env.OPENAGENT_NO_RELOAD !== '1';
+if (SERVE && SELF_UPDATE && !process.env.OPENAGENT_KEPT) {
+  const start = () => {
+    const child = fork(SELF, process.argv.slice(2), { env: { ...process.env, OPENAGENT_KEPT: '1' } });
+    const pass = (signal) => child.kill(signal);
+    process.on('SIGINT', pass);
+    process.on('SIGTERM', pass);
+    child.on('exit', (code) => {
+      process.off('SIGINT', pass);
+      process.off('SIGTERM', pass);
+      if (code === RESTART) return start();
+      process.exit(code ?? 0);
+    });
+  };
+  start();
+  await new Promise(() => {}); // the keeper does nothing else
+}
+
+const ROOT = path.dirname(path.dirname(SELF));
+function filesOnDisk() {
+  const found = [];
+  const walk = (folder, relative) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const name = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!skipFolder(entry.name)) walk(path.join(folder, entry.name), name);
+      } else if (entry.isFile()) {
+        try {
+          const stat = fs.statSync(path.join(folder, entry.name));
+          found.push({ file: name, size: stat.size, changed: stat.mtimeMs });
+        } catch {
+          // went away while we looked
+        }
+      }
+    }
+  };
+  walk(ROOT, '');
+  return found;
+}
+const firstFiles = SERVE ? filesOnDisk() : [];
+const connectorBuild = createSettler(stampOf(firstFiles, 'connector'));
+const extensionBuild = createSettler(stampOf(firstFiles, 'extension'));
+const startedAs = connectorBuild.settled();
 
 const queue = createQueue();
 
@@ -476,7 +531,7 @@ const server = http.createServer(async (request, response) => {
 
     // Anyone may ask whether the service is up; it changes nothing.
     if (request.url === '/agent/health') {
-      return json(200, { service: SERVE, claude: SERVE ? claudeVersion ?? (await checkClaude()) : null });
+      return json(200, { service: SERVE, claude: SERVE ? claudeVersion ?? (await checkClaude()) : null, build: SERVE ? extensionBuild.settled() : null });
     }
 
     // One browser is driven at a time. A second one with the switch on is told
@@ -493,10 +548,10 @@ const server = http.createServer(async (request, response) => {
         if (Array.isArray(body.tools)) {
           // Answer the introduction at once, so the extension can show "connected".
           queue.hello(body.tools);
-          return json(200, {});
+          return json(200, { build: extensionBuild.settled() });
         }
         if (queue.needsHello()) return json(200, { needTools: true });
-        return json(200, { call: await queue.poll() });
+        return json(200, { call: await queue.poll(), build: extensionBuild.settled() });
 
       case '/result':
         queue.answer(Number(body.id), {
@@ -597,6 +652,27 @@ if (SERVE) {
     log(`OpenAgent connector is running on 127.0.0.1:${PORT}. Leave this window open.`);
     log(version ? `Claude Code found: ${version}` : 'Claude Code was not found on this PATH. Install it, or type in Claude Code directly.');
     log('In Chrome: OpenAgent → Settings → turn on the switch, and choose "Claude Code on this computer" as the AI provider.');
+    if (SELF_UPDATE && process.env.OPENAGENT_KEPT) {
+      // Look at the files every few seconds. New connector code: leave once no
+      // agent is working, and the keeper starts the new code. New extension
+      // files: the extension hears of it on its next poll and reloads itself.
+      let told = extensionBuild.settled();
+      setInterval(() => {
+        const files = filesOnDisk();
+        const now = Date.now();
+        const mine = connectorBuild.read(stampOf(files, 'connector'), now);
+        const theirs = extensionBuild.read(stampOf(files, 'extension'), now);
+        if (theirs !== told) {
+          told = theirs;
+          log('The extension\'s files changed. It reloads itself within half a minute.');
+        }
+        if (mine !== startedAs && ![...agents.values()].some((a) => a.run)) {
+          log('The connector\'s code changed. Starting the new one.');
+          for (const agent of agents.values()) agent.child?.kill();
+          process.exit(RESTART);
+        }
+      }, 3000).unref?.();
+    }
   }
 } else {
   // Tool-server mode: speak the Model Context Protocol on stdio.

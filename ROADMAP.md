@@ -221,6 +221,16 @@ SaaS": a source that reads a site's own API with the signed-in session (today
 sources read pages only), and one entry point so a person never chooses
 between "app" and "boost".
 
+**Updates apply by themselves (2026-12-20).** The connector watches the files
+on disk. When its own code changes it starts the new code once no agent is
+working; when the extension's files change the extension reloads itself and
+opens its tabs (apps, home, builder) again. Apps, sources and conversations
+stay. `OPENAGENT_NO_RELOAD=1` switches it off. Checked live for the connector;
+for the extension, the reload and the reopening were checked separately,
+because the test browser cannot bring a self-reloaded extension back. The
+first real proof is the next merge on the author's Mac. The side panel closes
+on a reload and has to be opened again by hand.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

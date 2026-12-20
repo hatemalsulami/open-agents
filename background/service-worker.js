@@ -24,7 +24,7 @@ import {
 } from './routines.js';
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-startConnector();
+startConnector({ canReload: () => ![...sessions.values()].some((s) => s.status === 'running') });
 
 /** @type {Map<string, Session>} */
 const sessions = new Map();

@@ -160,7 +160,9 @@ test('service: two browsers with the switch on — one is connected, the other i
     return response.json();
   };
 
-  assert.deepEqual(await ask('a', '/poll', { tools: [tool] }), {});
+  const firstHello = await ask('a', '/poll', { tools: [tool] });
+  assert.deepEqual(Object.keys(firstHello), ['build']); // which build of the extension is on disk
+  assert.match(firstHello.build, /^\d+-[0-9a-f]+$/);
   const refused = await ask('b', '/poll', { tools: [tool] });
   assert.equal(refused.otherBrowser, true);
   assert.match(refused.error, /Another browser/);
@@ -168,10 +170,10 @@ test('service: two browsers with the switch on — one is connected, the other i
   // Asking whether the service is up is open to both and takes nobody's place.
   assert.equal((await ask('b', '/agent/health')).service, true);
   assert.equal((await ask('', '/agent/health')).service, true);
-  assert.deepEqual(await ask('a', '/poll', { tools: [tool] }), {});
+  assert.deepEqual(Object.keys(await ask('a', '/poll', { tools: [tool] })), ['build']);
   // The first browser turns its switch off: the second is let in at once.
   await ask('a', '/bye');
-  assert.deepEqual(await ask('b', '/poll', { tools: [tool] }), {});
+  assert.deepEqual(Object.keys(await ask('b', '/poll', { tools: [tool] })), ['build']);
   assert.equal((await ask('a', '/poll', { tools: [tool] })).otherBrowser, true);
 });
 
@@ -208,4 +210,33 @@ test('queue: a call carries the run it belongs to, so the browser can keep runs 
   queue.answer(first.id, { ok: true, text: '' });
   queue.answer(second.id, { ok: true, text: '' });
   await Promise.all(results);
+});
+
+test('build stamps: each part follows only its own files, and settles before it is believed', async () => {
+  const { createSettler, partsOf, stampOf } = await import('../dist/connector/index.js');
+  assert.deepEqual(partsOf('connector/server.mjs'), ['connector']);
+  assert.deepEqual(partsOf('dist/connector/queue.js'), ['connector']);
+  assert.deepEqual(partsOf('dist/apps/sdk.js'), ['extension']);
+  assert.deepEqual(partsOf('background/tools.js'), ['extension']);
+  assert.deepEqual(partsOf('manifest.json'), ['extension']);
+  for (const other of ['src/apps/sdk.ts', 'README.md', 'package.json', 'tests/apps.test.mjs', 'node_modules/typescript/lib/tsc.js', '.git/index']) assert.deepEqual(partsOf(other), [], other);
+
+  const files = [
+    { file: 'connector/server.mjs', size: 10, changed: 1 },
+    { file: 'panel/main.js', size: 20, changed: 1 },
+    { file: 'ROADMAP.md', size: 30, changed: 1 },
+  ];
+  const touched = (name) => files.map((f) => (f.file === name ? { ...f, changed: 2 } : f));
+  assert.equal(stampOf(touched('ROADMAP.md'), 'extension'), stampOf(files, 'extension'));
+  assert.equal(stampOf(touched('connector/server.mjs'), 'extension'), stampOf(files, 'extension'));
+  assert.notEqual(stampOf(touched('connector/server.mjs'), 'connector'), stampOf(files, 'connector'));
+  assert.notEqual(stampOf(touched('panel/main.js'), 'extension'), stampOf(files, 'extension'));
+  assert.equal(stampOf([...files].reverse(), 'extension'), stampOf(files, 'extension'));
+
+  const settler = createSettler('a', 2000);
+  assert.equal(settler.read('b', 1000), 'a'); // just changed
+  assert.equal(settler.read('c', 2000), 'a'); // still changing
+  assert.equal(settler.read('c', 3500), 'a'); // quiet, but not for long enough
+  assert.equal(settler.read('c', 4100), 'c');
+  assert.equal(settler.read('c', 9000), 'c');
 });

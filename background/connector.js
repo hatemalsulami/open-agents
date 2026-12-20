@@ -212,11 +212,15 @@ async function loop() {
       } catch (error) {
         // Either the connector is not running, or it is driving another
         // browser. The alarm tries again later.
+        // A connector that just restarted itself is back within seconds; do
+        // not wait for the half-minute alarm.
+        if (connected === true && !(error instanceof OtherBrowserError)) for (const wait of [1500, 4000, 9000]) setTimeout(loop, wait);
         await setStatus(false, error instanceof OtherBrowserError ? 'other-browser' : null);
         break;
       }
       await setStatus(true);
       announce = reply.needTools === true;
+      if (reply.build) await noteBuild(reply.build);
       if (reply.call) {
         const outcome = await run(reply.call);
         await post(port, '/result', { id: reply.call.id, ...outcome }, 30000).catch(() => {});
@@ -224,6 +228,44 @@ async function loop() {
     }
   } finally {
     looping = false;
+  }
+}
+
+// ---------------------------------------------- reloading after an update
+
+// The connector says which build of the extension's files is on disk. The
+// first answer after this copy loaded is taken as "what I am"; a different
+// one later means the files changed, so the extension reloads itself, once no
+// agent is working. Session storage is emptied by a reload, which is what
+// makes the next answer the new baseline.
+const BUILD_KEY = 'oa.build';
+const REOPEN_KEY = 'reload.tabs';
+let mayReload = () => true;
+let reloading = false;
+
+async function noteBuild(build) {
+  if (reloading) return;
+  const known = (await chrome.storage.session.get(BUILD_KEY))[BUILD_KEY];
+  if (!known) return chrome.storage.session.set({ [BUILD_KEY]: build });
+  if (known === build || !mayReload()) return;
+  reloading = true;
+  // A reload closes the extension's own tabs (apps, the builder, the home
+  // page). Remember them, and open them again afterwards.
+  const own = chrome.runtime.getURL('');
+  const tabs = (await chrome.tabs.query({})).filter((t) => t.url?.startsWith(own) && !t.url.includes('/panel/mic.html'));
+  await chrome.storage.local.set({ [REOPEN_KEY]: { at: Date.now(), tabs: tabs.map((t) => ({ url: t.url, active: t.active, windowId: t.windowId, index: t.index })) } });
+  await leave().catch(() => {});
+  chrome.runtime.reload();
+}
+
+/** Opens again the extension tabs a self-reload closed. */
+export async function reopenAfterReload() {
+  const saved = (await chrome.storage.local.get(REOPEN_KEY))[REOPEN_KEY];
+  if (!saved) return;
+  await chrome.storage.local.remove(REOPEN_KEY);
+  if (Date.now() - saved.at > 60000) return; // too old to be from this reload
+  for (const tab of saved.tabs ?? []) {
+    await chrome.tabs.create({ url: tab.url, active: tab.active === true, windowId: tab.windowId, index: tab.index }).catch(() => chrome.tabs.create({ url: tab.url, active: false }).catch(() => {}));
   }
 }
 
@@ -257,7 +299,9 @@ export async function wakeConnector(waitMs = 4000) {
   return reason === 'other-browser' ? 'other-browser' : 'unreachable';
 }
 
-export function startConnector() {
+export function startConnector({ canReload } = {}) {
+  if (canReload) mayReload = canReload;
+  reopenAfterReload().catch(() => {});
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === ALARM) loop();
   });

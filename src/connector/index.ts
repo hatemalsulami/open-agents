@@ -1,3 +1,5 @@
+export { createSettler, partsOf, skipFolder, stampOf } from './build.js';
+export type { BuildPart, FileFact } from './build.js';
 export { createClaudeMapper } from './claude-events.js';
 export type { PanelEvent } from './claude-events.js';
 export { createMcpHandler, SERVER_INFO } from './mcp.js';
