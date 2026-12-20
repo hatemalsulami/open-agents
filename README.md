@@ -215,6 +215,8 @@ The mic in the Agent tab takes a spoken command: say what to do on the page in f
 
 Claude Code started from the panel runs with the browser tools only, and without your own Claude Code settings (plugins, hooks, skills), which are for your coding and get in the way here; your sign-in still applies. Start the connector with `OPENAGENT_KEEP_SETTINGS=1` to load them. It also runs without Claude Code's update check and usage reporting, which could hold up the first message.
 
+Most of a build's time is Claude Code thinking between steps. `OPENAGENT_EFFORT=low npm run connector` makes it think less: changing a site gets about three times faster, building a page gets worse, so it is off unless you set it. Settings → Build log → Export shows, per step, how long the agent thought and how much it wrote.
+
 After an update (a pull or a merge) nothing needs restarting: the connector starts its new code by itself, and the extension reloads itself and opens its tabs again. Start the connector with `OPENAGENT_NO_RELOAD=1` to switch this off.
 
 To have the service start by itself whenever you sign in to your computer (macOS and Linux), run `npm run connector:install` once; `npm run connector:uninstall` undoes it. Its messages go to `~/.openagent/connector.log`.

@@ -42,6 +42,9 @@ export function summarizeRun(events, meta) {
     let stopped = false;
     let replyChars = 0;
     const usage = { input: 0, output: 0, cached: 0, costUsd: 0, turns: 0 };
+    let idleSince = Number.isFinite(meta.startedAt) ? meta.startedAt : NaN;
+    const waited = new Map();
+    const wrote = new Map();
     for (const event of events) {
         if (event.kind === 'user' && !request)
             request = redactUrls(text(event.text, 600));
@@ -64,11 +67,21 @@ export function summarizeRun(events, meta) {
         const name = text(event.name, 60);
         if (event.state === 'running') {
             started.set(id, time(event.at));
+            if (Number.isFinite(idleSince) && Number.isFinite(time(event.at)))
+                waited.set(id, Math.max(0, time(event.at) - idleSince));
+            try {
+                wrote.set(id, JSON.stringify(event.input ?? '').length);
+            }
+            catch {
+                /* not countable */
+            }
             continue;
         }
         const began = started.get(id);
         started.delete(id);
         const ended = time(event.at);
+        if (Number.isFinite(ended))
+            idleSince = ended;
         const detail = typeof event.detail === 'string' ? event.detail : typeof event.summary === 'string' ? event.summary : '';
         const faults = name === 'save_app' || name === 'edit_app' || name === 'check_app' ? faultsIn(detail) : undefined;
         if (SAVING.has(name))
@@ -79,6 +92,8 @@ export function summarizeRun(events, meta) {
             state: event.state === 'ok' ? 'ok' : event.state === 'denied' ? 'denied' : 'error',
             // What a step returned is not kept (it can be a page's content); what went wrong is.
             note: event.state === 'ok' ? '' : redactUrls(text(event.summary, 200)),
+            ...(waited.has(id) ? { before: waited.get(id) ?? 0 } : {}),
+            ...(wrote.has(id) ? { wrote: wrote.get(id) ?? 0 } : {}),
             ...(faults ? { faults } : {}),
         });
     }

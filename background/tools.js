@@ -433,13 +433,18 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'try_boost',
     description:
-      'Try a change to the site in the open tab WITHOUT saving it and without asking the user for anything: the tab is loaded afresh, the css, hide list and script are applied to it, and you get back any script error and a screenshot. Use it again and again until the screenshot is right, then call save_boost once with the same css and script. Nothing tried here stays: it is gone when the tab reloads. Same rules for css and script as save_boost. If a saved boost for this site is on, name it in "instead_of" so it is switched off while you work.',
+      'Try a change to the site in the open tab WITHOUT saving it and without asking the user for anything: the tab is loaded afresh, the css, hide list and script are applied to it, and you get back any script error and a screenshot. Send css and script in full only the first time. To fix something after that, send only "edits" (small find/replace pairs against what you tried last): it is much faster than writing the script out again. When the screenshot is right, call save_boost with from_try: true, which saves exactly what was tried last without you sending it again. Nothing tried here stays: it is gone when the tab reloads. Same rules for css and script as save_boost. If a saved boost for this site is on, name it in "instead_of" so it is switched off while you work.',
     input_schema: {
       type: 'object',
       properties: {
         css: { type: 'string', description: 'CSS to apply.' },
         hide: { type: 'array', items: { type: 'string' }, description: 'Selectors to hide.' },
         script: { type: 'string', description: 'JavaScript to run, as in a boost (openagent.onRoute and openagent.whenReady are available).' },
+        edits: {
+          type: 'array',
+          description: 'To change what you tried last WITHOUT sending it all again: small replacements in the last tried script or css. Leave css and script out when you use this.',
+          items: { type: 'object', properties: { in: { type: 'string', enum: ['script', 'css'] }, find: { type: 'string', description: 'Text that occurs exactly once in the last tried script or css.' }, replace: { type: 'string' } }, required: ['in', 'find', 'replace'] },
+        },
         instead_of: { type: 'string', description: 'Id of a saved boost to switch off while trying.' },
         wait_ms: { type: 'number', description: 'How long to let the page and script settle before the screenshot (default 1500, at most 6000).' },
       },
@@ -453,7 +458,10 @@ export const TOOL_DEFINITIONS = [
       apps.BOOST_GUIDE,
     input_schema: {
       type: 'object',
-      properties: { boost: { type: 'object', description: 'The full boost: id, name, description, site, hide, css, and script only if it adds a feature.' } },
+      properties: {
+        boost: { type: 'object', description: 'The full boost: id, name, description, site, hide, css, and script only if it adds a feature. With from_try, only id, name and description.' },
+        from_try: { type: 'boolean', description: 'Save what try_boost tried last in this tab: its css, hide list and script are taken as they were tried, so do not send them.' },
+      },
       required: ['boost'],
     },
   },
@@ -815,6 +823,7 @@ async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
   if (report.pending) faults.push(`${report.pending} request(s) to the browser were still unanswered after 40 seconds.`);
   if (page && page.textLength < 60) faults.push('The page shows almost nothing.');
   if (page?.overflowsSideways) faults.push('The page is wider than a full tab and scrolls sideways.');
+  if (page?.emptyColumns?.length) faults.push(`These columns are empty in every row: ${page.emptyColumns.map((name) => `"${name}"`).join(', ')}. Call run_adapter for the source: if the field is empty there too, the source's path or selector is wrong and must be fixed with save_adapter; if it has a value there, the page reads it under the wrong name (items are flat: item.customer_name, exactly as run_adapter printed).`);
   if (report.narrow?.overflowsSideways) faults.push('At phone width (390px) the page is wider than the screen and scrolls sideways.');
   if (page && page.images > 0 && page.imagesShown === 0) {
     faults.push(`None of the ${page.images} pictures are showing. A plain <img src> of a site's address cannot load in the sandbox: use oa.thumb(url) or set src from await oa.image(url).`);
@@ -1216,7 +1225,18 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       });
       const result = await adapters.runAdapter(spec, driver, { store });
       const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
-      return { text: adapters.formatRun(result, limit) };
+      // A field the spec names that comes back empty in every item is a wrong
+      // selector or path, and a page built on it shows an empty column.
+      const names = Object.keys(spec.data?.fields ?? spec.extract?.fields ?? {});
+      const items = result.items ?? [];
+      const blank = items.length >= 2 ? names.filter((name) => items.every((item) => item[name] == null || String(item[name]).trim() === '')) : [];
+      const warn = blank.length
+        ? `\n\nNOT RIGHT YET — ${blank.length} field(s) are empty in EVERY item: ${blank.join(', ')}. ` +
+          (spec.data
+            ? `Their paths are wrong. A path is where the value sits inside one item of the site's data, with dots for nesting (customer.name, total.amount), exactly as suggest_adapter listed it; the name on the left is yours to choose, the path on the right is not. Fix the paths with save_adapter and run_adapter again; do not drop the fields, and keep "more" so every page is still read.`
+            : 'Their selectors match nothing inside an item. Fix them with save_adapter (suggest_adapter lists selectors that do match) and run_adapter again; drop a field only if the page truly does not show it.')
+        : '';
+      return { text: adapters.formatRun(result, limit) + warn };
     }
 
     case 'suggest_adapter': {
@@ -1370,8 +1390,29 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       try { host = new URL(tab.url).hostname; } catch { host = ''; }
       if (!/^https?:/.test(tab.url || '') || !host) throw new Error('Open the site in the tab first: try_boost works on the page the tab is showing.');
       // Checked by the same rules as a saved boost, so what works here will save.
-      const checked = apps.validateBoost({ id: 'oa-try', name: 'try', description: 'try', site: host.replace(/^www\./, ''), hide: input.hide ?? [], css: String(input.css ?? ''), script: String(input.script ?? '') });
+      const draftKey = `boost.try.${ctx.tabId}`;
+      const site = host.replace(/^www\./, '');
+      const last = (await chrome.storage.session.get(draftKey))[draftKey];
+      const edits = Array.isArray(input.edits) ? input.edits : [];
+      let draft = { site, hide: input.hide ?? [], css: String(input.css ?? ''), script: String(input.script ?? '') };
+      if (edits.length) {
+        if (!last || last.site !== site) throw new Error('There is nothing tried in this tab to edit yet. Send css and script in full first.');
+        // Whatever is sent in full replaces that part; edits change the rest in place.
+        draft = { site, hide: input.hide ?? last.hide, css: input.css != null ? String(input.css) : last.css, script: input.script != null ? String(input.script) : last.script };
+        for (const [index, edit] of edits.entries()) {
+          const part = edit?.in === 'css' ? 'css' : 'script';
+          const find = String(edit?.find ?? '');
+          if (!find) throw new Error(`Edit ${index + 1} has no "find".`);
+          const count = draft[part].split(find).length - 1;
+          if (count !== 1) {
+            throw new Error(`Edit ${index + 1} was not applied and nothing was tried: its "find" occurs ${count} times in the last tried ${part}, and it must occur exactly once. ` + (count ? 'Include more of the text around it.' : `Copy it exactly, including spaces and line breaks. The ${part} starts: ${draft[part].slice(0, 300)}`));
+          }
+          draft[part] = draft[part].replace(find, () => String(edit.replace ?? ''));
+        }
+      }
+      const checked = apps.validateBoost({ id: 'oa-try', name: 'try', description: 'try', ...draft });
       if (!checked.ok) throw new Error(`Not tried:\n- ${checked.errors.join('\n- ')}`);
+      await chrome.storage.session.set({ [draftKey]: { site, hide: checked.boost.hide, css: checked.boost.css, script: checked.boost.script } });
       const notes = [];
       if (input.instead_of) {
         const store = adapters.createChromeStore();
@@ -1456,18 +1497,36 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       if (found.covered) notes.push(`NOT DONE — what you added sits on top of the page's content (it covers "${found.covered}"). Move the page content over by the width of what you added.`);
       const code = checked.boost.script;
       if (code && /location\s*\.\s*(href\s*=|assign\s*\(|replace\s*\()|location\s*=[^=]/.test(code)) notes.push('Your script sets location itself, which loads the whole site again on every press (slow, and it flashes). Where the site has its own link or button for that place, press that one instead (find it at press time and call .click()), so the site moves without reloading.');
-      if (code && /oa-/.test(code) && !/openagent\s*\.\s*onRoute/.test(code)) notes.push('Your script never uses openagent.onRoute, so on a site that changes pages without reloading, the marked item will be wrong after the first move. Mark the current item inside openagent.onRoute as well.');
+      if (code && /oa-/.test(code) && !/openagent\s*\.\s*onRoute/.test(code)) notes.push(`${/active|current|selected/i.test(code + checked.boost.css) ? 'NOT DONE — your' : 'Your'} script never uses openagent.onRoute, so on a site that changes pages without reloading, the marked item will be wrong after the first move. Mark the current item inside openagent.onRoute as well.`);
       if (code && /oa-/.test(code) && !/openagent\s*\.\s*whenReady/.test(code) && /<svg|viewBox|innerHTML\s*=/.test(code)) notes.push('Your script writes the icons, labels or addresses out by hand. Copied by hand they go stale the day the site changes its menu: read them from the site at run time inside openagent.whenReady (clone the icons, take the labels and links from the real items).');
+      if (code && /\p{Extended_Pictographic}/u.test(code + checked.boost.css)) notes.push('NOT DONE — your script or css uses emoji as icons or as a logo. Take the site\'s real ones: clone its svg or img elements at run time (cloneNode(true)).');
       if (found.overflow) notes.push('The page is now wider than the window (it scrolls sideways): something you added or moved is pushing it out.');
+      // What is still open after this trial. A boost is not saved over these.
+      const open = [/^SCRIPT (ERROR|DID NOT START)|NOTHING of yours/.test(scriptNote) ? scriptNote : '', ...notes.filter((note) => note.startsWith('NOT DONE'))].filter(Boolean);
+      await chrome.storage.session.set({ [draftKey]: { site, hide: checked.boost.hide, css: checked.boost.css, script: checked.boost.script, open } });
+      if (open.length) notes.push(`${open.length} thing(s) above must be fixed before this can be saved: save_boost will refuse until a trial comes back without them.`);
       const shot = await executeTool('screenshot', {}, ctx);
       return {
-        text: [`Tried on ${tab.url} (not saved).`, scriptNote, ...notes, 'Look at the screenshot: is every part there, readable, and where the user asked? If not, change it and try_boost again.', found.items ? `Before saving, USE it: what you tried is still live in this tab. Press one of your ${found.items} item(s) with click, take a screenshot, and check that the page went there, your element is still there and the right item is marked; open one menu too.` : '', 'Only when all of that holds, save_boost with the same css and script.'].filter(Boolean).join(' '),
+        text: [`Tried on ${tab.url} (not saved).`, scriptNote, ...notes, 'Look at the screenshot: is every part there, readable, and where the user asked? If not, change it and try_boost again.', found.items ? `Before saving, USE it: what you tried is still live in this tab. Press one of your ${found.items} item(s) with click, take a screenshot, and check that the page went there, your element is still there and the right item is marked; open one menu too.` : '', 'To fix something, send only edits ([{in:"script"|"css", find, replace}]), not the whole script again. Only when all of it holds, save_boost with from_try: true and boost: {id, name, description}.'].filter(Boolean).join(' '),
         imageDataUrl: shot.imageDataUrl,
       };
     }
 
     case 'save_boost': {
-      const saved = await apps.saveBoost(adapters.createChromeStore(), input.boost);
+      let wanted = input.boost;
+      if (input.from_try) {
+        const key = `boost.try.${ctx.tabId}`;
+        const tried = (await chrome.storage.session.get(key))[key];
+        if (!tried) throw new Error('Nothing has been tried in this tab, so there is nothing to save with from_try. Call try_boost first, or send the full boost.');
+        if (tried.open?.length) throw new Error(`Not saved: the last trial still had ${tried.open.length} thing(s) open. Fix them with try_boost (send only edits), and save when a trial comes back clean:\n- ${tried.open.map((note) => note.slice(0, 260)).join('\n- ')}`);
+        wanted = { ...(input.boost ?? {}), site: tried.site, hide: tried.hide, css: tried.css, script: tried.script };
+      } else if (input.boost?.script) {
+        // A script written out in full is held to the same rule when it is the one that was tried.
+        const key = `boost.try.${ctx.tabId}`;
+        const tried = (await chrome.storage.session.get(key))[key];
+        if (tried?.open?.length && tried.script === String(input.boost.script)) throw new Error(`Not saved: this is the script from the last trial, which still had ${tried.open.length} thing(s) open. Fix them with try_boost and save when a trial comes back clean:\n- ${tried.open.map((note) => note.slice(0, 260)).join('\n- ')}`);
+      }
+      const saved = await apps.saveBoost(adapters.createChromeStore(), wanted);
       if (!saved.ok) throw new Error(`Boost refused:\n- ${saved.errors.join('\n- ')}`);
       const what = `${saved.replaced ? 'Updated' : 'Created'} boost "${saved.boost.name}" (${saved.boost.id}) for ${saved.boost.site}.`;
       if (saved.needsAllow) {

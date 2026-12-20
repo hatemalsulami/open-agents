@@ -93,3 +93,11 @@ test('log: a saved conversation keeps its turns but not streaming fragments, pic
   assert.ok(JSON.stringify(kept[1].input).length < 200);
   assert.equal(eventsToKeep(Array.from({ length: 500 }, () => ({ kind: 'user', text: 'x' }))).length, 400);
 });
+
+test('log: each step says how long the agent took before it and how much it wrote to call it', () => {
+  const run = summarizeRun(events, meta);
+  assert.deepEqual(run.steps.map((step) => step.before), [2000, 37000, 8000]);
+  assert.equal(run.steps[0].wrote, 2);
+  assert.ok(run.steps[1].wrote > 20);
+  assert.ok(!JSON.stringify(run).includes('<body>'));
+});

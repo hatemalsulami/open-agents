@@ -17,6 +17,10 @@ export interface RunStep {
   tool: string;
   ms: number;
   state: 'ok' | 'error' | 'denied' | 'unfinished';
+  /** How long the agent took before calling this tool: its thinking and writing, in ms. */
+  before?: number;
+  /** How many characters the agent wrote to call it. A long one is slow. */
+  wrote?: number;
   /** The first line of what the tool answered. */
   note: string;
   /** For a tool that checks an app: the faults it reported. */
@@ -97,6 +101,9 @@ export function summarizeRun(events: LoggedEvent[], meta: RunMeta): RunRecord {
   let stopped = false;
   let replyChars = 0;
   const usage = { input: 0, output: 0, cached: 0, costUsd: 0, turns: 0 };
+  let idleSince = Number.isFinite(meta.startedAt) ? meta.startedAt : NaN;
+  const waited = new Map<string, number>();
+  const wrote = new Map<string, number>();
 
   for (const event of events) {
     if (event.kind === 'user' && !request) request = redactUrls(text(event.text, 600));
@@ -114,11 +121,18 @@ export function summarizeRun(events: LoggedEvent[], meta: RunMeta): RunRecord {
     const name = text(event.name, 60);
     if (event.state === 'running') {
       started.set(id, time(event.at));
+      if (Number.isFinite(idleSince) && Number.isFinite(time(event.at))) waited.set(id, Math.max(0, time(event.at) - idleSince));
+      try {
+        wrote.set(id, JSON.stringify(event.input ?? '').length);
+      } catch {
+        /* not countable */
+      }
       continue;
     }
     const began = started.get(id);
     started.delete(id);
     const ended = time(event.at);
+    if (Number.isFinite(ended)) idleSince = ended;
     const detail = typeof event.detail === 'string' ? event.detail : typeof event.summary === 'string' ? event.summary : '';
     const faults = name === 'save_app' || name === 'edit_app' || name === 'check_app' ? faultsIn(detail) : undefined;
     if (SAVING.has(name)) target = targetOf(event.input) || target;
@@ -128,6 +142,8 @@ export function summarizeRun(events: LoggedEvent[], meta: RunMeta): RunRecord {
       state: event.state === 'ok' ? 'ok' : event.state === 'denied' ? 'denied' : 'error',
       // What a step returned is not kept (it can be a page's content); what went wrong is.
       note: event.state === 'ok' ? '' : redactUrls(text(event.summary, 200)),
+      ...(waited.has(id) ? { before: waited.get(id) ?? 0 } : {}),
+      ...(wrote.has(id) ? { wrote: wrote.get(id) ?? 0 } : {}),
       ...(faults ? { faults } : {}),
     });
   }

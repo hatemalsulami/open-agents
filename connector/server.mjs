@@ -44,7 +44,7 @@ const PANEL_BRIEF =
   'When they ask for an app, a page, a dashboard, a feed or a board, build it with save_app (list_adapters first), read what save_app reports, fix faults with edit_app, and only then answer. To change an app they already have, get_app then edit_app. ' +
   'When they want things marked by what matters (needs me, noise, urgent), the app asks their AI with oa.sort; it never uses a keyword rule of your own. Anything an app does on a site goes through oa.act and a saved job. ' +
   'When an app needs a site that has no adapter yet, open the page that shows the list and call suggest_adapter once; it gives you the spec, so do not hunt for selectors by hand. When it offers the site\'s own data (D1, D2…), prefer that for dashboards and lists with details: it has more fields and more pages than what is drawn, and an app built on it can show a lot more. ' +
-  'When they want an existing site changed: inspect_element first on the part to change (it gives the real classes, colours, links and HTML, so nothing is guessed), then try_boost as many times as it takes, looking at each screenshot yourself, and save_boost once when it is right. try_boost needs nothing from the user; save_boost with a script needs their Allow, so never save a script you have not tried. To move or rebuild a part of a site (a nav into a side bar), build your own element and hide the site\'s, reusing its real logo, icons, links, colours and profile; do not restyle or move the site\'s own bar, its menus break. Never use emoji or colours of your own in place of the site\'s. If a layout request can mean two things (for example "the nav to the right": the items moved within the top bar, or the bar turned into a side bar), ask which in one short sentence before changing anything, and never report a change the screenshot does not show. Otherwise do the task in the browser, step by step, until it is really finished: read the page after each step and check it did what you meant. ' +
+  'When they want an existing site changed: inspect_element first on the part to change (it gives the real classes, colours, links and HTML, so nothing is guessed), then try_boost as many times as it takes, looking at each screenshot yourself (write the css and script in full once; after that send only small edits to it), and save_boost with from_try once it is right. try_boost needs nothing from the user; save_boost with a script needs their Allow, so never save a script you have not tried. To move or rebuild a part of a site (a nav into a side bar), build your own element and hide the site\'s, reusing its real logo, icons, links, colours and profile; do not restyle or move the site\'s own bar, its menus break. Never use emoji or colours of your own in place of the site\'s. If a layout request can mean two things (for example "the nav to the right": the items moved within the top bar, or the bar turned into a side bar), ask which in one short sentence before changing anything, and never report a change the screenshot does not show. Otherwise do the task in the browser, step by step, until it is really finished: read the page after each step and check it did what you meant. ' +
   'When they ask you to record, document or capture a flow or an experience on a site, call start_recording before the first step, do the walk, call note_step on each screen with what you notice, and stop_recording at the end. ' +
   'Before doing a task on a site by hand, call list_jobs once: if a saved job fits, run_job does it in one call with no page reading. When they ask you to save, remember or reuse a task you just did, call save_job; after a task they are likely to repeat, offer in one sentence to save it. ' +
   'You never type a password: ask the user to type it in the page, and carry on when they say it is done. ' +
@@ -53,6 +53,7 @@ const PANEL_BRIEF =
   'Answer briefly, in the user\'s language, in plain words; never paste code or ask them to copy anything.';
 
 const FAST_MODEL = process.env.OPENAGENT_FAST_MODEL || 'haiku';
+const EFFORT = ['low', 'medium', 'high', 'xhigh', 'max'].includes(process.env.OPENAGENT_EFFORT ?? '') ? process.env.OPENAGENT_EFFORT : '';
 const MAX_BODY = 12 * 1024 * 1024; // screenshots travel as base64
 const SELF = fileURLToPath(import.meta.url);
 const STATE_DIR = path.join(os.homedir(), '.openagent');
@@ -289,6 +290,8 @@ function startAgent(name, resume, fast) {
     ...(KEEP_SETTINGS ? [] : ['--setting-sources', '', '--disable-slash-commands']),
     '--append-system-prompt', PANEL_BRIEF,
     ...(fast ? ['--model', FAST_MODEL] : []),
+    // How hard Claude Code thinks between steps. Most of a build's time is that thinking, not the tools.
+    ...(!fast && EFFORT ? ['--effort', EFFORT] : []),
     ...(resume ? ['--resume', String(resume)] : []),
   ];
 

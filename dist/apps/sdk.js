@@ -44,6 +44,7 @@ export const SDK_SOURCE = `(() => {
       imagesShown: images.filter((img) => img.complete && img.naturalWidth > 0).length,
       width: innerWidth,
       overflowsSideways: root.scrollWidth > innerWidth + 4,
+      emptyColumns: (() => { const out = []; for (const table of document.querySelectorAll('table')) { const rows = [...table.querySelectorAll('tbody tr')]; if (rows.length < 3) continue; const heads = [...table.querySelectorAll('thead th')].map((th) => th.innerText.trim()); const width = Math.max(...rows.map((row) => row.cells.length)); for (let i = 0; i < width; i++) { const blank = rows.every((row) => { const cell = row.cells[i]; return !cell || (/^[\\s\u2014\u2013\\-–—.…]*$/.test(cell.innerText) && !cell.querySelector('img, svg, button, input, a')); }); if (blank && heads[i]) out.push(heads[i]); } } return out.slice(0, 8); })(),
       pageHeight: root.scrollHeight,
     } }, '*');
   });

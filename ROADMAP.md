@@ -307,6 +307,27 @@ bar, and four minutes is slow. NOT tried on Salla: its real dashboard may
 resist in ways the stand-in does not. Not built: picking by clicking on the
 site, and running a script in the page's own world.
 
+**Speed.** The build log now records, for each step, how long the agent took
+before it and how much it wrote. A real run showed the tools take under 3 s
+each; the time is the agent thinking between steps (30-100 s each). So:
+- `try_boost` takes small edits to what was tried last, and `save_boost` with
+  `from_try` saves the last trial without it being written out again.
+- A trial's open findings (script error, old part still showing, dead items,
+  covered content, emoji, a marked item that will go stale) block the save.
+- `OPENAGENT_EFFORT=low|medium|high` on the connector sets how hard Claude
+  Code thinks. Default unchanged.
+- Self-checks added on the way: a page reports columns empty in every row; a
+  source's test run names fields empty in every item.
+
+Measured with a real Claude Code on the stand-in dashboard, the nav request:
+default effort 250-534 s; low 76, 151, 143 s (one of three fully clean, one
+with an emoji, since gated); medium 73, 318, 66 s (uneven). Building the
+orders page at low effort took 76-130 s against 92 s, but was worse: wrong
+field paths or dropped fields, and fewer orders. So low effort is good for
+changing a site and not yet for building a page; it is a setting, not the
+default. Not tried on real sites. Next for speed: a Fast switch per request
+in the panel instead of a connector setting.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log
