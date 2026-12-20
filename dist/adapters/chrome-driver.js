@@ -9,12 +9,26 @@ async function waitForLoad(tabId) {
     const deadline = Date.now() + LOAD_TIMEOUT_MS;
     while (Date.now() < deadline) {
         const tab = await chrome.tabs.get(tabId);
-        if (tab.status === 'complete')
+        // The blank page the tab starts on is "complete" too. With several tabs
+        // opening at once the real page can take a moment to begin, so only the
+        // real page counts.
+        if (tab.status === 'complete' && /^https?:/.test(tab.url ?? ''))
             return;
         await sleep(200);
     }
     // A page that never reports "complete" may still be readable; the extractor
     // has its own wait, so this is not treated as an error.
+}
+// A tab sent to a site while its first blank page is still loading can lose
+// that navigation and sit blank for good. It showed up as roughly one read in
+// twenty failing when two sources were read at the same moment.
+async function waitForBlank(tabId) {
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+        if ((await chrome.tabs.get(tabId)).status === 'complete')
+            return;
+        await sleep(40);
+    }
 }
 // Runs INSIDE the page, in the page's own script world, as it starts loading.
 // Chrome never fires animation frames in a tab that is not on screen, and
@@ -87,6 +101,7 @@ export function createChromeDriver(options = {}) {
             chrome.tabs.onUpdated.addListener(onUpdated);
             try {
                 await options.onTabOpened?.(tabId);
+                await waitForBlank(tabId);
                 await chrome.tabs.update(tabId, { url: source.url });
                 await sleep(300); // let the blank page give way before polling for "complete"
                 await waitForLoad(tabId);

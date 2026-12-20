@@ -1,0 +1,155 @@
+// Unit tests for the app runtime: what an app may be, who may run it, and
+// what the broker lets it reach. They run against dist/ with no Chrome.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  BUILTIN_APPS,
+  approveApp,
+  buildAppPage,
+  createBroker,
+  formatAppList,
+  getApp,
+  isApproved,
+  listApps,
+  readingFromLastRun,
+  removeApp,
+  saveApp,
+  validateApp,
+} from '../dist/apps/index.js';
+
+const memoryStore = () => {
+  const data = new Map();
+  return {
+    get: async (key) => structuredClone(data.get(key)),
+    set: async (key, value) => void data.set(key, structuredClone(value)),
+  };
+};
+
+const app = (over = {}) => ({
+  id: 'calm-feed',
+  name: 'Calm feed',
+  version: 1,
+  description: 'A quiet list.',
+  permissions: { adapters: ['youtube.subscriptions'] },
+  html: '<!doctype html><p>hi</p>',
+  ...over,
+});
+
+const reading = { ok: true, fetchedAt: '2026-12-20T00:00:00.000Z', items: [{ title: 'A', url: 'https://site.test/a' }] };
+
+function brokerFor(manifest = app()) {
+  const calls = [];
+  const deps = {
+    store: memoryStore(),
+    runAdapter: async (id) => (calls.push(['run', id]), reading),
+    lastReading: async (id) => (calls.push(['last', id]), reading),
+    openUrl: async (url) => void calls.push(['open', url]),
+    fetchImage: async (url) => (calls.push(['image', url]), 'data:image/png;base64,AA=='),
+    language: () => ({ lang: 'ar', dir: 'rtl' }),
+  };
+  return { broker: createBroker(manifest, deps), calls };
+}
+
+test('every built-in app is a valid app', () => {
+  assert.ok(BUILTIN_APPS.length >= 1);
+  for (const builtin of BUILTIN_APPS) {
+    const checked = validateApp(builtin);
+    assert.equal(checked.ok, true, JSON.stringify(checked.errors));
+  }
+});
+
+test('an app must carry an id, a page and a list of adapters', () => {
+  assert.equal(validateApp(app()).ok, true);
+  assert.equal(validateApp(app({ id: 'Not An Id' })).ok, false);
+  assert.equal(validateApp(app({ html: '' })).ok, false);
+  assert.equal(validateApp(app({ permissions: { adapters: ['Not an adapter'] } })).ok, false);
+  // An app that reads nothing is still an app.
+  assert.equal(validateApp(app({ permissions: {} })).ok, true);
+  assert.equal(validateApp(null).ok, false);
+});
+
+test('built-in apps run without being asked about; saved ones wait for a yes', async () => {
+  const store = memoryStore();
+  const builtin = await getApp(store, BUILTIN_APPS[0].id);
+  assert.equal(await isApproved(store, builtin), true);
+
+  const saved = await saveApp(store, app());
+  assert.equal(saved.ok, true);
+  assert.equal(await isApproved(store, saved.app), false);
+  await approveApp(store, saved.app);
+  assert.equal(await isApproved(store, saved.app), true);
+});
+
+test('an app that asks for more than was agreed has to be agreed to again', async () => {
+  const store = memoryStore();
+  const first = await saveApp(store, app());
+  await approveApp(store, first.app);
+  const wider = await saveApp(store, app({ permissions: { adapters: ['youtube.subscriptions', 'x.following'] } }));
+  assert.equal(wider.app.version, 2);
+  assert.equal(await isApproved(store, wider.app), false);
+});
+
+test('a saved app that takes a built-in id is not trusted as built in', async () => {
+  const store = memoryStore();
+  const saved = await saveApp(store, app({ id: BUILTIN_APPS[0].id }));
+  assert.equal(await isApproved(store, saved.app), false);
+});
+
+test('apps are listed with where they came from, and can be removed', async () => {
+  const store = memoryStore();
+  await saveApp(store, app());
+  const listed = await listApps(store);
+  assert.deepEqual(listed.find((entry) => entry.id === 'calm-feed').origin, 'user');
+  assert.ok(listed.some((entry) => entry.origin === 'builtin' && entry.approved));
+  assert.match(formatAppList(listed), /calm-feed — Calm feed v1 \(user, waiting/);
+  assert.equal(await removeApp(store, 'calm-feed'), true);
+  assert.equal((await listApps(store)).some((entry) => entry.id === 'calm-feed'), false);
+});
+
+test('the broker reads only the adapters the app declared', async () => {
+  const { broker, calls } = brokerFor();
+  assert.deepEqual(await broker.handle('adapters.last', { id: 'youtube.subscriptions' }), reading);
+  await assert.rejects(broker.handle('adapters.run', { id: 'x.following' }), /no permission/);
+  assert.deepEqual(calls, [['last', 'youtube.subscriptions']]);
+});
+
+test('the broker opens and loads only addresses an adapter returned', async () => {
+  const { broker, calls } = brokerFor();
+  await assert.rejects(broker.handle('open', { url: 'https://site.test/a' }), /only use addresses/);
+  await broker.handle('adapters.run', { id: 'youtube.subscriptions' });
+  assert.equal(await broker.handle('open', { url: 'https://site.test/a' }), true);
+  assert.match(await broker.handle('image', { url: 'https://site.test/a' }), /^data:image/);
+  await assert.rejects(broker.handle('open', { url: 'https://evil.test/?leak=A' }), /only use addresses/);
+  await assert.rejects(broker.handle('image', { url: 'https://evil.test/?leak=A' }), /only use addresses/);
+  assert.equal(calls.some(([, url]) => String(url).includes('evil')), false);
+});
+
+test('the broker keeps a small private store per app and says who it is', async () => {
+  const { broker } = brokerFor();
+  assert.equal(await broker.handle('storage.get', { key: 'seen' }), null);
+  await broker.handle('storage.set', { key: 'seen', value: ['a'] });
+  assert.deepEqual(await broker.handle('storage.get', { key: 'seen' }), ['a']);
+  await assert.rejects(broker.handle('storage.set', { key: 'big', value: 'x'.repeat(250_000) }), /full/);
+  const info = await broker.handle('app.info');
+  assert.equal(info.dir, 'rtl');
+  assert.deepEqual(info.adapters, ['youtube.subscriptions']);
+  await assert.rejects(broker.handle('tabs.query', {}), /Unknown request/);
+});
+
+test('a reading says when it is old news and why', () => {
+  assert.deepEqual(readingFromLastRun(undefined), { ok: false, items: [] });
+  const stale = readingFromLastRun({
+    fetchedAt: '2026-12-19T00:00:00.000Z',
+    items: [{ title: 'A' }],
+    failure: { at: '2026-12-20T00:00:00.000Z', stage: 'signed-out', reason: 'Signed out of x.com.' },
+  });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.items.length, 1);
+  assert.equal(stale.problem, 'Signed out of x.com.');
+});
+
+test('the page handed to the sandbox carries the library before the app', () => {
+  const page = buildAppPage('<p>app</p>');
+  assert.ok(page.indexOf('window.oa') < page.indexOf('<p>app</p>'));
+});

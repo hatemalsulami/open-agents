@@ -8,6 +8,7 @@ import * as cdp from './cdp.js';
 // Compiled from TypeScript (src/adapters). A service worker cannot import()
 // lazily, so this is a static import and dist/ is committed to the repo.
 import * as adapters from '../dist/adapters/index.js';
+import * as apps from '../dist/apps/index.js';
 
 const INPUT_TOOLS = new Set(['click', 'type_text', 'press_key']);
 
@@ -370,6 +371,21 @@ export const TOOL_DEFINITIONS = [
       required: ['spec'],
     },
   },
+  {
+    name: 'list_apps',
+    description:
+      'List the user\'s apps: pages built on top of the sites they are signed in to, each reading only the adapters it declares. Use it when the user asks what apps they have or wants one opened.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'open_app',
+    description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
+    input_schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'App id from list_apps, e.g. "my-feed".' } },
+      required: ['id'],
+    },
+  },
 ];
 
 const PAGE_TOOLS = new Set([
@@ -695,6 +711,16 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
       return {
         text: `${saved.replaced ? 'Replaced' : 'Saved'} adapter "${saved.spec.id}" v${saved.spec.version}. Now call run_adapter to prove it works.`,
       };
+    }
+
+    case 'list_apps':
+      return { text: apps.formatAppList(await apps.listApps(adapters.createChromeStore())) };
+
+    case 'open_app': {
+      const app = await apps.getApp(adapters.createChromeStore(), String(input.id || ''));
+      if (!app) throw new Error(`No app named "${input.id}". Call list_apps to see what is there.`);
+      await apps.openAppTab(app.id);
+      return { text: `Opened "${app.name}" in its own tab.` };
     }
 
     case 'wait': {

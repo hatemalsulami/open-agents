@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- The app's frame may only ever show the sandbox page, so an app cannot
+       carry what it read to another address by sending its frame there. -->
+  <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
+  <title>OpenAgent</title>
+  <link rel="icon" href="../icons/icon32.png" />
+  <link rel="stylesheet" href="host.css" />
+</head>
+<body>
+  <main id="notice" class="notice" hidden>
+    <h1 id="notice-title"></h1>
+    <p id="notice-text"></p>
+    <ul id="notice-sources"></ul>
+    <div class="row">
+      <button id="allow" class="button" data-i18n="apps.allow" hidden></button>
+    </div>
+  </main>
+  <iframe id="frame" sandbox="allow-scripts" hidden></iframe>
+  <script type="module" src="host.js"></script>
+</body>
+</html>

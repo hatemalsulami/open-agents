@@ -331,3 +331,15 @@ test('validateSpec refuses malformed signedOut, key, clickEach and fallback', ()
   assert.equal(result.ok, false);
   assert.equal(result.errors.length, 4);
 });
+
+test('sources that finish at the same moment do not undo each other', async () => {
+  // A store slow enough that both saves read before either writes.
+  const data = new Map();
+  const slow = {
+    get: async (key) => (await new Promise((r) => setTimeout(r, 5)), structuredClone(data.get(key))),
+    set: async (key, value) => (await new Promise((r) => setTimeout(r, 5)), void data.set(key, structuredClone(value))),
+  };
+  const ok = (adapterId) => ({ ok: true, adapterId, version: 1, fetchedAt: '2026-12-20T00:00:00.000Z', items: [{ title: adapterId }] });
+  await Promise.all([saveLastRun(slow, ok('one.feed')), saveLastRun(slow, ok('two.feed'))]);
+  assert.deepEqual(Object.keys(await readLastRuns(slow)).sort(), ['one.feed', 'two.feed']);
+});

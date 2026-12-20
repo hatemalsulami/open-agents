@@ -1,12 +1,16 @@
 // Runs one adapter: open → extract → check the contract → record health.
 // No model is involved anywhere in this path; that is the whole point.
 import { checkContract } from './contract.js';
+import { inTurn } from './in-turn.js';
 const HEALTH_KEY = 'adapters.health';
 const SAMPLE_SIZE = 3;
 export async function readHealth(store) {
     return (await store.get(HEALTH_KEY)) ?? {};
 }
-async function recordHealth(store, result) {
+function recordHealth(store, result) {
+    return inTurn(HEALTH_KEY, () => writeHealth(store, result));
+}
+async function writeHealth(store, result) {
     const all = await readHealth(store);
     const health = all[result.adapterId] ?? { okCount: 0, failCount: 0 };
     if (result.ok) {

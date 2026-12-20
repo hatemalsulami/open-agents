@@ -2,6 +2,7 @@
 // No model is involved anywhere in this path; that is the whole point.
 
 import { checkContract } from './contract.js';
+import { inTurn } from './in-turn.js';
 import type { AdapterHealth, AdapterSpec, ExtractSpec, FailureStage, KeyValueStore, PageDriver, RawExtraction, RunResult } from './types.js';
 
 const HEALTH_KEY = 'adapters.health';
@@ -13,7 +14,11 @@ export async function readHealth(store: KeyValueStore): Promise<HealthMap> {
   return (await store.get<HealthMap>(HEALTH_KEY)) ?? {};
 }
 
-async function recordHealth(store: KeyValueStore, result: RunResult): Promise<void> {
+function recordHealth(store: KeyValueStore, result: RunResult): Promise<void> {
+  return inTurn(HEALTH_KEY, () => writeHealth(store, result));
+}
+
+async function writeHealth(store: KeyValueStore, result: RunResult): Promise<void> {
   const all = await readHealth(store);
   const health: AdapterHealth = all[result.adapterId] ?? { okCount: 0, failCount: 0 };
   if (result.ok) {

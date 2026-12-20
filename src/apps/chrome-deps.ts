@@ -1,0 +1,95 @@
+// The browser side of the broker, for an extension page. This is the only
+// file under src/apps that touches chrome.* or the network.
+
+import {
+  createChromeDriver,
+  createChromeStore,
+  getAdapter,
+  readLastRuns,
+  runAdapter,
+  saveLastRun,
+} from '../adapters/index.js';
+import type { BrokerDeps } from './broker.js';
+import { readingFromLastRun } from './readings.js';
+
+interface AppTab {
+  id?: number;
+  url?: string;
+  windowId?: number;
+}
+
+declare const chrome: {
+  runtime: { getURL(path: string): string };
+  tabs: {
+    create(options: { url: string; active?: boolean }): Promise<AppTab>;
+    query(filter: Record<string, never>): Promise<AppTab[]>;
+    update(tabId: number, options: { active: boolean }): Promise<AppTab>;
+  };
+  windows: { update(windowId: number, options: { focused: boolean }): Promise<unknown> };
+};
+
+const IMAGE_BYTES = 1_500_000;
+const HOST_PAGE = 'apps/host.html';
+
+export const appPageUrl = (id: string): string => chrome.runtime.getURL(`${HOST_PAGE}?id=${encodeURIComponent(id)}`);
+
+/** Opens the app as its own tab, or brings its tab forward when it is already open. */
+export async function openAppTab(id: string): Promise<void> {
+  const url = appPageUrl(id);
+  const open = (await chrome.tabs.query({})).find((tab) => tab.url === url);
+  if (open?.id === undefined) {
+    await chrome.tabs.create({ url, active: true });
+    return;
+  }
+  await chrome.tabs.update(open.id, { active: true });
+  if (open.windowId !== undefined) await chrome.windows.update(open.windowId, { focused: true });
+}
+
+function asDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('The picture could not be read.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function createChromeBrokerDeps(language: BrokerDeps['language']): BrokerDeps {
+  const store = createChromeStore();
+  const images = new Map<string, Promise<string>>();
+
+  const fetchImage = async (url: string): Promise<string> => {
+    const response = await fetch(url, { credentials: 'omit' });
+    if (!response.ok) throw new Error(`The picture could not be loaded (${response.status}).`);
+    const blob = await response.blob();
+    if (!blob.type.startsWith('image/')) throw new Error('That address is not a picture.');
+    if (blob.size > IMAGE_BYTES) throw new Error('That picture is too large.');
+    return asDataUrl(blob);
+  };
+
+  return {
+    store,
+    language,
+    async runAdapter(id) {
+      const spec = await getAdapter(store, id);
+      if (!spec) return { ok: false, items: [], problem: `No source named "${id}" is installed.` };
+      const result = await runAdapter(spec, createChromeDriver(), { store });
+      return readingFromLastRun(await saveLastRun(store, result));
+    },
+    async lastReading(id) {
+      return readingFromLastRun((await readLastRuns(store))[id]);
+    },
+    async openUrl(url) {
+      await chrome.tabs.create({ url, active: true });
+    },
+    fetchImage(url) {
+      let pending = images.get(url);
+      if (!pending) {
+        pending = fetchImage(url);
+        images.set(url, pending);
+        pending.catch(() => images.delete(url));
+      }
+      return pending;
+    },
+  };
+}

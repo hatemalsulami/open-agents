@@ -9,14 +9,26 @@
 <body>
   <header class="bar">
     <nav class="tabs" aria-label="OpenAgent">
-      <button class="tab" data-view="feed" data-i18n="nav.feed" aria-current="page"></button>
+      <button class="tab" data-view="apps" data-i18n="nav.apps" aria-current="page"></button>
+      <button class="tab" data-view="feed" data-i18n="nav.feed"></button>
       <button class="tab" data-view="agent" data-i18n="nav.agent"></button>
     </nav>
     <button class="icon-button" data-view="settings" data-icon="sliders" data-i18n-title="nav.settings"></button>
   </header>
 
+  <!-- Apps: pages built on top of your sites, each opening as its own tab -->
+  <main id="view-apps" class="view">
+    <div class="page-head">
+      <div>
+        <h1 data-i18n="apps.title"></h1>
+        <p class="lede" data-i18n="apps.intro"></p>
+      </div>
+    </div>
+    <div id="apps-list"></div>
+  </main>
+
   <!-- Feed: what your sites have for you, read without a model -->
-  <main id="view-feed" class="view">
+  <main id="view-feed" class="view" hidden>
     <div class="page-head">
       <div>
         <h1 data-i18n="feed.title"></h1>

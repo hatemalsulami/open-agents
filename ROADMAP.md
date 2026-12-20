@@ -71,11 +71,12 @@ fork, polishing individual sources beyond what an app needs.
 | Folder | Role |
 |---|---|
 | `src/adapters/` → `dist/adapters/` | The engine: sources as data, contracts, runner (TypeScript). |
-| `src/apps/` → `dist/apps/` | Apps, permission broker, in-app library (step 1; not there yet). |
+| `src/apps/` → `dist/apps/` | Apps as data, the permission broker, the registry, the in-app library, the built-in example (TypeScript). |
+| `apps/` | The page an app opens in (`host`) and the sandbox it runs in. |
 | `background/` | The agent, its tools, sessions, routines. |
 | `providers/` | Model connections. |
 | `connector/`, `src/connector/` | Lets agent apps on this computer (Claude Code, Gemini CLI) use the browser. |
-| `panel/` | The side panel: Feed, Agent, Settings. |
+| `panel/` | The side panel: Apps, Feed, Agent, Settings. |
 | `ui/` | Shared strings (Arabic and English) and icons. |
 | `sidepanel/` | The classic panel. Frozen: no new work. |
 
@@ -83,14 +84,21 @@ fork, polishing individual sources beyond what an app needs.
 
 Last updated 2026-12-20. All work is on the branch `claude/beautiful-goodall-1anp17`; `main` does not have it yet.
 
-The goal above was restated on 2026-12-20: the app a person builds is the product, and agent work serves it. Step 1 (An app runs) is next and not started.
+The goal above was restated on 2026-12-20: the app a person builds is the product, and agent work serves it.
+
+**Step 1 (An app runs) is built and proven in a test browser, not yet on the live sites.** An app is one piece of data (name, the sources it may read, its whole page). It opens as its own tab from the Apps view in the panel, or through the `list_apps` and `open_app` tools. It runs in a sandbox with no network and reaches the browser only through a broker that reads the sources the app declared, opens or loads only addresses those sources returned, and keeps a small private store. An app that did not ship with the extension asks first, naming what it will read. One app ships built in, "My feed" (YouTube and X in one page, in Arabic and English).
+
+- *Proven* in Chromium with the extension loaded and two local pages standing in for the sites: the app opens as a tab, shows both sources, Refresh brings new items, filter, search and "opened" marks work and survive a reload. A second app written to steal what it read got nothing out by fetch, image, script, stylesheet, frame, form, pop-up, WebSocket or by sending its own frame elsewhere.
+- *Not proven:* the built-in app on the real YouTube and X in the author's test Chrome. That is what closes step 1.
+- *Known gap:* an app can still open a WebRTC connection, which the sandbox policy cannot switch off. It does not matter for the built-in app; it has to be closed, or stated to the person, before apps written by others are run (step 4).
+
+Building it turned up two faults in reading sources, both fixed: two sources read at the same moment could overwrite each other's saved result, and about one such read in twenty failed because the tab was sent to the site before its first blank page had finished.
 
 What exists to build on:
 - **Sources.** YouTube and X read in hidden tabs through the extension's own code, proven live: 40 videos in about 5 seconds with thumbnails; 40 X posts in their original language in about 22 seconds. A signed-out site is reported at once (signs read from the live sites; a live signed-out run has not been done).
 - **The agent, as Claude Code.** Drives the browser from a terminal and from the panel on a subscription, with the browser tools and none of its own (confirmed live). Several agents can run at once, each in its own tab, and each is told where it starts (run end to end with a stand-in; one real run from the panel looked right). Calls wait for approval when the user chose that. One browser is driven at a time.
 - **The connector service** can start at sign-in with `npm run connector:install` (not yet run on a Mac).
-- **The app runtime** has a first draft in `docs/drafts/app-runtime.patch`: a manifest, a permission broker, a registry and the small library an app gets. It is unwired and does not build as is; treat it as notes for step 1.
-- **The Feed tab** shows the two sources in a fixed layout inside the panel. It is the closest thing to an app today and is what the first built-in app replaces.
+- **The Feed tab** shows the two sources in a fixed layout inside the panel. The built-in app does the same job as a real app; the tab can go once that app is proven live.
 
 Left open from the earlier plan, to pick up only if an app needs it: whether Claude Code reaches for a learned source before reading a page; a real multi-step task on live sites.
 

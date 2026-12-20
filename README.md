@@ -43,7 +43,9 @@ Then reload the extension and pick *"Local open-source model (WebLLM + WebGPU)"*
 
 Driving a page click by click costs a model call per step. An **adapter** removes the model from the loop: it is a small JSON description of how to read one thing from one site (which page, which elements, which fields) plus a **contract** its output must meet. Running one opens a background tab in your own signed-in session, extracts, checks the contract, closes the tab, and returns clean items — zero model calls.
 
-The **Feed** tab is the home screen of the side panel: it lists every adapter with its health, runs them with one button, and shows the items they return. It needs no AI provider at all. A broken adapter offers a one-click hand-off to the agent with a ready-made repair task.
+The **Apps** tab is the home screen of the side panel. An app is a page built on top of the sites you are signed in to: it opens as its own tab, reads only the adapters it declares, and runs in a sandbox with no network of its own. One example ships built in ("My feed": YouTube and X in one page).
+
+The **Feed** tab sits next to it: it lists every adapter with its health, runs them with one button, and shows the items they return. It needs no AI provider at all. A broken adapter offers a one-click hand-off to the agent with a ready-made repair task.
 
 The agent has three tools for the same runtime:
 
@@ -90,7 +92,7 @@ Replies appear word by word as the model writes them, with a live caret, instead
 The status bar shows the **estimated money** spent, not just token counts — in USD or SAR. Set **"Stop an agent after spending"** in Settings and an agent halts the moment its estimated spend reaches your limit and tells you why, rather than quietly burning credit. Costs also appear on every board card and in history. Estimates use public list prices and are marked with ≈; on-device models are always free.
 
 ### The interface
-The side panel (`panel/`) has three screens: **Feed**, **Agent** and **Settings** (provider, model, language). It is written from scratch with system fonts, CSS logical properties for right-to-left, and light and dark themes. Board, Routines and Knowledge live in the older **classic panel** (`sidepanel/`), which Settings opens in a tab.
+The side panel (`panel/`) has four screens: **Apps**, **Feed**, **Agent** and **Settings** (provider, model, language). It is written from scratch with system fonts, CSS logical properties for right-to-left, and light and dark themes. Board, Routines and Knowledge live in the older **classic panel** (`sidepanel/`), which Settings opens in a tab.
 
 ### Precise input mode — makes Google Sheets, Docs & Notion actually work
 Apps like Google Docs/Sheets/Slides, Notion and Figma ignore ordinary automated clicks (they check `event.isTrusted`). Precise input mode sends **real hardware-level input** through the Chrome DevTools Protocol, so the agent can genuinely edit them — the capability that lets Claude in Chrome fill spreadsheets. It is **automatic**: on by default only for the specific apps that need it, off everywhere else, so most browsing never triggers it. On those sites Chrome shows a *"started debugging this browser"* banner while the agent works — that is expected and safe, and clicking **Cancel** on it stops the agent immediately. Every debugging session is dropped the moment work finishes. Switch it to always-on or fully off in Settings. Password fields stay blocked in this mode too.

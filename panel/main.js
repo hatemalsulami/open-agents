@@ -6,10 +6,11 @@ import { applyIcons } from '../ui/icons.js';
 import { applyLanguage, getLanguage, t } from '../ui/i18n.js';
 import { createSetupForm, loadConfig } from '../ui/setup.js';
 import { createAgentView } from './agent-view.js';
+import { createAppsView } from './apps-view.js';
 import { createFeedView } from './feed-view.js';
 
 const $ = (id) => document.getElementById(id);
-const VIEW_NAMES = ['feed', 'agent', 'settings'];
+const VIEW_NAMES = ['apps', 'feed', 'agent', 'settings'];
 let languageSetting = 'auto';
 
 function showView(name) {
@@ -18,6 +19,7 @@ function showView(name) {
     if (control.dataset.view === name) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
   }
+  if (name === 'apps') apps.refresh();
   if (name === 'feed') feed.refresh();
   if (name === 'settings') {
     setupForm.load();
@@ -36,6 +38,8 @@ const feed = createFeedView({
     agent.compose(prompt);
   },
 });
+
+const apps = createAppsView({ list: $('apps-list') });
 
 const setupForm = createSetupForm($('setup-form'), { onSaved: () => agent.refresh() });
 
@@ -59,6 +63,7 @@ async function applyStoredLanguage() {
     button.setAttribute('aria-pressed', String(button.dataset.lang === getLanguage()));
   }
   agent.refresh();
+  apps.refresh();
   feed.refresh();
   renderConnector();
 }
