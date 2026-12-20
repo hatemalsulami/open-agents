@@ -206,6 +206,7 @@ export class AgentRun {
     this.streaming = config.streaming !== false && !provider.flattensHistory;
 
     this.ctx = {
+      owner: session,
       tabId: session.tabId,
       setTabId: (id) => {
         this.ctx.tabId = id;

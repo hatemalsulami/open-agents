@@ -14,7 +14,8 @@ import {
   removeBoost,
   allowBoost, boostScriptsAvailable, setBoostOn,
 } from '../dist/apps/index.js';
-import { t } from '../ui/i18n.js';
+import { listRecordings, removeRecording } from '../dist/record/index.js';
+import { getLanguage, t } from '../ui/i18n.js';
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -125,16 +126,48 @@ export function createAppsView({ list, create, onAsk }) {
     return card;
   }
 
+  // A recording is a walk the agent made: it is opened to read, edit and export.
+  function recordingRow(recording) {
+    const card = el('article', 'app');
+    card.dataset.recording = recording.id;
+    const head = el('div', 'app-head');
+    head.append(el('h2', '', recording.title));
+    if (recording.endedAt === null) head.append(el('span', 'tag', t('rec.recording')));
+    const actions = el('div', 'app-actions');
+    const open = el('button', 'button', t('rec.open'));
+    open.dataset.action = 'open';
+    open.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL(`apps/recording.html?id=${encodeURIComponent(recording.id)}`) }));
+    const remove = el('button', 'link', t('apps.remove'));
+    remove.dataset.action = 'remove';
+    remove.addEventListener('click', async () => { await removeRecording(store, recording.id); refresh(); });
+    actions.append(open, remove);
+    card.append(head, el('p', 'reads', t('rec.count', recording.screens.length, new Date(recording.startedAt).toLocaleDateString(getLanguage()))), actions);
+    return card;
+  }
+
+  function recordingsSection(recordings) {
+    const section = el('section', 'recordings');
+    const head = el('div', 'section-head');
+    const words = el('div');
+    words.append(el('h2', '', t('rec.heading')), el('p', 'hint', t('rec.hint')));
+    const start = el('button', 'button quiet small', t('rec.new'));
+    start.dataset.action = 'record';
+    start.addEventListener('click', () => onAsk(t('rec.recordPrompt')));
+    head.append(words, start);
+    section.append(head, ...recordings.slice().reverse().map(recordingRow));
+    return section;
+  }
+
   async function refresh() {
-    const [apps, adapters, boosts] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store)]);
+    const [apps, adapters, boosts, recordings] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store)]);
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
-    list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow));
+    list.replaceChildren(...apps.map((app) => row(app, titles)), ...boosts.map(boostRow), recordingsSection(recordings));
   }
 
   // An app saved by the agent shows up without the panel being reopened.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'])) refresh();
+    if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'] || changes['recordings.index'])) refresh();
   });
 
   return { refresh };

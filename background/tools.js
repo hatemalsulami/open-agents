@@ -9,6 +9,7 @@ import * as cdp from './cdp.js';
 // lazily, so this is a static import and dist/ is committed to the repo.
 import * as adapters from '../dist/adapters/index.js';
 import * as apps from '../dist/apps/index.js';
+import * as record from '../dist/record/index.js';
 
 const INPUT_TOOLS = new Set(['click', 'type_text', 'press_key']);
 
@@ -464,6 +465,32 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'start_recording',
+    description:
+      'Start recording a walk through a site, for when the user asks you to record, document or capture a flow or an experience step by step (a sign-up, a checkout, an onboarding). From now until stop_recording, every page you open and everything you click, type or choose is kept as a screen with a picture, in order. Start it BEFORE the first step of the walk, then do the walk as usual.',
+    input_schema: {
+      type: 'object',
+      properties: { title: { type: 'string', description: 'A short name for the walk, in the user\'s language, e.g. "Sign-up to first product".' } },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'note_step',
+    description:
+      'While recording: add what you notice about the screen you are on now to the recording (what the screen asks for, anything confusing, slow, missing or broken, how many fields). One or two plain sentences, in the user\'s language. Use it on every screen that matters; the pictures and the actions are kept without it.',
+    input_schema: {
+      type: 'object',
+      properties: { text: { type: 'string', description: 'What you notice about this screen.' } },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'stop_recording',
+    description:
+      'Finish the recording and open it for the user. Call it when the walk is done, or when you have to stop and hand over for good. If you only pause to ask the user for something (a password to type), do NOT stop: the recording carries on with their next message.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
     name: 'open_app',
     description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
     input_schema: {
@@ -726,7 +753,112 @@ async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
   return { text: lines.join('\n'), imageDataUrl };
 }
 
-export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
+// ---------------------------------------------------------------------------
+// Recording a walk: after each thing the agent does on a page, the screen it
+// led to is kept with a picture. What is kept, and how screens are told
+// apart, is decided in dist/record.
+// ---------------------------------------------------------------------------
+
+const ACTING_TOOLS = new Set(['navigate', 'click', 'type_text', 'select_option', 'press_key', 'open_tab', 'switch_tab']);
+const recordingOwner = (ctx) => String(ctx.owner?.id ?? 'shared');
+
+/** A picture of a tab, no wider than 1280 px, as a data: address. */
+async function pictureOfTab(tabId) {
+  const tab = await getTab(tabId);
+  // captureVisibleTab only sees the active tab, so focus is borrowed and handed back.
+  const [previouslyActive] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+  if (!tab.active) {
+    await chrome.tabs.update(tabId, { active: true });
+    await sleep(350);
+  }
+  // The agent's own marks on the page (its frame, pointer and "Typing…" label) stay out of the picture.
+  const marks = (hidden) =>
+    chrome.scripting
+      .executeScript({
+        target: { tabId },
+        func: (hide) => {
+          for (const id of ['__openagent_overlay', 'oa-pointer']) {
+            const node = document.getElementById(id);
+            if (node) node.style.visibility = hide ? 'hidden' : '';
+          }
+          return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        },
+        args: [hidden],
+      })
+      .catch(() => {});
+  let dataUrl;
+  try {
+    await marks(true);
+    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 80 });
+  } finally {
+    await marks(false);
+    if (previouslyActive && previouslyActive.id !== tabId) await chrome.tabs.update(previouslyActive.id, { active: true }).catch(() => {});
+  }
+  try {
+    const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    if (bitmap.width <= 1280) return dataUrl;
+    const canvas = new OffscreenCanvas(1280, Math.round((bitmap.height * 1280) / bitmap.width));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:image/jpeg;base64,${btoa(binary)}`;
+  } catch {
+    return dataUrl; // the full-size picture is better than none
+  }
+}
+
+/** What an action was, in words a person reads in the recording. */
+function describeAction(name, input, text) {
+  const said = String(text || '');
+  const quoted = (said.match(/"([^"]{1,80})"/) || [])[1];
+  switch (name) {
+    case 'navigate':
+      return input.url === 'back' ? 'Went back' : `Opened ${input.url}`;
+    case 'open_tab':
+      return `Opened ${input.url || 'a new tab'}`;
+    case 'switch_tab':
+      return 'Switched tab';
+    case 'click': {
+      const what = said.replace(/^Clicked (\(trusted input\) )?(\[[^\]]+\] )?/, '').split(/ href=| Now on:|\n/)[0].replace(/\.$/, '');
+      return `Clicked ${what || input.ref}`;
+    }
+    case 'type_text':
+      return `Typed "${String(input.text ?? '').slice(0, 80)}"${quoted ? ` into "${quoted}"` : ''}${input.press_enter ? ' and pressed Enter' : ''}`;
+    case 'select_option':
+      return quoted ? `Chose "${quoted}"` : 'Chose an option';
+    case 'press_key':
+      return `Pressed ${input.key}`;
+    default:
+      return '';
+  }
+}
+
+async function captureForRecording(ctx, action) {
+  const store = adapters.createChromeStore();
+  const open = await record.activeRecording(store, recordingOwner(ctx));
+  if (!open || !ctx.tabId) return null;
+  // Let the page the action led to arrive and draw.
+  await sleep(250);
+  const before = await getTab(ctx.tabId);
+  if (before.status === 'loading') await waitForLoad(ctx.tabId, 8000);
+  await sleep(350);
+  const tab = await getTab(ctx.tabId);
+  if (!/^https?:/i.test(tab.url || '')) return null;
+  const picture = await pictureOfTab(ctx.tabId).catch(() => undefined);
+  return record.recordCapture(store, open.id, { url: tab.url, title: tab.title || '', action, picture });
+}
+
+export async function executeTool(name, input, ctx, options = {}) {
+  const result = await runTool(name, input, ctx, options);
+  if (ACTING_TOOLS.has(name)) {
+    // Recording never fails the action it records.
+    await captureForRecording(ctx, describeAction(name, input, result?.text)).catch(() => {});
+  }
+  return result;
+}
+
+async function runTool(name, input, ctx, { inBatch = false } = {}) {
   switch (name) {
     case 'batch': {
       if (inBatch) throw new Error('A batch cannot contain another batch.');
@@ -980,6 +1112,44 @@ export async function executeTool(name, input, ctx, { inBatch = false } = {}) {
         return { text: `"${boost.name}" is switched on, but it carries a script the user has not allowed, so nothing of it is running. Ask them to press Allow on it in the Apps tab of the OpenAgent panel.` };
       }
       return { text: `"${boost.name}" is now ${input.on ? 'on' : 'off'} for ${boost.site}, including in open tabs of that site.` };
+    }
+
+    case 'start_recording': {
+      const store = adapters.createChromeStore();
+      const started = await record.startRecording(store, { title: String(input.title || ''), owner: recordingOwner(ctx) });
+      const first = await captureForRecording(ctx, '').catch(() => null);
+      return {
+        text:
+          `Recording "${started.title}" has started${first ? `, with the page you are on as screen 1 (${first.title || first.url})` : ''}. ` +
+          'Every page you open and everything you click, type or choose is now kept with a picture. ' +
+          'Do the walk as usual. On each screen that matters, call note_step with what you notice. Call stop_recording when the walk is finished.',
+      };
+    }
+
+    case 'note_step': {
+      const store = adapters.createChromeStore();
+      const open = await record.activeRecording(store, recordingOwner(ctx));
+      if (!open) throw new Error('Nothing is being recorded. Call start_recording first.');
+      // The screen may have changed without an action of yours (a redirect): look again first.
+      await captureForRecording(ctx, '').catch(() => {});
+      const screen = await record.noteScreen(store, open.id, String(input.text || ''));
+      if (!screen) throw new Error('The recording has no screen yet. Open the page first.');
+      return { text: `Noted on screen ${screen.n} (${screen.title || screen.url}).` };
+    }
+
+    case 'stop_recording': {
+      const store = adapters.createChromeStore();
+      const open = await record.activeRecording(store, recordingOwner(ctx));
+      if (!open) throw new Error('Nothing is being recorded.');
+      await captureForRecording(ctx, '').catch(() => {});
+      const done = await record.stopRecording(store, open.id);
+      await chrome.tabs.create({ url: chrome.runtime.getURL(`apps/recording.html?id=${encodeURIComponent(done.id)}`), active: false }).catch(() => {});
+      const lines = done.screens.map((screen) => `${screen.n}. ${screen.title || screen.url}: ${screen.actions.length} action(s)${screen.note ? ', noted' : ''}${screen.hasPicture ? '' : ', NO PICTURE'}`);
+      return {
+        text:
+          `Recording "${done.title}" is finished: ${done.screens.length} screen(s).\n${lines.join('\n')}\n` +
+          'It is open in its own tab, and the user finds it again in OpenAgent → Apps → Recordings, where they can edit the notes, copy each picture (to paste into Figma or a document) and download the whole walk as one page. Tell them that in one or two sentences; do not repeat the screens.',
+      };
     }
 
     case 'open_app': {

@@ -66,6 +66,7 @@ export function createMcpHandler(deps: McpDeps) {
               'OpenAgent lets the user build their own apps inside Chrome on top of the sites they are signed in to. So when the user asks you to create, build or make an "app", a page, a dashboard, a feed or a board from their sites, they mean an OpenAgent app: call list_adapters, then save_app. Never answer with code, files, a server or set-up steps for it. ' +
               'When they want an existing site to look or behave differently every time they visit it, that is a boost: save_boost. ' +
               'Call list_adapters first when the user wants a feed or list from a site: an adapter returns clean data with no page reading. ' +
+              'To record a walk through a site step by step: start_recording, do the walk, note_step on each screen, stop_recording. ' +
               'Otherwise navigate or open_tab, then read_page, then act. Ask the user before anything that posts, buys, sends or deletes.',
           });
         case 'ping':

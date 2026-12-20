@@ -112,6 +112,12 @@ Press **＋** to spawn another agent. Each one gets **its own Chrome tab group**
 ### Routines — agents on a schedule
 The **🕒** tab lets you save a task and a schedule: every day at 08:00, weekdays, weekly, every N minutes, or once at a specific time. Optionally give it a starting URL. Chrome fires the routine via `chrome.alarms`, the agent runs in the background, and you get a desktop notification with the result.
 
+### Record a walk through a site
+Ask the agent to record a flow (a sign-up, a checkout, an onboarding) and it keeps every screen it passes: a picture, what it did there, and what it noticed. The recording opens as its own page and stays under Apps → Recordings, where you can rewrite the notes, copy a picture to paste into Figma or a document, download the pictures, or download the whole walk as one page. The agent never types a password: it asks you to, then carries on.
+
+### Nothing is lost on a restart, and a build log to improve from
+Conversations are saved and come back after the browser or the extension restarts. Every request leaves a small record (the tools that ran, how long each took, how it ended, what it cost) with your Good / Not good and a note. Settings → Build log exports it as one file.
+
 ### Export everything
 The **⭳** button turns a session into a **self-contained HTML report** — full chat, every tool call with its arguments and output, and **every screenshot the agent took**, all embedded so a single file is shareable. **{ }** exports the raw JSON (conversation, context, usage) for pipelines.
 

@@ -479,7 +479,8 @@
         try { form.requestSubmit(); } catch { /* some forms have no submitter */ }
       }
     }
-    return `Typed into ${input.ref}${input.press_enter ? ' and pressed Enter' : ''}.`;
+    const field = truncate(el.labels?.[0]?.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || '', 60);
+    return `Typed into ${input.ref}${field ? ` "${field}"` : ''}${input.press_enter ? ' and pressed Enter' : ''}.`;
   }
 
   const KEY_CODES = {
