@@ -55,7 +55,20 @@ export function registerRun(runId, context) {
   runContexts.set(String(runId), context);
 }
 export function forgetRun(runId) {
+  const context = runContexts.get(String(runId));
   runContexts.delete(String(runId));
+  if (context) tidyBlankTab(context).catch(() => {});
+}
+
+/** A tab opened for an agent that then never used it is closed, not left behind. */
+async function tidyBlankTab(ctx) {
+  const id = ctx.blankTabId;
+  ctx.blankTabId = null;
+  if (id == null) return;
+  const tab = await chrome.tabs.get(id).catch(() => null);
+  if (!tab || (tab.url || tab.pendingUrl || 'about:blank') !== 'about:blank') return;
+  await chrome.tabs.remove(id).catch(() => {});
+  if (ctx.tabId === id) ctx.tabId = null;
 }
 
 /** Decides whether a call may run: resolves to true, or to the reason it may not. */
@@ -126,13 +139,18 @@ async function ensureTab(ctx, preferredTabId) {
     (preferredTabId != null && (await chrome.tabs.get(preferredTabId).catch(() => null))) ||
     (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   const taken = [shared, ...allContexts].some((other) => other !== ctx && other.tabId === tab?.id);
-  if (tab?.id != null && !taken) {
+  // One of the extension's own pages (the builder, the home page) is where the
+  // person is asking from, not a page to work on: steering it would close it.
+  const ours = /^chrome-extension:/i.test(tab?.url || '');
+  if (tab?.id != null && !taken && !ours) {
     ctx.tabId = tab.id;
     return null;
   }
   const opened = await chrome.tabs.create({ url: 'about:blank', active: false });
   ctx.tabId = opened.id;
+  ctx.blankTabId = opened.id;
   await ctx.onTabOpened(opened.id);
+  if (ours) return null;
   return tab ?? null; // the tab the user is looking at, which this agent was kept out of
 }
 

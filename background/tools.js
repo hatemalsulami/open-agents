@@ -716,7 +716,9 @@ async function trustedAction(name, input, ctx) {
  * @returns {Promise<{ text: string, imageDataUrl?: string }>}
  */
 async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
-  await apps.openAppTab(id, { fresh: true });
+  // With a builder open for this app it is shown there, beside the conversation; otherwise in its own tab.
+  const shown = await chrome.runtime.sendMessage({ type: 'oa-builder-show', app: id }).catch(() => null);
+  if (!shown?.ok) await apps.openAppTab(id, { fresh: true });
   const ask = () => chrome.runtime.sendMessage({ type: 'oa-app-inspect', app: id }).catch(() => null);
   const began = Date.now();
   let report = null;
@@ -734,7 +736,7 @@ async function checkApp(id, { allowWaitMs = 55_000 } = {}) {
       if (Date.now() - allowedAt > 40_000) break;
     } else if (report?.state === 'needs-allow') {
       if (waited > allowWaitMs) {
-        return { text: 'The app is saved and open in its own tab, but it has NOT run: the user has not pressed Allow in that tab yet. Ask them to press Allow, and when they say they have, call check_app to see whether it works.' };
+        return { text: 'The app is saved and open in front of the user, but it has NOT run: the user has not pressed Allow on it yet. Ask them to press Allow, and when they say they have, call check_app to see whether it works.' };
       }
     } else if (waited > 20_000) {
       return { text: 'The app is saved, but its tab did not answer, so it could not be checked. Call check_app to try again.' };

@@ -24,8 +24,8 @@ $('build').addEventListener('submit', (event) => {
   event.preventDefault();
   const text = $('want').value.trim();
   if (!text) return $('want').focus();
-  hand(text, true);
-  $('want').value = '';
+  // Built where it can be seen: this tab becomes the builder.
+  location.assign(`builder.html?${new URLSearchParams({ ask: 'create', say: text, send: '1' })}`);
   return undefined;
 });
 $('want').addEventListener('keydown', (event) => {
@@ -41,4 +41,9 @@ for (const key of ['launch.idea1', 'launch.idea2', 'launch.idea3']) {
   $('ideas').append(idea);
 }
 // Customize, Remix and the rest start a sentence the person finishes in the panel.
-createAppsView({ list: $('apps-list'), create: null, onAsk: (prompt) => hand(prompt, false) }).refresh();
+createAppsView({
+  list: $('apps-list'),
+  create: null,
+  onAsk: (prompt) => hand(prompt, false),
+  onBuild: (query) => location.assign(`builder.html?${new URLSearchParams(query)}`),
+}).refresh();

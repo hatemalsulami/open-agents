@@ -22,7 +22,8 @@ function el(tag, className, text) {
 }
 
 /** @param {{ onOpenSettings: () => void }} deps */
-export function createAgentView({ onOpenSettings }) {
+export function createAgentView({ onOpenSettings, onActivity = null, welcome = null }) {
+  let onFocused = null;
   const ui = {
     transcript: $('transcript'),
     input: $('input'),
@@ -86,6 +87,7 @@ export function createAgentView({ onOpenSettings }) {
         snapshots.set(session.id, session.events);
         usageBySession.set(session.id, session.usage);
         if (focus) activeId = session.id;
+        if (focus && onFocused) { onFocused(); onFocused = null; }
         if (session.id === activeId) renderTranscript();
         renderSessions();
         break;
@@ -102,6 +104,7 @@ export function createAgentView({ onOpenSettings }) {
           }
         }
         if (msg.sessionId !== activeId) break;
+        onActivity?.(msg.event);
         if (msg.event.kind === 'status') renderStatus(msg.event);
         else appendEvent(msg.event);
         if (msg.event.kind === 'usage') {
@@ -213,14 +216,16 @@ export function createAgentView({ onOpenSettings }) {
       cta.addEventListener('click', onOpenSettings);
       wrap.appendChild(cta);
     } else {
-      wrap.appendChild(el('h1', '', t('empty.taskTitle')));
-      wrap.appendChild(el('p', '', t('agent.welcomeHint')));
+      // Whoever hosts the view (the builder) can say what this conversation is for.
+      wrap.appendChild(el('h1', '', t(welcome?.title || 'empty.taskTitle')));
+      wrap.appendChild(el('p', '', t(welcome?.hint || 'agent.welcomeHint')));
       const starters = el('div', 'starters');
-      for (const key of ['empty.ex1', 'empty.ex2', 'empty.ex3']) {
+      for (const key of welcome?.starters || ['empty.ex1', 'empty.ex2', 'empty.ex3']) {
         const starter = el('button', 'starter', t(key));
         // Loaded into the composer rather than sent, so nothing runs by surprise.
         starter.addEventListener('click', () => {
           ui.input.value = t(key);
+          unfinished = null;
           autosize();
           ui.input.focus();
         });
@@ -573,6 +578,14 @@ export function createAgentView({ onOpenSettings }) {
       unfinished = null;
       autosize();
       send();
+    },
+    /** Opens a conversation of its own and resolves once it is the one shown. */
+    startNew(title) {
+      return new Promise((resolve) => {
+        onFocused = resolve;
+        post({ type: 'create_session', title });
+        setTimeout(resolve, 3000);
+      });
     },
     reportError: (message, stack) => post({ type: 'panel_error', message, stack }),
     /** The build log: how many runs it holds, as a file, or emptied. */

@@ -1,0 +1,35 @@
+/* The builder: the conversation beside the app it is building. Narrow first:
+   one column, the conversation on top; side by side from 860px. */
+html, body.builder { block-size: 100%; }
+body.builder { margin: 0; display: grid; grid-template-rows: minmax(280px, 46dvh) 1fr; min-block-size: 100dvh; background: var(--bg); color: var(--text); }
+.builder .talk, .builder .stage { min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
+.builder .talk { border-block-end: 1px solid var(--line); }
+.builder .talk-head { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; border-block-end: 1px solid var(--line); }
+.builder .talk-head h1 { margin: 0; font-size: 1rem; }
+.builder .back { color: var(--muted); font-size: 0.8125rem; text-decoration: none; }
+.builder .back:hover, .builder .back:focus-visible { color: var(--text); text-decoration: underline; }
+.builder iframe { flex: 1; inline-size: 100%; min-block-size: 0; border: 0; background: transparent; }
+.builder .stage { background: color-mix(in srgb, var(--line) 30%, var(--bg)); }
+.builder .stage-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px; background: var(--bg); border-block-end: 1px solid var(--line); }
+.builder .stage-words { flex: 1 1 200px; min-inline-size: 0; }
+.builder .stage-words h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.builder .stage-words .hint { margin: 2px 0 0; font-size: 0.8125rem; color: var(--muted); }
+.builder .steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 0.75rem; }
+.builder .steps li { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.builder .steps li.is-done { border-color: transparent; background: color-mix(in srgb, var(--accent, #5b46d6) 14%, transparent); color: var(--text); }
+.builder .steps li.is-now { border-color: var(--accent, #5b46d6); color: var(--text); font-weight: 600; }
+.builder .steps li.is-now span::before { content: ''; display: inline-block; inline-size: 6px; block-size: 6px; margin-inline-end: 6px; border-radius: 50%; background: var(--accent, #5b46d6); animation: builder-pulse 1s ease-in-out infinite; }
+.builder .steps li.is-failed { border-color: #b3261e; color: #b3261e; }
+@keyframes builder-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .builder .steps li.is-now span::before { animation: none; } }
+.builder .empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 24px; text-align: center; }
+.builder .empty h3 { margin: 8px 0 0; font-size: 1.125rem; }
+.builder .empty .hint { max-inline-size: 44ch; margin: 0; color: var(--muted); }
+.builder .empty-art { display: grid; grid-template-columns: 56px 56px; grid-template-rows: 36px 36px; gap: 8px; }
+.builder .empty-art span { border-radius: 10px; background: color-mix(in srgb, var(--accent, #5b46d6) 16%, transparent); }
+.builder .empty-art span:first-child { grid-row: span 2; }
+.builder #preview { margin: 12px; inline-size: calc(100% - 24px); border-radius: 12px; background: var(--bg); box-shadow: 0 1px 6px rgba(0, 0, 0, .12); }
+@media (min-width: 860px) {
+  body.builder { grid-template-rows: 100dvh; grid-template-columns: minmax(340px, 420px) 1fr; }
+  .builder .talk { border-block-end: 0; border-inline-end: 1px solid var(--line); }
+}

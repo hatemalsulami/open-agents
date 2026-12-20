@@ -28,7 +28,8 @@ startConnector();
 /** @type {Map<string, Session>} */
 const sessions = new Map();
 let sessionsCreated = 0;
-let panelPort = null;
+// Every place the panel is open: the side panel, a builder tab, the classic panel.
+const panelPorts = new Set();
 
 async function loadConfig() {
   const { config } = await chrome.storage.local.get('config');
@@ -44,9 +45,15 @@ async function loadConfig() {
 
 function send(message) {
   try {
-    panelPort?.postMessage(message);
+    for (const port of panelPorts) {
+      try {
+        port.postMessage(message);
+      } catch {
+        panelPorts.delete(port); // that panel closed; agents keep running
+      }
+    }
   } catch {
-    // panel closed; agents keep running
+    // agents keep running
   }
 }
 
@@ -128,7 +135,7 @@ function sessionForConnectorCall(owner) {
 setApprovalGate(
   createConnectorGate({
     approvalMode: async () => (await chrome.storage.local.get('config')).config?.approvalMode ?? DEFAULT_CONFIG.approvalMode,
-    panelOpen: () => panelPort !== null,
+    panelOpen: () => panelPorts.size > 0,
     ask: ({ owner, ...call }) => {
       const session = sessionForConnectorCall(owner);
       emitTo(session, { kind: 'approval_request', call });
@@ -562,7 +569,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'panel') return;
-  panelPort = port;
+  panelPorts.add(port);
 
   port.onMessage.addListener(async (msg) => {
     const session = msg.sessionId ? sessions.get(msg.sessionId) : null;
@@ -777,8 +784,9 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onDisconnect.addListener(() => {
-    if (panelPort === port) panelPort = null;
-    // Pending approvals can never be answered once the panel is gone.
+    panelPorts.delete(port);
+    if (panelPorts.size) return;
+    // Pending approvals can never be answered once the last panel is gone.
     for (const session of sessions.values()) {
       if (session.approvalResolver) {
         session.approvalResolver(false);

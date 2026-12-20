@@ -116,6 +116,7 @@ function run(app, deps) {
     if (health.startedAt !== started || Date.now() - started > 40_000) return clearInterval(shot);
     const quiet = !health.pending && Date.now() - (health.lastSettled || started) > 1500;
     if (!quiet || document.visibilityState !== 'visible' || Date.now() - started < 2500) return undefined;
+    if (window.parent !== window) return clearInterval(shot);
     clearInterval(shot);
     chrome.runtime.sendMessage({ type: 'oa-app-shot', app: app.id }).catch(() => {});
     return undefined;

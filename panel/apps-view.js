@@ -43,11 +43,11 @@ function art(label, picture, seed) {
   return box;
 }
 
-export function createAppsView({ list, create, onAsk }) {
+export function createAppsView({ list, create, onAsk, onBuild = null }) {
   const store = createChromeStore();
   let thumbs = {};
 
-  create?.addEventListener('click', () => onAsk(t('apps.createPrompt')));
+  create?.addEventListener('click', () => (onBuild ? onBuild({ ask: 'create' }) : onAsk(t('apps.createPrompt'))));
 
   function row(app, titles) {
     const card = el('article', 'app');
@@ -67,8 +67,8 @@ export function createAppsView({ list, create, onAsk }) {
       return node;
     };
     button('button', t('apps.open'), () => openAppTab(app.id)).dataset.action = 'open';
-    button('button quiet', t('apps.customize'), () => onAsk(t('apps.customizePrompt', app.name, app.id))).dataset.action = 'customize';
-    button('button quiet', t('apps.remix'), () => onAsk(t('apps.remixPrompt', app.name, app.id))).dataset.action = 'remix';
+    button('button quiet', t('apps.customize'), () => (onBuild ? onBuild({ ask: 'customize', app: app.id }) : onAsk(t('apps.customizePrompt', app.name, app.id)))).dataset.action = 'customize';
+    button('button quiet', t('apps.remix'), () => (onBuild ? onBuild({ ask: 'remix', app: app.id }) : onAsk(t('apps.remixPrompt', app.name, app.id)))).dataset.action = 'remix';
     if (app.origin === 'user') {
       button('link', t(changedBuiltIn ? 'apps.reset' : 'apps.remove'), async () => {
         await removeApp(store, app.id);
@@ -268,6 +268,14 @@ export function createAppsView({ list, create, onAsk }) {
     return section;
   }
 
+  // A boost has nothing to show until its site is open, so it is asked for in the conversation, not in the builder.
+  function newBoost() {
+    const start = el('button', 'button quiet small', t('boosts.new'));
+    start.dataset.action = 'new-boost';
+    start.addEventListener('click', () => onAsk(t('boosts.newPrompt')));
+    return start;
+  }
+
   // A boost someone saved as a file is added here; it arrives switched off.
   function importRow() {
     const row = el('div', 'import-row');
@@ -308,13 +316,14 @@ export function createAppsView({ list, create, onAsk }) {
     thumbs = saved['apps.thumbs'] || {};
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
-    const group = (name, title, hint, cards, tail) => {
+    const group = (name, title, hint, cards, tail, start) => {
       const section = el('section', 'group');
       section.dataset.group = name;
       const head = el('div', 'section-head');
       const words = el('div');
       words.append(el('h2', '', title), el('p', 'hint', hint));
       head.append(words);
+      if (start) head.append(start);
       const grid = el('div', 'cards');
       grid.append(...cards);
       section.append(head, grid);
@@ -323,7 +332,7 @@ export function createAppsView({ list, create, onAsk }) {
     };
     list.replaceChildren(
       group('pages', t('launch.pages'), t('launch.pagesHint'), apps.map((app) => row(app, titles))),
-      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), importRow()),
+      group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow), importRow(), newBoost()),
       jobsSection(jobs),
       recordingsSection(recordings),
     );

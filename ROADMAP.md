@@ -174,6 +174,8 @@ After: the same three requests each gave a working app with real data in it: a r
 
 Left open from the earlier plan, to pick up only if an app needs it: whether Claude Code reaches for a learned source before reading a page; a real multi-step task on live sites.
 
+**The builder: built on 2026-12-20, not yet on the author's Mac.** `apps/builder.html` is a full tab: the panel's own Agent view in a frame on one side, and the app's host page on the other. Create, Customize and Remix (pages) and the home page's build box open it; a boost is asked for with New boost, in the panel's conversation. The agent's check (`save_app`, `edit_app`, `check_app`) shows the app in an open builder instead of a tab of its own, and four steps (Read, Write, Check, Ready) follow the agent's tool calls. Along the way: every open panel now hears the agent (it was only the last one to connect), an agent never takes one of the extension's own pages as its working tab, and a blank tab opened for an agent that never used it is closed when the run ends. *Proven* in Chromium with a stand-in agent (23 checks, English and Arabic, phone width) and with a real Claude Code 2.1.191 on stand-in sites: one sentence gave a working three-tab board in 199 s, with the two refused saves and three fixes visible as they happened. *Not proven:* real sites, the author's Mac. *Known limits:* with the app also open in its own tab, the check may read either copy; the builder takes no launcher picture; the steps are inferred from tool calls, so the long stretch while the model writes shows as Write only after its first look at the sources.
+
 ## How we work
 
 - Build and unit-test in the repository (`npm test`). There is no linter.

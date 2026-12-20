@@ -28,7 +28,19 @@ function showView(name) {
   }
 }
 
-const agent = createAgentView({ onOpenSettings: () => showView('settings') });
+// Inside a builder tab the panel is only the conversation; the builder shows the app.
+const embed = new URLSearchParams(location.search);
+const embedded = embed.get('embed') === 'builder' && window.parent !== window;
+if (embedded) document.body.classList.add('embed');
+const openBuilder = (query) => chrome.tabs.create({ url: chrome.runtime.getURL(`apps/builder.html?${new URLSearchParams(query)}`) });
+
+const agent = createAgentView({
+  onOpenSettings: () => (embedded ? chrome.runtime.openOptionsPage() : showView('settings')),
+  welcome: embedded ? { title: 'builder.welcomeTitle', hint: 'builder.welcomeHint', starters: ['launch.idea1', 'launch.idea2', 'launch.idea3'] } : null,
+  onActivity: embedded
+    ? (event) => window.parent.postMessage({ type: 'oa-builder-activity', event: { kind: event.kind, name: event.name, state: event.state, stopped: event.stopped } }, location.origin)
+    : null,
+});
 
 const feed = createFeedView({
   list: $('feed-list'),
@@ -49,10 +61,13 @@ const apps = createAppsView({
     showView('agent');
     agent.compose(prompt, { unfinished: true });
   },
+  // A page is built in a tab of its own, where it can be seen taking shape.
+  onBuild: openBuilder,
 });
 
 // A request made on the home page arrives here: the panel is where the agent works.
 async function takeHandedRequest() {
+  if (embedded) return;
   const { 'launcher.ask': ask } = await chrome.storage.local.get('launcher.ask');
   if (!ask || typeof ask.text !== 'string' || Date.now() - (ask.at || 0) > 60_000) return;
   await chrome.storage.local.remove('launcher.ask');
@@ -155,6 +170,17 @@ window.addEventListener('unhandledrejection', (event) => {
   agent.reportError(String(event.reason?.message || event.reason));
 });
 
-applyStoredLanguage();
+// A builder starts a conversation of its own, with its request ready in the box.
+async function startEmbedded() {
+  showView('agent');
+  const name = embed.get('name') || '';
+  await agent.startNew(name || t('builder.newApp'));
+  const say = embed.get('say');
+  if (say) return embed.get('send') ? agent.submit(say) : agent.compose(say);
+  const ask = embed.get('ask');
+  if (ask === 'customize') return agent.compose(t('apps.customizePrompt', name, embed.get('app')), { unfinished: true });
+  if (ask === 'remix') return agent.compose(t('apps.remixPrompt', name, embed.get('app')), { unfinished: true });
+  return agent.compose(t('builder.createPrompt'), { unfinished: true });
+}
 
-takeHandedRequest();
+applyStoredLanguage().then(() => (embedded ? startEmbedded() : takeHandedRequest()));
