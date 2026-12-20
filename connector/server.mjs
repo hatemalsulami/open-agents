@@ -33,6 +33,7 @@ import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED, OTHER
 const SERVE = process.argv.includes('--serve');
 const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
 const CLAUDE = process.env.OPENAGENT_CLAUDE || 'claude';
+const KEEP_SETTINGS = process.env.OPENAGENT_KEEP_SETTINGS === '1';
 const MAX_BODY = 12 * 1024 * 1024; // screenshots travel as base64
 const SELF = fileURLToPath(import.meta.url);
 const STATE_DIR = path.join(os.homedir(), '.openagent');
@@ -207,6 +208,11 @@ function startAgent(name, resume) {
     '--strict-mcp-config',
     '--tools', '',
     '--allowedTools', 'mcp__openagent',
+    // The person's own Claude Code set-up (plugins, hooks, skills) is for
+    // their coding, and its instructions get in the way of building apps, so
+    // none of their settings are loaded. Their sign-in is not a setting and
+    // still applies. OPENAGENT_KEEP_SETTINGS=1 loads them as before.
+    ...(KEEP_SETTINGS ? [] : ['--setting-sources', '', '--disable-slash-commands']),
     ...(resume ? ['--resume', String(resume)] : []),
   ];
 

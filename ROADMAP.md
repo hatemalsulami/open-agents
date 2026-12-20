@@ -110,7 +110,7 @@ Asked for next by the author, in this order:
 
 Found by the same run: the agent had no way to switch a boost on or off (now `set_boost`), and Customize, Remix and Create could be sent before the sentence was finished (now refused, with a note).
 
-*Seen, not changed:* the author's own Claude Code plugins and start-up hooks are loaded into the panel's agent, and put their own instructions in front of it. That may be part of why apps it built came out odd. Whether to start it without them is undecided.
+**The panel's agent starts without the person's own Claude Code set-up** (decided by the author on 2026-12-20). Their plugins, hooks and skills are for their coding; loaded into the panel's agent they put their own instructions in front of it. Claude Code is now started with none of the person's settings loaded; their sign-in is not a setting and still applies. `OPENAGENT_KEEP_SETTINGS=1` before `npm run connector` loads them as before. *Proven* with the Mac's Claude Code version through the real connector: a test hook that changed every reply was left out, and the tools and several messages still worked. *Not proven* on the Mac, where sign-in is by subscription. Cost: a model chosen in the person's settings is not used; the agent runs on Claude Code's default model. (Claude Code's `--safe-mode` was tried and cannot be used: it switches the browser tools off too.)
 
 Building step 1 turned up two faults in reading sources, both fixed: two sources read at the same moment could overwrite each other's saved result, and about one such read in twenty failed because the tab was sent to the site before its first blank page had finished.
 
