@@ -22,7 +22,8 @@
   <iframe id="frame" sandbox="allow-scripts" hidden></iframe>
   <!-- The real page of something the app pointed at. It belongs to the host:
        the app asks for it to be shown and cannot look inside. -->
-  <aside id="pane" class="pane" hidden>
+  <div id="pane-backdrop" class="pane-backdrop" hidden></div>
+  <aside id="pane" class="pane" data-shape="side" hidden>
     <div class="pane-bar">
       <button id="pane-close" class="pane-button" data-i18n-title="apps.viewClose">✕</button>
       <span id="pane-site" class="pane-site" dir="ltr"></span>

@@ -1,5 +1,6 @@
 export { createBroker } from './broker.js';
 export type { AdapterReading, Broker, BrokerDeps } from './broker.js';
+export type { Pane, PaneRequest } from './chrome-deps.js';
 export { BUILTIN_APPS } from './builtin/index.js';
 export { allowFramingInTab, appPageUrl, createChromeBrokerDeps, openAppTab } from './chrome-deps.js';
 export { formatAppList } from './format.js';

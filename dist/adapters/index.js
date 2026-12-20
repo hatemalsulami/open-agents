@@ -6,4 +6,5 @@ export { getAdapter, listAdapters, removeAdapter, saveAdapter } from './registry
 export { readLastRuns, saveLastRun } from './results.js';
 export { applyFallbacks, readHealth, runAdapter } from './runner.js';
 export { hostOnSite, validateSpec } from './spec.js';
+export { resolveView } from './view.js';
 export { BUILTIN_ADAPTERS } from './builtin/index.js';

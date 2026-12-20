@@ -6,7 +6,7 @@ const TITLE = ['h3 a', 'a#video-title-link', 'h3'];
 const LINK = ['h3 a[href]', 'a[href*="/watch?v="]', 'a[href*="/shorts/"]'];
 export const youtubeSubscriptions = {
     id: 'youtube.subscriptions',
-    version: 3,
+    version: 4,
     title: 'YouTube subscriptions',
     site: 'youtube.com',
     kind: 'read',
@@ -45,5 +45,12 @@ export const youtubeSubscriptions = {
             channel: { type: 'string', required: false },
             thumbnail: { type: 'url', required: false },
         },
+    },
+    // The site's own player, alone.
+    view: {
+        match: '(?:[?&]v=|/shorts/)([\\w-]{11})',
+        to: 'https://www.youtube.com/embed/$1?autoplay=1',
+        shape: 'wide',
+        referer: 'https://www.youtube.com/',
     },
 };

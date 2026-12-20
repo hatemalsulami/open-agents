@@ -41,19 +41,27 @@ const sendToViewer = async (url) => {
   paneFrame.contentDocument.getElementById('site').src = url;
 };
 const paneControls = {
-  async showView(url) {
-    paneUrl = url;
-    $('pane-site').textContent = new URL(url).hostname.replace(/^www\./, '');
+  async show({ url, original, shape }) {
+    paneUrl = original;
+    pane.dataset.shape = shape;
+    $('pane-site').textContent = new URL(original).hostname.replace(/^www\./, '');
     pane.hidden = false;
+    // A pop-up dims the app behind it; the side pane leaves it usable.
+    $('pane-backdrop').hidden = shape === 'side';
     await sendToViewer(url);
   },
-  async closeView() {
+  async close() {
     paneUrl = '';
     pane.hidden = true;
+    $('pane-backdrop').hidden = true;
     await sendToViewer('about:blank');
   },
 };
-$('pane-close').addEventListener('click', () => paneControls.closeView());
+$('pane-close').addEventListener('click', () => paneControls.close());
+$('pane-backdrop').addEventListener('click', () => paneControls.close());
+addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !pane.hidden) paneControls.close();
+});
 $('pane-open').addEventListener('click', () => paneUrl && chrome.tabs.create({ url: paneUrl, active: true }));
 
 function run(app, deps) {
@@ -91,9 +99,9 @@ async function start() {
   $('pane-close').setAttribute('aria-label', t('apps.viewClose'));
 
   const id = new URLSearchParams(location.search).get('id') || '';
-  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls);
   const tab = await chrome.tabs.getCurrent();
   if (tab?.id !== undefined) await allowFramingInTab(tab.id);
+  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id);
   const app = await getApp(deps.store, id);
   if (!app) {
     showNotice(t('apps.missing'), t('apps.missingHelp'));

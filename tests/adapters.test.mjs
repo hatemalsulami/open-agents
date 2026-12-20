@@ -214,7 +214,7 @@ test('formatters produce compact text for the agent', async () => {
   assert.match(formatRun(failed), /save_adapter/);
 
   const list = formatList(await listAdapters(store), await readHealth(store));
-  assert.match(list, /youtube\.subscriptions v3 \[builtin\].*never run/);
+  assert.match(list, /youtube\.subscriptions v4 \[builtin\].*never run/);
 });
 
 test('runAdapter retries once, visibly, when the page did not render, then succeeds', async () => {
@@ -342,4 +342,33 @@ test('sources that finish at the same moment do not undo each other', async () =
   const ok = (adapterId) => ({ ok: true, adapterId, version: 1, fetchedAt: '2026-12-20T00:00:00.000Z', items: [{ title: adapterId }] });
   await Promise.all([saveLastRun(slow, ok('one.feed')), saveLastRun(slow, ok('two.feed'))]);
   assert.deepEqual(Object.keys(await readLastRuns(slow)).sort(), ['one.feed', 'two.feed']);
+});
+
+test('each built-in source knows how to show one item alone', async () => {
+  const { BUILTIN_ADAPTERS, resolveView } = await import('../dist/adapters/index.js');
+  const rules = BUILTIN_ADAPTERS.map((spec) => spec.view);
+  const cases = [
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3s', 'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1', 'wide'],
+    ['https://www.youtube.com/shorts/abcdefghijk', 'https://www.youtube.com/embed/abcdefghijk?autoplay=1', 'wide'],
+    ['https://x.com/someone/status/1234567890', 'https://platform.twitter.com/embed/Tweet.html?id=1234567890&dnt=true', 'card'],
+    ['https://www.instagram.com/p/Cabc_12-x/', 'https://www.instagram.com/p/Cabc_12-x/embed/', 'card'],
+    ['https://www.instagram.com/someone/reel/Cxyz/', 'https://www.instagram.com/reel/Cxyz/embed/', 'card'],
+    ['https://www.tiktok.com/@someone/video/7412345678901234567', 'https://www.tiktok.com/player/v1/7412345678901234567?autoplay=1', 'tall'],
+  ];
+  for (const [address, url, shape] of cases) {
+    const found = resolveView(address, rules);
+    assert.equal(found?.url, url, address);
+    assert.equal(found?.shape, shape, address);
+  }
+  assert.equal(resolveView('https://example.com/article/1', rules), undefined);
+});
+
+test('a source may say how to show one item, and a wrong rule is refused', async () => {
+  const { BUILTIN_ADAPTERS } = await import('../dist/adapters/index.js');
+  const spec = structuredClone(BUILTIN_ADAPTERS[0]);
+  assert.equal(validateSpec(spec).spec.view.shape, 'wide');
+  spec.view = { match: '(', to: 'http://not-https.test/$1', shape: 'round' };
+  const refused = validateSpec(spec);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.errors.length, 3);
 });

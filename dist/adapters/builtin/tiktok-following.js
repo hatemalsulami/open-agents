@@ -46,4 +46,6 @@ export const tiktokFollowing = {
             thumbnail: { type: 'url', required: false },
         },
     },
+    // The site's own player, alone.
+    view: { match: '/video/(\\d+)', to: 'https://www.tiktok.com/player/v1/$1?autoplay=1', shape: 'tall' },
 };

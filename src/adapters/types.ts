@@ -103,6 +103,24 @@ export interface AdapterSpec {
   source: SourceSpec;
   extract: ExtractSpec;
   contract: Contract;
+  /** How one item is best shown on its own, when the site offers a way. */
+  view?: ViewRule;
+}
+
+/**
+ * Turns an item's address into the address of the site's own embeddable
+ * player or card, so an app can show just the video or just the post instead
+ * of the whole page.
+ */
+export interface ViewRule {
+  /** Regular expression run against the item's address. */
+  match: string;
+  /** The embeddable address, with $1, $2… from the match. Must be https. */
+  to: string;
+  /** wide: a 16:9 video. tall: a 9:16 video. card: a post. */
+  shape?: 'wide' | 'tall' | 'card';
+  /** Some players only start when told which page they are shown on. */
+  referer?: string;
 }
 
 export type Item = Record<string, string>;

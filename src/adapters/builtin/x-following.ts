@@ -8,7 +8,7 @@ import type { AdapterSpec } from '../types.js';
 // original back; it is found by its place, not its label, which is translated.
 export const xFollowing: AdapterSpec = {
   id: 'x.following',
-  version: 2,
+  version: 3,
   title: 'X following',
   site: 'x.com',
   kind: 'read',
@@ -44,4 +44,6 @@ export const xFollowing: AdapterSpec = {
       postedAt: { type: 'string', required: false, pattern: '^\\d{4}-\\d{2}-\\d{2}T' },
     },
   },
+  // The site's own embeddable post.
+  view: { match: '/status/(\\d+)', to: 'https://platform.twitter.com/embed/Tweet.html?id=$1&dnt=true', shape: 'card' },
 };

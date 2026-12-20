@@ -50,4 +50,6 @@ export const instagramFeed = {
             postedAt: { type: 'string', required: false, pattern: '^\\d{4}-\\d{2}-\\d{2}T' },
         },
     },
+    // The site's own embeddable post.
+    view: { match: 'instagram\\.com/(?:[^/]+/)?(p|reel)/([\\w-]+)', to: 'https://www.instagram.com/$1/$2/embed/', shape: 'card' },
 };

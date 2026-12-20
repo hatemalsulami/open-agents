@@ -46,6 +46,32 @@ function readPattern(value, path, errors) {
         return undefined;
     }
 }
+function readView(value, errors) {
+    if (!isObj(value)) {
+        errors.push('view must be {"match": "regular expression", "to": "https://… with $1"}.');
+        return undefined;
+    }
+    const match = readPattern(value.match, 'view.match', errors);
+    const to = isStr(value.to) && /^https:\/\/[^\s]+$/.test(value.to) && value.to.length <= 300 ? value.to : '';
+    if (!to)
+        errors.push('view.to must be an https address of at most 300 characters.');
+    const shape = value.shape === undefined ? undefined : value.shape;
+    if (shape !== undefined && shape !== 'wide' && shape !== 'tall' && shape !== 'card') {
+        errors.push('view.shape must be "wide", "tall" or "card".');
+    }
+    const referer = value.referer === undefined ? undefined : value.referer;
+    if (referer !== undefined && !(isStr(referer) && /^https:\/\/[^\s]+$/.test(referer) && referer.length <= 200)) {
+        errors.push('view.referer must be an https address.');
+    }
+    if (!match || !to)
+        return undefined;
+    return {
+        match,
+        to,
+        ...(shape === 'wide' || shape === 'tall' || shape === 'card' ? { shape } : {}),
+        ...(isStr(referer) ? { referer } : {}),
+    };
+}
 function readSignedOut(value, errors) {
     if (!isObj(value) || (value.url === undefined && value.sel === undefined)) {
         errors.push('source.signedOut must give "url" (a regular expression), "sel" (a CSS selector), or both.');
@@ -285,7 +311,8 @@ export function validateSpec(input) {
     const source = readSource(input.source, site, errors);
     const extract = readExtract(input.extract, errors);
     const contract = readContract(input.contract, extract ? Object.keys(extract.fields) : [], errors);
+    const view = input.view === undefined ? undefined : readView(input.view, errors);
     if (errors.length > 0 || !source || !extract || !contract)
         return { ok: false, errors };
-    return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, contract } };
+    return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, contract, ...(view ? { view } : {}) } };
 }

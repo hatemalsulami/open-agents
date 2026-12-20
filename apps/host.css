@@ -35,3 +35,14 @@ body { display: flex; }
 @media (max-width: 760px) {
   .pane { position: fixed; inset: 0; inline-size: 100%; border: 0; }
 }
+
+/* A single item on its own: the site's player or post card, centred over the app. */
+.pane-backdrop { position: fixed; inset: 0; background: rgba(8, 7, 14, 0.62); z-index: 1; }
+.pane-backdrop[hidden] { display: none; }
+.pane:not([data-shape="side"]) {
+  position: fixed; z-index: 2; inset: 0; margin: auto; border: 1px solid var(--line); border-radius: 14px;
+  overflow: hidden; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+.pane[data-shape="wide"] { inline-size: min(1040px, 94vw); block-size: min(calc(min(1040px, 94vw) * 9 / 16 + 50px), 92vh); }
+.pane[data-shape="tall"] { block-size: min(860px, 94vh); inline-size: min(calc((min(860px, 94vh) - 50px) * 9 / 16), 96vw); }
+.pane[data-shape="card"] { inline-size: min(580px, 96vw); block-size: min(820px, 92vh); }

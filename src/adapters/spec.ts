@@ -2,7 +2,7 @@
 // file) before it is stored or run. Everything an adapter may do is decided
 // here: read-only, https, and confined to its own site.
 
-import type { AdapterSpec, Contract, ExtractSpec, FieldFallback, FieldRule, FieldSpec, Selector, SignedOutSpec, SourceSpec } from './types.js';
+import type { AdapterSpec, Contract, ExtractSpec, FieldFallback, FieldRule, FieldSpec, Selector, SignedOutSpec, SourceSpec, ViewRule } from './types.js';
 
 export type SpecValidation = { ok: true; spec: AdapterSpec } | { ok: false; errors: string[] };
 
@@ -53,6 +53,31 @@ function readPattern(value: unknown, path: string, errors: string[]): string | u
     errors.push(`${path} is not a valid regular expression.`);
     return undefined;
   }
+}
+
+function readView(value: unknown, errors: string[]): ViewRule | undefined {
+  if (!isObj(value)) {
+    errors.push('view must be {"match": "regular expression", "to": "https://… with $1"}.');
+    return undefined;
+  }
+  const match = readPattern(value.match, 'view.match', errors);
+  const to = isStr(value.to) && /^https:\/\/[^\s]+$/.test(value.to) && value.to.length <= 300 ? value.to : '';
+  if (!to) errors.push('view.to must be an https address of at most 300 characters.');
+  const shape = value.shape === undefined ? undefined : value.shape;
+  if (shape !== undefined && shape !== 'wide' && shape !== 'tall' && shape !== 'card') {
+    errors.push('view.shape must be "wide", "tall" or "card".');
+  }
+  const referer = value.referer === undefined ? undefined : value.referer;
+  if (referer !== undefined && !(isStr(referer) && /^https:\/\/[^\s]+$/.test(referer) && referer.length <= 200)) {
+    errors.push('view.referer must be an https address.');
+  }
+  if (!match || !to) return undefined;
+  return {
+    match,
+    to,
+    ...(shape === 'wide' || shape === 'tall' || shape === 'card' ? { shape } : {}),
+    ...(isStr(referer) ? { referer } : {}),
+  };
 }
 
 function readSignedOut(value: unknown, errors: string[]): SignedOutSpec | undefined {
@@ -283,6 +308,8 @@ export function validateSpec(input: unknown): SpecValidation {
   const extract = readExtract(input.extract, errors);
   const contract = readContract(input.contract, extract ? Object.keys(extract.fields) : [], errors);
 
+  const view = input.view === undefined ? undefined : readView(input.view, errors);
+
   if (errors.length > 0 || !source || !extract || !contract) return { ok: false, errors };
-  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, contract } };
+  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, contract, ...(view ? { view } : {}) } };
 }

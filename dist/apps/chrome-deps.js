@@ -1,6 +1,6 @@
 // The browser side of the broker, for an extension page. This is the only
 // file under src/apps that touches chrome.* or the network.
-import { createChromeDriver, createChromeStore, getAdapter, readLastRuns, runAdapter, saveLastRun, } from '../adapters/index.js';
+import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLastRuns, resolveView, runAdapter, saveLastRun, } from '../adapters/index.js';
 import { readingFromLastRun } from './readings.js';
 // Most sites refuse to be shown inside another page. For frames inside an
 // app's own tab, and nowhere else, those refusals are taken off, so the app
@@ -60,7 +60,23 @@ function asDataUrl(blob) {
         reader.readAsDataURL(blob);
     });
 }
-export function createChromeBrokerDeps(language, pane) {
+const REFERER_RULE_BASE = 900_000;
+/** Tells a player inside this tab which page it is shown on; some refuse to start otherwise. */
+async function setFrameReferer(tabId, frameUrl, referer) {
+    const id = REFERER_RULE_BASE + (tabId % 100_000);
+    await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [id],
+        addRules: [
+            {
+                id,
+                priority: 2,
+                action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: referer }] },
+                condition: { tabIds: [tabId], resourceTypes: ['sub_frame'], urlFilter: `||${new URL(frameUrl).hostname}^` },
+            },
+        ],
+    });
+}
+export function createChromeBrokerDeps(language, pane, tabId) {
     const store = createChromeStore();
     const images = new Map();
     const fetchImage = async (url) => {
@@ -77,7 +93,18 @@ export function createChromeBrokerDeps(language, pane) {
     return {
         store,
         language,
-        ...pane,
+        async showView(original) {
+            // The site's own player or post card when a source knows one; the
+            // whole page beside the app when none does.
+            const specs = await Promise.all((await listAdapters(store)).map((summary) => getAdapter(store, summary.id)));
+            const found = resolveView(original, specs.map((spec) => spec?.view));
+            if (found?.referer && tabId !== undefined)
+                await setFrameReferer(tabId, found.url, found.referer).catch(() => undefined);
+            await pane.show(found ? { url: found.url, original, shape: found.shape } : { url: original, original, shape: 'side' });
+        },
+        async closeView() {
+            await pane.close();
+        },
         async runAdapter(id) {
             const spec = await getAdapter(store, id);
             if (!spec)

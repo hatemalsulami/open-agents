@@ -5,7 +5,9 @@ import {
   createChromeDriver,
   createChromeStore,
   getAdapter,
+  listAdapters,
   readLastRuns,
+  resolveView,
   runAdapter,
   saveLastRun,
 } from '../adapters/index.js';
@@ -95,10 +97,40 @@ function asDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-export function createChromeBrokerDeps(
-  language: BrokerDeps['language'],
-  pane: Pick<BrokerDeps, 'showView' | 'closeView'>,
-): BrokerDeps {
+/** What the host page is asked to show for one item. */
+export interface PaneRequest {
+  /** The address to load in the pane. */
+  url: string;
+  /** The item's own address, for "open on the site". */
+  original: string;
+  /** side: the whole page beside the app. Otherwise a pop-up of that shape. */
+  shape: 'side' | 'wide' | 'tall' | 'card';
+}
+
+export interface Pane {
+  show(request: PaneRequest): Promise<void> | void;
+  close(): Promise<void> | void;
+}
+
+const REFERER_RULE_BASE = 900_000;
+
+/** Tells a player inside this tab which page it is shown on; some refuse to start otherwise. */
+async function setFrameReferer(tabId: number, frameUrl: string, referer: string): Promise<void> {
+  const id = REFERER_RULE_BASE + (tabId % 100_000);
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [id],
+    addRules: [
+      {
+        id,
+        priority: 2,
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: referer }] },
+        condition: { tabIds: [tabId], resourceTypes: ['sub_frame'], urlFilter: `||${new URL(frameUrl).hostname}^` },
+      },
+    ],
+  });
+}
+
+export function createChromeBrokerDeps(language: BrokerDeps['language'], pane: Pane, tabId?: number): BrokerDeps {
   const store = createChromeStore();
   const images = new Map<string, Promise<string>>();
 
@@ -114,7 +146,17 @@ export function createChromeBrokerDeps(
   return {
     store,
     language,
-    ...pane,
+    async showView(original) {
+      // The site's own player or post card when a source knows one; the
+      // whole page beside the app when none does.
+      const specs = await Promise.all((await listAdapters(store)).map((summary) => getAdapter(store, summary.id)));
+      const found = resolveView(original, specs.map((spec) => spec?.view));
+      if (found?.referer && tabId !== undefined) await setFrameReferer(tabId, found.url, found.referer).catch(() => undefined);
+      await pane.show(found ? { url: found.url, original, shape: found.shape } : { url: original, original, shape: 'side' });
+    },
+    async closeView() {
+      await pane.close();
+    },
     async runAdapter(id) {
       const spec = await getAdapter(store, id);
       if (!spec) return { ok: false, items: [], problem: `No source named "${id}" is installed.` };
