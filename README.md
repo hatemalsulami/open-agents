@@ -2,6 +2,8 @@
 
 AI agents that live in your Chrome side panel and **do things in your browser**: read pages, click, type, fill forms, take screenshots, work across tabs, and report back — like Claude in Chrome, but **open source, bring-your-own-model, and multi-agent**.
 
+Where this is going: see [ROADMAP.md](ROADMAP.md).
+
 **No API key required.** It can run a model entirely on your own machine — or use any cloud provider you already pay for.
 
 | Where the model runs | Options |
@@ -9,7 +11,7 @@ AI agents that live in your Chrome side panel and **do things in your browser**:
 | **On your device — no key, works offline** | **Chrome built-in AI (Gemini Nano)** · **WebLLM on WebGPU** (Qwen, Llama, Phi, Gemma) |
 | **Cloud API — needs a key** | Anthropic (Claude Sonnet 5 / Opus 5 / Haiku 4.5) · Google (Gemini) · OpenAI (GPT-4o / 4.1) · any OpenAI-compatible endpoint (Ollama, OpenRouter, Groq, LM Studio, vLLM) |
 
-No build step, no server, no telemetry. Keys stay in `chrome.storage.local` and requests go **directly** from your browser to the provider you chose — or never leave your machine at all.
+No server, no telemetry, and nothing to build to use it (the compiled output is committed). Keys stay in `chrome.storage.local` and requests go **directly** from your browser to the provider you chose — or never leave your machine at all.
 
 ## Install
 
@@ -37,6 +39,36 @@ Then reload the extension and pick *"Local open-source model (WebLLM + WebGPU)"*
 
 **Be realistic about small models.** A 1.7B model on your laptop is not Claude. It handles short, concrete tasks ("read this page and summarize it", "find the price on this page") but drifts on long multi-step browsing. To compensate, on-device models get a **reduced 7-tool set** and a **strict JSON protocol** instead of native tool calling, which is far more reliable for them. Bigger local models do better if your GPU can hold them. Neither on-device engine can see screenshots, so the agent relies on page text.
 
+## Adapters — read a site once, then never pay for it again
+
+Driving a page click by click costs a model call per step. An **adapter** removes the model from the loop: it is a small JSON description of how to read one thing from one site (which page, which elements, which fields) plus a **contract** its output must meet. Running one opens a background tab in your own signed-in session, extracts, checks the contract, closes the tab, and returns clean items — zero model calls.
+
+The **Feed** tab is the home screen of the side panel: it lists every adapter with its health, runs them with one button, and shows the items they return. It needs no AI provider at all. A broken adapter offers a one-click hand-off to the agent with a ready-made repair task.
+
+The agent has three tools for the same runtime:
+
+- `list_adapters` — what is installed, and whether each one is currently working.
+- `run_adapter` — run one and get its items.
+- `save_adapter` — the agent writes a new adapter, or repairs a broken one, after working out the selectors once.
+
+When a site changes, the contract fails loudly instead of returning wrong data, and the agent is told to repair the adapter. Adapters are data, not code: read-only, https-only, confined to their own site, and validated before they are stored.
+
+Built in: `youtube.subscriptions` and `x.following`, both verified against the live sites on 2026-12-19. Sites change; when one does, the contract fails and the adapter needs a repair.
+
+### Working on the adapter runtime
+
+The runtime is TypeScript in `src/adapters/`, compiled to `dist/adapters/` (committed, so loading the extension needs no build).
+
+```bash
+npm install
+```
+
+```bash
+npm test
+```
+
+`npm test` rebuilds and runs the unit tests. Commit the regenerated `dist/` with any change to `src/`.
+
 ## What it does
 
 ### Arabic and English, fully RTL
@@ -58,7 +90,7 @@ Replies appear word by word as the model writes them, with a live caret, instead
 The status bar shows the **estimated money** spent, not just token counts — in USD or SAR. Set **"Stop an agent after spending"** in Settings and an agent halts the moment its estimated spend reaches your limit and tells you why, rather than quietly burning credit. Costs also appear on every board card and in history. Estimates use public list prices and are marked with ≈; on-device models are always free.
 
 ### The interface
-A labelled tab bar (**Agents · Board · Routines · Knowledge**) with a hand-drawn SVG icon set — no emoji anywhere, so the UI renders identically on every OS and every icon inherits its button's color in light and dark themes. The header keeps the model badge, a voice toggle, a one-tap language switch, and buttons for provider setup and the **full dashboard** (the options page, also reachable from inside the setup card). The starting screen offers four example tasks you can click to load into the composer.
+The side panel (`panel/`) has three screens: **Feed**, **Agent** and **Settings** (provider, model, language). It is written from scratch with system fonts, CSS logical properties for right-to-left, and light and dark themes. Board, Routines and Knowledge live in the older **classic panel** (`sidepanel/`), which Settings opens in a tab.
 
 ### Precise input mode — makes Google Sheets, Docs & Notion actually work
 Apps like Google Docs/Sheets/Slides, Notion and Figma ignore ordinary automated clicks (they check `event.isTrusted`). Precise input mode sends **real hardware-level input** through the Chrome DevTools Protocol, so the agent can genuinely edit them — the capability that lets Claude in Chrome fill spreadsheets. It is **automatic**: on by default only for the specific apps that need it, off everywhere else, so most browsing never triggers it. On those sites Chrome shows a *"started debugging this browser"* banner while the agent works — that is expected and safe, and clicking **Cancel** on it stops the agent immediately. Every debugging session is dropped the moment work finishes. Switch it to always-on or fully off in Settings. Password fields stay blocked in this mode too.
@@ -98,11 +130,52 @@ Agent runs cost real money, so the extension actively manages context: old scree
 
 Page reads are capped to a character budget derived from the model's context window (1,500 for Gemini Nano, 16,000 for cloud models), and a result that still overruns is truncated with a pointer to `find`. On-device models get a reduced 8-tool set that leads with the targeted lookups, because a small model that reaches for `read_page` on YouTube exhausts its window in one call.
 
+## Connector — use Claude Code or Gemini CLI as the agent
+
+Agent apps on your computer can drive this browser through OpenAgent. The app keeps its own sign-in (including a Claude or Google subscription); OpenAgent supplies the browser tools: read a page, click, type, work across tabs, run an adapter. Needs Node 18+. First, in the side panel, open **Settings** and turn on **Let Claude Code and Gemini CLI use this browser**.
+
+### Type in the OpenAgent panel
+
+```
+OpenAgent panel  ⇄  connector service  ⇄  Claude Code
+                          ⇅
+                   OpenAgent extension (127.0.0.1 only)
+```
+
+1. In a terminal, from this folder, start the service and leave it open:
+
+   ```bash
+   npm run connector
+   ```
+
+2. In **Settings**, choose **Claude Code on this computer** as the AI provider and press **Test connection**.
+3. Type your task in the **Agent** tab.
+
+Claude Code is started for each message with the browser tools only: no shell and no file access. Follow-up messages continue the same conversation.
+
+### Type in the agent app
+
+Register the connector once, then use the app as usual:
+
+```bash
+claude mcp add openagent -- node "$(pwd)/connector/server.mjs"
+```
+
+```bash
+gemini mcp add openagent node "$(pwd)/connector/server.mjs"
+```
+
+Both ways work together when the service is running. Without the service, one agent app can use the browser at a time.
+
+### Safety
+
+The connector has no dependencies, holds no credentials and listens only on `127.0.0.1` (port 8791; set `OPENAGENT_PORT` to change it). Browser-facing requests must come from a browser extension; the service's own route needs a secret kept in `~/.openagent/connector.json`, readable only by you. It is off until you turn it on. Tasks run through Claude Code are not paused for approval the way the built-in agent's are.
+
 ## Can I use my Claude Pro / Max subscription?
 
-**No — and no extension can.** Anthropic subscriptions authenticate claude.ai and Claude Code only; third-party applications must use an **API key** from the [Anthropic Console](https://console.anthropic.com/settings/keys), which is billed separately from a Pro/Max plan. Any tool claiming to spend your subscription is reusing your browser session credentials, which risks your account. The same applies to ChatGPT Plus and Gemini Advanced.
+**Not from the website session, and not as an API key.** Anthropic subscriptions sign in to Anthropic's own apps; OpenAgent's built-in agent needs an **API key** from the [Anthropic Console](https://console.anthropic.com/settings/keys), billed separately. Any tool that spends your subscription by reusing your browser session risks your account. The same applies to ChatGPT Plus and Gemini Advanced.
 
-If cost is the concern: **Gemini 2.5 Flash** has a free tier that comfortably runs this extension, and **Ollama is free forever** on your own machine.
+What does work is the **Connector** above: an app that is itself signed in with your subscription, such as Claude Code, uses OpenAgent's browser tools. Check that app's own usage terms and limits.
 
 ## Safety model
 

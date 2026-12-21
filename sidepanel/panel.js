@@ -760,7 +760,7 @@ $('new-session').addEventListener('click', () => post({ type: 'create_session' }
 
   $('snip-element').addEventListener('click', async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab && !tab.url.startsWith('chrome://')) {
+    if (tab && /^https?:/i.test(tab.url || '')) {
       chrome.scripting.executeScript({
         target: { tabId: tab.id },
         files: ['content/content-script.js']
@@ -843,7 +843,8 @@ async function applyStoredLanguage() {
   applyIcons();
   renderVoiceButton();
   // The globe button shows the language you'd switch TO, which is clearer than a globe alone.
-  $('toggle-lang').textContent = getLanguage() === 'ar' ? 'EN' : 'ع';
+  const langButton = $('toggle-lang');
+  if (langButton) langButton.textContent = getLanguage() === 'ar' ? 'EN' : 'ع';
   mentionsCtl.refreshLabels();
   refreshBadge();
   if (!(snapshots.get(activeId) || []).length) renderTranscript();
@@ -853,6 +854,7 @@ async function applyStoredLanguage() {
 
 function renderVoiceButton() {
   const button = $('toggle-voice');
+  if (!button) return;
   button.classList.toggle('active', voiceConfig.speakAnswers);
   setIcon(button, voiceConfig.speakAnswers ? 'volumeOn' : 'volumeOff');
   button.title = t(voiceConfig.speakAnswers ? 'voice.toggleOn' : 'voice.toggleOff');

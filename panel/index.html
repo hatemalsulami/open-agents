@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenAgent</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header class="bar">
+    <nav class="tabs" aria-label="OpenAgent">
+      <button class="tab" data-view="feed" data-i18n="nav.feed" aria-current="page"></button>
+      <button class="tab" data-view="agent" data-i18n="nav.agent"></button>
+    </nav>
+    <button class="icon-button" data-view="settings" data-icon="sliders" data-i18n-title="nav.settings"></button>
+  </header>
+
+  <!-- Feed: what your sites have for you, read without a model -->
+  <main id="view-feed" class="view">
+    <div class="page-head">
+      <div>
+        <h1 data-i18n="feed.title"></h1>
+        <p class="lede" data-i18n="feed.intro"></p>
+      </div>
+      <button id="feed-refresh" class="button" data-icon="refresh"><span data-i18n="feed.refreshAll"></span></button>
+    </div>
+    <div id="feed-list"></div>
+  </main>
+
+  <!-- Agent: tell it what to do in this browser -->
+  <main id="view-agent" class="view agent" hidden>
+    <div id="sessions" class="sessions" hidden></div>
+    <div id="transcript" class="transcript" aria-live="polite"></div>
+
+    <div id="approval" class="approval" hidden>
+      <p id="approval-question"></p>
+      <pre id="approval-args"></pre>
+      <div class="row">
+        <button id="approve" class="button" data-i18n="approval.allow"></button>
+        <button id="deny" class="button quiet" data-i18n="approval.deny"></button>
+      </div>
+    </div>
+
+    <footer class="dock">
+      <div id="status" class="status" hidden>
+        <span class="pulse" aria-hidden="true"></span>
+        <span id="status-text"></span>
+        <span id="usage" class="usage"></span>
+        <button id="stop" class="button quiet small" data-i18n="composer.stop"></button>
+      </div>
+      <div id="mention-chips" class="hidden"></div>
+      <div class="composer-wrap">
+        <div id="mention-picker" class="hidden"></div>
+        <div class="composer">
+          <textarea id="input" rows="1" data-i18n-placeholder="agent.placeholder"></textarea>
+          <button id="send" class="button send" data-icon="send" data-i18n-title="composer.send"></button>
+        </div>
+      </div>
+      <div class="dock-meta">
+        <button id="model" class="link"></button>
+        <button id="new-chat" class="link" data-i18n="agent.newChat"></button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Settings: the model, the language, and the way back to the old panel -->
+  <main id="view-settings" class="view" hidden>
+    <div class="page-head"><h1 data-i18n="nav.settings"></h1></div>
+
+    <section class="group">
+      <h2 data-i18n="setup.title"></h2>
+      <div id="setup-form" class="form"></div>
+    </section>
+
+    <section class="group">
+      <h2 data-i18n="connector.title"></h2>
+      <p class="note" data-i18n="connector.intro"></p>
+      <label class="switch">
+        <input type="checkbox" id="connector-enabled" />
+        <span data-i18n="connector.enable"></span>
+      </label>
+      <p id="connector-status" class="note" role="status"></p>
+      <div id="connector-setup" hidden>
+        <p class="note" data-i18n="connector.setup"></p>
+        <pre class="command" dir="ltr">claude mcp add openagent -- node "$(pwd)/connector/server.mjs"</pre>
+        <pre class="command" dir="ltr">gemini mcp add openagent node "$(pwd)/connector/server.mjs"</pre>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2 data-i18n="settings.language"></h2>
+      <div class="segmented" id="language">
+        <button data-lang="ar">العربية</button>
+        <button data-lang="en">English</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2 data-i18n="settings.more"></h2>
+      <button id="open-classic" class="row-link"><span data-i18n="settings.classic"></span><small data-i18n="settings.classicHint"></small></button>
+      <button id="open-options" class="row-link"><span data-i18n="settings.full"></span><small data-i18n="settings.fullHint"></small></button>
+    </section>
+  </main>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

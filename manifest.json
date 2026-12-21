@@ -37,7 +37,7 @@
     }
   ],
   "side_panel": {
-    "default_path": "sidepanel/panel.html"
+    "default_path": "panel/index.html"
   },
   "action": {
     "default_title": "Open OpenAgent"

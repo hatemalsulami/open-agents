@@ -170,7 +170,7 @@ export function createSetupForm(root, { onSaved } = {}) {
 
     baseUrlField.wrap.classList.toggle('hidden', !info.needsBaseUrl);
     // Local engines have no key and, for built-in AI, no model choice either.
-    keyField.wrap.classList.toggle('hidden', info.isLocal);
+    keyField.wrap.classList.toggle('hidden', !!(info.isLocal || info.isHarness));
     keyField.wrap.classList.toggle('optional', !info.needsKey);
     modelField.wrap.classList.toggle('hidden', !!info.fixedModel);
     el.keyLink.classList.toggle('hidden', !info.keyUrl);
@@ -193,7 +193,7 @@ export function createSetupForm(root, { onSaved } = {}) {
   function scheduleAutoRefresh() {
     clearTimeout(autoRefreshTimer);
     const info = PROVIDER_INFO[state.provider];
-    if (info.isLocal) return;
+    if (info.isLocal || info.isHarness) return;
     const settings = currentSettings();
     if (info.needsKey && (settings.apiKey || '').length < 12) return;
     if (info.needsBaseUrl && !settings.baseUrl) return;
@@ -295,6 +295,27 @@ export function createSetupForm(root, { onSaved } = {}) {
   el.test.addEventListener('click', async () => {
     const problem = configProblem(state);
     if (problem) return setStatus(problem, 'err');
+
+    // An agent app is tested by asking the connector whether it can start it.
+    if (PROVIDER_INFO[state.provider].isHarness) {
+      await saveConfig(state);
+      onSaved?.(state);
+      setStatus(t('setup.testing'));
+      try {
+        const { connector } = await chrome.storage.local.get('connector');
+        const response = await fetch(`http://127.0.0.1:${Number(connector?.port) || 8791}/agent/health`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-openagent': '1' },
+          body: '{}',
+        });
+        const health = await response.json();
+        if (health.service && health.claude) setStatus(t('setup.connected', health.claude), 'ok');
+        else setStatus(t(health.service ? 'setup.harnessNoApp' : 'setup.harnessNoService'), 'err');
+      } catch {
+        setStatus(t('setup.harnessNoService'), 'err');
+      }
+      return;
+    }
 
     const isLocal = PROVIDER_INFO[state.provider].isLocal;
     setStatus(t(isLocal ? 'setup.startingLocal' : 'setup.testing'));

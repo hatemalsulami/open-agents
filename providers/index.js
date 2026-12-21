@@ -23,6 +23,17 @@ import { GeminiProvider } from './gemini.js';
 import { LocalProvider, LOCAL_ENGINES } from './local.js';
 
 export const PROVIDER_INFO = {
+  // Not a model API: an agent app on this computer does the whole task with its
+  // own sign-in, through the connector (see connector/server.mjs).
+  claudecode: {
+    label: 'Claude Code on this computer — your subscription',
+    blurb: 'Uses the Claude Code app installed on this computer, signed in with your Claude subscription. Needs the connector running: npm run connector',
+    keyUrl: '',
+    needsBaseUrl: false,
+    needsKey: false,
+    isHarness: true,
+    fixedModel: 'Claude Code',
+  },
   builtin: {
     label: `⬤ ${LOCAL_ENGINES.builtin.label} — no key`,
     blurb: LOCAL_ENGINES.builtin.blurb,
@@ -116,6 +127,7 @@ export function createProvider(config, { localBridge } = {}) {
 
   const providerId = config.provider;
   const info = PROVIDER_INFO[providerId];
+  if (info.isHarness) throw new Error(`${info.label} runs tasks itself and is not a model API.`);
   const settings = config.providers?.[providerId] || {};
   const model = info.fixedModel || settings.model;
 

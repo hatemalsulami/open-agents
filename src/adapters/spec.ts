@@ -1,0 +1,226 @@
+// Validates an untrusted adapter spec (written by an agent, or imported from a
+// file) before it is stored or run. Everything an adapter may do is decided
+// here: read-only, https, and confined to its own site.
+
+import type { AdapterSpec, Contract, ExtractSpec, FieldRule, FieldSpec, Selector, SourceSpec } from './types.js';
+
+export type SpecValidation = { ok: true; spec: AdapterSpec } | { ok: false; errors: string[] };
+
+const ID_PATTERN = /^[a-z0-9]+(\.[a-z0-9_]+)+$/;
+const SITE_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+const FIELD_NAME = /^[a-zA-Z][a-zA-Z0-9_]*$/;
+const MAX_FIELDS = 20;
+
+export const LIMITS = {
+  timeoutMs: { default: 10_000, max: 30_000 },
+  scrolls: { default: 0, max: 10 },
+  items: { default: 50, max: 200 },
+} as const;
+
+type Obj = Record<string, unknown>;
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+
+/** True when `host` is `site` or one of its subdomains. */
+export function hostOnSite(host: string, site: string): boolean {
+  return host === site || host.endsWith(`.${site}`);
+}
+
+function readSelector(value: unknown, path: string, errors: string[]): Selector | undefined {
+  if (isStr(value)) return value;
+  if (Array.isArray(value) && value.length > 0 && value.length <= 8 && value.every(isStr)) return value as string[];
+  errors.push(`${path} must be a CSS selector or a list of up to 8 selectors.`);
+  return undefined;
+}
+
+function readInt(value: unknown, path: string, max: number, errors: string[]): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max) return value;
+  errors.push(`${path} must be a whole number between 0 and ${max}.`);
+  return undefined;
+}
+
+function readSource(value: unknown, site: string, errors: string[]): SourceSpec | undefined {
+  if (!isObj(value)) {
+    errors.push('source must be an object.');
+    return undefined;
+  }
+  const source: SourceSpec = { url: '' };
+
+  if (!isStr(value.url)) {
+    errors.push('source.url is required.');
+  } else {
+    let parsed: URL | undefined;
+    try {
+      parsed = new URL(value.url);
+    } catch {
+      errors.push('source.url is not a valid URL.');
+    }
+    if (parsed) {
+      if (parsed.protocol !== 'https:') errors.push('source.url must use https.');
+      if (site && !hostOnSite(parsed.hostname, site)) errors.push(`source.url must be on ${site}.`);
+      source.url = parsed.href;
+    }
+  }
+
+  if (value.waitFor !== undefined) {
+    const waitFor = readSelector(value.waitFor, 'source.waitFor', errors);
+    if (waitFor) source.waitFor = waitFor;
+  }
+  const timeoutMs = readInt(value.timeoutMs, 'source.timeoutMs', LIMITS.timeoutMs.max, errors);
+  if (timeoutMs !== undefined) source.timeoutMs = timeoutMs;
+  const scrolls = readInt(value.scrolls, 'source.scrolls', LIMITS.scrolls.max, errors);
+  if (scrolls !== undefined) source.scrolls = scrolls;
+
+  if (value.clickFirst !== undefined) {
+    if (!Array.isArray(value.clickFirst) || value.clickFirst.length > 4) {
+      errors.push('source.clickFirst must be a list of up to 4 selectors.');
+    } else {
+      const clicks: Selector[] = [];
+      value.clickFirst.forEach((entry, i) => {
+        const sel = readSelector(entry, `source.clickFirst[${i}]`, errors);
+        if (sel) clicks.push(sel);
+      });
+      source.clickFirst = clicks;
+    }
+  }
+  return source;
+}
+
+function readExtract(value: unknown, errors: string[]): ExtractSpec | undefined {
+  if (!isObj(value)) {
+    errors.push('extract must be an object.');
+    return undefined;
+  }
+  const items = readSelector(value.items, 'extract.items', errors);
+  const fields: Record<string, FieldSpec> = {};
+
+  if (!isObj(value.fields) || Object.keys(value.fields).length === 0) {
+    errors.push('extract.fields must name at least one field.');
+  } else if (Object.keys(value.fields).length > MAX_FIELDS) {
+    errors.push(`extract.fields may hold at most ${MAX_FIELDS} fields.`);
+  } else {
+    for (const [name, raw] of Object.entries(value.fields)) {
+      if (!FIELD_NAME.test(name)) {
+        errors.push(`extract.fields: "${name}" is not a valid field name.`);
+        continue;
+      }
+      if (!isObj(raw)) {
+        errors.push(`extract.fields.${name} must be an object.`);
+        continue;
+      }
+      const field: FieldSpec = {};
+      if (raw.sel !== undefined) {
+        const sel = readSelector(raw.sel, `extract.fields.${name}.sel`, errors);
+        if (sel) field.sel = sel;
+      }
+      if (raw.attr !== undefined) {
+        if (isStr(raw.attr) && /^[a-zA-Z][a-zA-Z0-9_:-]*$/.test(raw.attr)) field.attr = raw.attr;
+        else errors.push(`extract.fields.${name}.attr must be "text", "href", "src" or an attribute name.`);
+      }
+      fields[name] = field;
+    }
+  }
+
+  const extract: ExtractSpec = { items: items ?? '', fields };
+  const limit = readInt(value.limit, 'extract.limit', LIMITS.items.max, errors);
+  if (limit !== undefined) extract.limit = limit;
+  return extract;
+}
+
+function readContract(value: unknown, fieldNames: string[], errors: string[]): Contract | undefined {
+  if (!isObj(value)) {
+    errors.push('contract must be an object — an adapter without a contract cannot be trusted or repaired.');
+    return undefined;
+  }
+  const contract: Contract = { minItems: 1, fields: {} };
+
+  if (typeof value.minItems === 'number' && Number.isInteger(value.minItems) && value.minItems >= 1) {
+    contract.minItems = value.minItems;
+  } else {
+    errors.push('contract.minItems must be a whole number of at least 1.');
+  }
+
+  if (value.minValidRatio !== undefined) {
+    if (typeof value.minValidRatio === 'number' && value.minValidRatio > 0 && value.minValidRatio <= 1) {
+      contract.minValidRatio = value.minValidRatio;
+    } else {
+      errors.push('contract.minValidRatio must be a number above 0 and at most 1.');
+    }
+  }
+
+  if (!isObj(value.fields) || Object.keys(value.fields).length === 0) {
+    errors.push('contract.fields must describe at least one field.');
+    return contract;
+  }
+
+  for (const [name, raw] of Object.entries(value.fields)) {
+    if (!fieldNames.includes(name)) {
+      errors.push(`contract.fields.${name} has no matching field in extract.fields.`);
+      continue;
+    }
+    if (!isObj(raw) || (raw.type !== 'string' && raw.type !== 'url')) {
+      errors.push(`contract.fields.${name}.type must be "string" or "url".`);
+      continue;
+    }
+    const rule: FieldRule = { type: raw.type };
+    if (raw.required !== undefined) {
+      if (typeof raw.required === 'boolean') rule.required = raw.required;
+      else errors.push(`contract.fields.${name}.required must be true or false.`);
+    }
+    if (raw.minLength !== undefined) {
+      if (typeof raw.minLength === 'number' && Number.isInteger(raw.minLength) && raw.minLength >= 0) {
+        rule.minLength = raw.minLength;
+      } else {
+        errors.push(`contract.fields.${name}.minLength must be a whole number.`);
+      }
+    }
+    if (raw.pattern !== undefined) {
+      if (!isStr(raw.pattern) || raw.pattern.length > 300) {
+        errors.push(`contract.fields.${name}.pattern must be a regular expression of at most 300 characters.`);
+      } else {
+        try {
+          new RegExp(raw.pattern);
+          rule.pattern = raw.pattern;
+        } catch {
+          errors.push(`contract.fields.${name}.pattern is not a valid regular expression.`);
+        }
+      }
+    }
+    contract.fields[name] = rule;
+  }
+
+  if (!Object.values(contract.fields).some((rule) => rule.required !== false)) {
+    errors.push('contract.fields needs at least one required field.');
+  }
+  return contract;
+}
+
+/** Checks an untrusted value and returns a clean, normalized spec — or every reason it was refused. */
+export function validateSpec(input: unknown): SpecValidation {
+  const errors: string[] = [];
+  if (!isObj(input)) return { ok: false, errors: ['An adapter must be a JSON object.'] };
+
+  const id = isStr(input.id) && ID_PATTERN.test(input.id) ? input.id : '';
+  if (!id) errors.push('id must look like "site.capability" in lowercase, e.g. "youtube.subscriptions".');
+
+  const site = isStr(input.site) && SITE_PATTERN.test(input.site) ? input.site : '';
+  if (!site) errors.push('site must be a bare host such as "youtube.com".');
+
+  const title = isStr(input.title) ? input.title.trim().slice(0, 120) : '';
+  if (!title) errors.push('title is required.');
+
+  if (input.kind !== 'read') errors.push('kind must be "read" — adapters that act on a site are not supported yet.');
+
+  const version =
+    typeof input.version === 'number' && Number.isInteger(input.version) && input.version >= 1 ? input.version : 0;
+  if (!version) errors.push('version must be a whole number of at least 1.');
+
+  const source = readSource(input.source, site, errors);
+  const extract = readExtract(input.extract, errors);
+  const contract = readContract(input.contract, extract ? Object.keys(extract.fields) : [], errors);
+
+  if (errors.length > 0 || !source || !extract || !contract) return { ok: false, errors };
+  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, contract } };
+}

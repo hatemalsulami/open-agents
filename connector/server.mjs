@@ -1,0 +1,356 @@
+#!/usr/bin/env node
+// OpenAgent connector: links agent apps on this computer to your Chrome
+// through the OpenAgent extension. It holds no credentials and listens only on
+// 127.0.0.1; the agent app keeps its own sign-in.
+//
+// Two ways to run it:
+//
+//   node connector/server.mjs            started BY an agent app (Claude Code,
+//                                        Gemini CLI) as a tool server: you type
+//                                        in that app, it uses your browser.
+//
+//   node connector/server.mjs --serve    started by YOU and left running: you
+//                                        type in the OpenAgent panel, and this
+//                                        service runs Claude Code for you.
+//
+// When the service is running, tool servers started by agent apps pass their
+// calls through it, so both ways work at the same time.
+
+import { spawn, execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { createClaudeMapper, createMcpHandler, createQueue, NOT_CONNECTED } from '../dist/connector/index.js';
+
+const SERVE = process.argv.includes('--serve');
+const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
+const CLAUDE = process.env.OPENAGENT_CLAUDE || 'claude';
+const MAX_BODY = 12 * 1024 * 1024; // screenshots travel as base64
+const SELF = fileURLToPath(import.meta.url);
+const STATE_DIR = path.join(os.homedir(), '.openagent');
+const STATE_FILE = path.join(STATE_DIR, 'connector.json');
+
+const log = (text) => process.stderr.write(`[openagent] ${text}\n`);
+const queue = createQueue();
+
+// Until the browser connects there is one tool, so the agent app can find out
+// why nothing else is on offer instead of seeing an empty list.
+const STATUS_TOOL = {
+  name: 'browser_status',
+  description: 'Check whether the OpenAgent browser tools are connected, and what to do if they are not.',
+  input_schema: { type: 'object', properties: {} },
+};
+
+const handleLocally = createMcpHandler({
+  listTools: async () => [STATUS_TOOL, ...queue.tools()],
+  callTool: async (name, input) => {
+    if (name !== STATUS_TOOL.name) return queue.call(name, input);
+    return queue.connected()
+      ? { ok: true, text: `Connected to the browser. ${queue.tools().length} tools are available.` }
+      : { ok: false, text: NOT_CONNECTED };
+  },
+});
+
+// ------------------------------------------------------------------ http
+
+function readJson(request) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    request.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new Error('Body too large'));
+        request.destroy();
+      } else {
+        chunks.push(chunk);
+      }
+    });
+    request.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.on('error', reject);
+  });
+}
+
+// Only the extension may use the browser-facing routes. A web page that tries
+// is refused: every request must come from a chrome-extension:// origin and
+// carry a header a page cannot send without a preflight, which is never granted.
+const fromExtension = (request) =>
+  (request.headers.origin || '').startsWith('chrome-extension://') && request.headers['x-openagent'] === '1';
+
+// The service's own routes for local programs need its secret, which lives in
+// a file only this user can read, and must not come from a browser at all.
+const token = SERVE ? randomBytes(24).toString('hex') : '';
+const fromLocalProgram = (request) =>
+  SERVE && !request.headers.origin && request.headers['x-openagent-token'] === token;
+
+// ------------------------------------------------------ Claude Code runs
+
+const runs = new Map();
+let nextRun = 1;
+let claudeVersion = null;
+
+function checkClaude() {
+  return new Promise((resolve) => {
+    execFile(CLAUDE, ['--version'], { timeout: 10000 }, (error, stdout) => {
+      claudeVersion = error ? null : String(stdout).trim();
+      resolve(claudeVersion);
+    });
+  });
+}
+
+function startRun({ prompt, resume }) {
+  const run = { id: String(nextRun++), events: [], done: false, waiters: [], child: null };
+  runs.set(run.id, run);
+  const push = (event) => {
+    run.events.push(event);
+    for (const wake of run.waiters.splice(0)) wake();
+  };
+  const finish = () => {
+    run.done = true;
+    for (const wake of run.waiters.splice(0)) wake();
+    setTimeout(() => runs.delete(run.id), 10 * 60 * 1000).unref();
+  };
+
+  // Claude Code gets the browser tools and nothing else: no shell, no files.
+  const workdir = path.join(STATE_DIR, 'workspace');
+  fs.mkdirSync(workdir, { recursive: true });
+  const configFile = path.join(STATE_DIR, 'claude-tools.json');
+  fs.writeFileSync(
+    configFile,
+    JSON.stringify({ mcpServers: { openagent: { command: process.execPath, args: [SELF], env: { OPENAGENT_PORT: String(PORT) } } } }),
+    { mode: 0o600 }
+  );
+  const args = [
+    '-p',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--mcp-config', configFile,
+    '--strict-mcp-config',
+    '--tools', '',
+    '--allowedTools', 'mcp__openagent',
+    ...(resume ? ['--resume', String(resume)] : []),
+  ];
+
+  const map = createClaudeMapper();
+  let stray = '';
+  let child;
+  try {
+    // The prompt goes in on standard input, so nothing a user types can be
+    // mistaken for a command-line option.
+    child = spawn(CLAUDE, args, { cwd: workdir, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdin.on('error', () => {});
+    child.stdin.end(String(prompt));
+  } catch (error) {
+    push({ kind: 'error', text: `Could not start Claude Code: ${error.message}`, needsSetup: true });
+    finish();
+    return run;
+  }
+  run.child = child;
+
+  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+    if (!line.trim()) return;
+    try {
+      for (const event of map(JSON.parse(line))) push(event);
+    } catch {
+      stray += `${line}\n`; // not JSON: usually a plain-text complaint
+    }
+  });
+  child.stderr.on('data', (chunk) => { stray += chunk; });
+  child.on('error', (error) => {
+    push({
+      kind: 'error',
+      text: error.code === 'ENOENT'
+        ? 'Claude Code is not installed on this computer, or is not on the PATH of the terminal that started the connector.'
+        : `Could not start Claude Code: ${error.message}`,
+      needsSetup: true,
+    });
+    finish();
+  });
+  child.on('close', (code) => {
+    const failed = run.events.some((event) => event.kind === 'error');
+    if (code !== 0 && !failed && !run.stopped) {
+      const text = stray.trim().slice(-600) || `Claude Code exited with code ${code}.`;
+      push({ kind: 'error', text, needsSetup: /log ?in|logged in|authenticat/i.test(text) });
+    }
+    finish();
+  });
+  return run;
+}
+
+async function readEvents(run, after) {
+  if (run.events.length <= after && !run.done) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 20000);
+      run.waiters.push(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  return { events: run.events.slice(after), done: run.done && run.events.length >= after };
+}
+
+// ---------------------------------------------------------------- routes
+
+const server = http.createServer(async (request, response) => {
+  const json = (status, body) => {
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body));
+  };
+  if (request.method !== 'POST') return json(405, { error: 'POST only' });
+
+  try {
+    // A tool server started by an agent app, passing its messages through.
+    if (request.url === '/mcp') {
+      if (!fromLocalProgram(request)) return json(403, { error: 'forbidden' });
+      return json(200, { reply: await handleLocally(await readJson(request)) });
+    }
+
+    if (!fromExtension(request)) return json(403, { error: 'forbidden' });
+    const body = await readJson(request);
+
+    switch (request.url) {
+      case '/poll':
+        if (Array.isArray(body.tools)) {
+          // Answer the introduction at once, so the extension can show "connected".
+          queue.hello(body.tools);
+          return json(200, {});
+        }
+        if (queue.needsHello()) return json(200, { needTools: true });
+        return json(200, { call: await queue.poll() });
+
+      case '/result':
+        queue.answer(Number(body.id), {
+          ok: body.ok === true,
+          text: String(body.text ?? ''),
+          ...(typeof body.imageDataUrl === 'string' ? { imageDataUrl: body.imageDataUrl } : {}),
+        });
+        return json(200, {});
+
+      case '/agent/health':
+        return json(200, { service: SERVE, claude: SERVE ? claudeVersion ?? (await checkClaude()) : null });
+
+      case '/agent/start': {
+        if (!SERVE) return json(409, { error: 'not-a-service' });
+        if (typeof body.prompt !== 'string' || !body.prompt.trim()) return json(400, { error: 'prompt is required' });
+        return json(200, { runId: startRun({ prompt: body.prompt, resume: body.resume }).id });
+      }
+
+      case '/agent/events': {
+        const run = runs.get(String(body.runId));
+        if (!run) return json(404, { error: 'unknown run' });
+        return json(200, await readEvents(run, Number(body.after) || 0));
+      }
+
+      case '/agent/stop': {
+        const run = runs.get(String(body.runId));
+        if (run?.child && !run.done) {
+          run.stopped = true;
+          run.child.kill();
+        }
+        return json(200, {});
+      }
+
+      default:
+        return json(404, { error: 'not found' });
+    }
+  } catch (error) {
+    return json(400, { error: String(error?.message || error) });
+  }
+});
+
+// ----------------------------------------------------------- start-up
+
+/** Resolves to how this process reaches the browser: its own port, or a running service. */
+const ready = new Promise((resolve) => {
+  server.once('error', (error) => {
+    if (error.code !== 'EADDRINUSE') {
+      log(`Connector failed: ${error.message}`);
+      return resolve({ mode: 'broken' });
+    }
+    if (SERVE) {
+      log(`Port ${PORT} is in use. Close the other OpenAgent connector (an open Claude Code or Gemini CLI session may have started one), then run this again.`);
+      process.exit(1);
+    }
+    // A service already owns the port: pass tool messages through it.
+    try {
+      const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+      if (state.port === PORT && state.token) return resolve({ mode: 'relay', token: state.token });
+    } catch {
+      // no service state: fall through
+    }
+    log(`Port ${PORT} is in use by another OpenAgent connector. Only one agent app can use the browser at a time unless you run "node connector/server.mjs --serve".`);
+    resolve({ mode: 'broken' });
+  });
+  server.listen(PORT, '127.0.0.1', () => resolve({ mode: 'own' }));
+});
+
+if (SERVE) {
+  const { mode } = await ready;
+  if (mode === 'own') {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ port: PORT, token, pid: process.pid }), { mode: 0o600 });
+    const cleanUp = () => {
+      try {
+        fs.unlinkSync(STATE_FILE);
+      } catch {
+        // already gone
+      }
+      process.exit(0);
+    };
+    process.on('SIGINT', cleanUp);
+    process.on('SIGTERM', cleanUp);
+    const version = await checkClaude();
+    log(`OpenAgent connector is running on 127.0.0.1:${PORT}. Leave this window open.`);
+    log(version ? `Claude Code found: ${version}` : 'Claude Code was not found on this PATH. Install it, or type in Claude Code directly.');
+    log('In Chrome: OpenAgent → Settings → turn on the switch, and choose "Claude Code on this computer" as the AI provider.');
+  }
+} else {
+  // Tool-server mode: speak the Model Context Protocol on stdio.
+  const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+  queue.onToolsChanged(() => send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }));
+
+  async function handle(message) {
+    const state = await ready;
+    if (state.mode !== 'relay') return handleLocally(message);
+    const response = await fetch(`http://127.0.0.1:${PORT}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-openagent-token': state.token },
+      body: JSON.stringify(message),
+    });
+    return (await response.json()).reply ?? null;
+  }
+
+  const lines = readline.createInterface({ input: process.stdin });
+  lines.on('line', async (line) => {
+    if (!line.trim()) return;
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+      return;
+    }
+    try {
+      const reply = await handle(message);
+      if (reply) send(reply);
+    } catch (error) {
+      if (message?.id != null) send({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: String(error?.message || error) } });
+    }
+  });
+  lines.on('close', () => process.exit(0));
+  ready.then((state) => {
+    if (state.mode === 'own') log(`Waiting for the OpenAgent extension on 127.0.0.1:${PORT}`);
+    if (state.mode === 'relay') log('Using the running OpenAgent connector service.');
+  });
+}

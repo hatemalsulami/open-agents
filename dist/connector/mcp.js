@@ -1,0 +1,65 @@
+// The Model Context Protocol side of the connector, as a pure function: one
+// JSON-RPC message in, at most one message out. No stdio and no network here,
+// so it can be tested directly. connector/server.mjs supplies both.
+const DEFAULT_PROTOCOL = '2025-06-18';
+export const SERVER_INFO = { name: 'openagent', version: '1.0.0' };
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+function toContent(outcome) {
+    const content = [{ type: 'text', text: outcome.text }];
+    const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(outcome.imageDataUrl ?? '');
+    if (match)
+        content.push({ type: 'image', mimeType: match[1], data: match[2] });
+    return content;
+}
+export function createMcpHandler(deps) {
+    /** Returns the reply to send, or null for notifications. */
+    return async function handle(message) {
+        if (!isRecord(message)) {
+            return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } };
+        }
+        const { id, method, params } = message;
+        if (id === undefined || id === null)
+            return null; // a notification: nothing to answer
+        const reply = (result) => ({ jsonrpc: '2.0', id, result });
+        try {
+            switch (method) {
+                case 'initialize':
+                    return reply({
+                        protocolVersion: typeof params?.protocolVersion === 'string' ? params.protocolVersion : DEFAULT_PROTOCOL,
+                        capabilities: { tools: { listChanged: true } },
+                        serverInfo: SERVER_INFO,
+                        instructions: 'These tools drive the user\'s own Chrome through the OpenAgent extension, signed in as them. ' +
+                            'Call list_adapters first when the user wants a feed or list from a site: an adapter returns clean data with no page reading. ' +
+                            'Otherwise navigate or open_tab, then read_page, then act. Ask the user before anything that posts, buys, sends or deletes.',
+                    });
+                case 'ping':
+                    return reply({});
+                case 'tools/list': {
+                    const tools = await deps.listTools();
+                    return reply({
+                        tools: tools.map((tool) => ({
+                            name: tool.name,
+                            description: tool.description,
+                            inputSchema: tool.input_schema,
+                        })),
+                    });
+                }
+                case 'tools/call': {
+                    const name = typeof params?.name === 'string' ? params.name : '';
+                    const input = isRecord(params?.arguments) ? params.arguments : {};
+                    const outcome = await deps.callTool(name, input);
+                    return reply({ content: toContent(outcome), isError: !outcome.ok });
+                }
+                default:
+                    return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } };
+            }
+        }
+        catch (error) {
+            // A failed tool is an answer the model can act on, not a protocol error.
+            const text = error instanceof Error ? error.message : String(error);
+            if (method === 'tools/call')
+                return reply({ content: [{ type: 'text', text }], isError: true });
+            return { jsonrpc: '2.0', id, error: { code: -32603, message: text } };
+        }
+    };
+}

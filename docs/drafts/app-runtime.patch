@@ -1,0 +1,357 @@
+diff --git a/src/apps/broker.ts b/src/apps/broker.ts
+new file mode 100644
+index 0000000..98ec62d
+--- /dev/null
++++ b/src/apps/broker.ts
+@@ -0,0 +1,100 @@
++// The only door between an app and the browser. An app asks; the broker
++// answers only what the app's manifest allows:
++//   - read the adapters it declared, and nothing else
++//   - open or load as an image only addresses that an adapter returned to it
++//   - keep its own small private storage
++// The app has no network of its own, so data it reads cannot leave through it.
++
++import type { Item, KeyValueStore } from '../adapters/types.js';
++import type { AppManifest } from './types.js';
++
++export interface AdapterReading {
++  ok: boolean;
++  items: Item[];
++  fetchedAt?: string;
++  /** Present when the latest run failed. Items may still hold older results. */
++  problem?: string;
++}
++
++export interface BrokerDeps {
++  store: KeyValueStore;
++  runAdapter(id: string): Promise<AdapterReading>;
++  lastReading(id: string): Promise<AdapterReading>;
++  openUrl(url: string): Promise<void>;
++  /** Returns the image as a data: address. */
++  fetchImage(url: string): Promise<string>;
++  language: () => { lang: string; dir: 'ltr' | 'rtl' };
++}
++
++export interface Broker {
++  handle(method: string, params: unknown): Promise<unknown>;
++}
++
++const STORAGE_BYTES = 200_000;
++const HTTP = /^https?:\/\//i;
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value);
++
++function text(params: unknown, key: string): string {
++  const value = isRecord(params) ? params[key] : undefined;
++  if (typeof value !== 'string' || !value) throw new Error(`"${key}" is required.`);
++  return value;
++}
++
++export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
++  const allowed = new Set(app.permissions.adapters);
++  const seen = new Set<string>();
++  const dataKey = `apps.data.${app.id}`;
++
++  const remember = (reading: AdapterReading): AdapterReading => {
++    for (const item of reading.items) {
++      for (const value of Object.values(item)) if (HTTP.test(value)) seen.add(value);
++    }
++    return reading;
++  };
++
++  const adapterId = (params: unknown): string => {
++    const id = text(params, 'id');
++    if (!allowed.has(id)) throw new Error(`This app has no permission to read "${id}".`);
++    return id;
++  };
++
++  const knownUrl = (params: unknown): string => {
++    const url = text(params, 'url');
++    if (!seen.has(url)) throw new Error('Apps can only use addresses that one of their adapters returned.');
++    return url;
++  };
++
++  const readData = async (): Promise<Record<string, unknown>> =>
++    (await deps.store.get<Record<string, unknown>>(dataKey)) ?? {};
++
++  return {
++    async handle(method, params) {
++      switch (method) {
++        case 'app.info':
++          return { id: app.id, name: app.name, version: app.version, adapters: [...allowed], ...deps.language() };
++        case 'adapters.run':
++          return remember(await deps.runAdapter(adapterId(params)));
++        case 'adapters.last':
++          return remember(await deps.lastReading(adapterId(params)));
++        case 'open':
++          await deps.openUrl(knownUrl(params));
++          return true;
++        case 'image':
++          return deps.fetchImage(knownUrl(params));
++        case 'storage.get':
++          return (await readData())[text(params, 'key')] ?? null;
++        case 'storage.set': {
++          const data = await readData();
++          data[text(params, 'key')] = isRecord(params) ? params.value ?? null : null;
++          if (JSON.stringify(data).length > STORAGE_BYTES) throw new Error('This app\'s storage is full.');
++          await deps.store.set(dataKey, data);
++          return true;
++        }
++        default:
++          throw new Error(`Unknown request "${method}".`);
++      }
++    },
++  };
++}
+diff --git a/src/apps/index.ts b/src/apps/index.ts
+new file mode 100644
+index 0000000..9c15683
+--- /dev/null
++++ b/src/apps/index.ts
+@@ -0,0 +1,6 @@
++export { createBroker } from './broker.js';
++export type { AdapterReading, Broker, BrokerDeps } from './broker.js';
++export { APP_LIMITS, validateApp } from './manifest.js';
++export { approveApp, getApp, isApproved, listApps, removeApp, saveApp } from './registry.js';
++export { APP_GUIDE, buildAppPage, SDK_SOURCE } from './sdk.js';
++export type * from './types.js';
+diff --git a/src/apps/manifest.ts b/src/apps/manifest.ts
+new file mode 100644
+index 0000000..f45e229
+--- /dev/null
++++ b/src/apps/manifest.ts
+@@ -0,0 +1,50 @@
++// Validates an app before it is stored. Anything not listed here is dropped,
++// so an imported file cannot smuggle extra fields into storage.
++
++import type { AppManifest } from './types.js';
++
++export const APP_LIMITS = { htmlBytes: 300_000, adapters: 20, name: 60, description: 240 };
++
++const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
++const ADAPTER_ID = /^[a-z0-9]+(\.[a-z0-9_]+)+$/;
++
++export type ManifestCheck = { ok: true; app: AppManifest } | { ok: false; errors: string[] };
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value);
++
++export function validateApp(input: unknown): ManifestCheck {
++  if (!isRecord(input)) return { ok: false, errors: ['The app must be an object.'] };
++  const errors: string[] = [];
++
++  const id = typeof input.id === 'string' ? input.id : '';
++  if (!ID.test(id) || id.length > 60) errors.push('"id" must be lowercase words joined by dashes, e.g. "calm-feed".');
++
++  const name = typeof input.name === 'string' ? input.name.trim() : '';
++  if (!name || name.length > APP_LIMITS.name) errors.push(`"name" is required (at most ${APP_LIMITS.name} characters).`);
++
++  const description = typeof input.description === 'string' ? input.description.trim() : '';
++  if (description.length > APP_LIMITS.description) {
++    errors.push(`"description" may be at most ${APP_LIMITS.description} characters.`);
++  }
++
++  const version = typeof input.version === 'number' && Number.isInteger(input.version) && input.version > 0
++    ? input.version
++    : 1;
++
++  const permissions = isRecord(input.permissions) ? input.permissions : {};
++  const rawAdapters = Array.isArray(permissions.adapters) ? permissions.adapters : [];
++  const adapters = [...new Set(rawAdapters.filter((value): value is string => typeof value === 'string'))];
++  if (adapters.length !== rawAdapters.length) errors.push('"permissions.adapters" must be a list of distinct adapter ids.');
++  if (adapters.some((value) => !ADAPTER_ID.test(value))) errors.push('Every adapter id must look like "site.capability".');
++  if (adapters.length > APP_LIMITS.adapters) errors.push(`An app may read at most ${APP_LIMITS.adapters} adapters.`);
++
++  const html = typeof input.html === 'string' ? input.html : '';
++  if (!html.trim()) errors.push('"html" is required: the app\'s whole page.');
++  if (new TextEncoder().encode(html).length > APP_LIMITS.htmlBytes) {
++    errors.push(`"html" may be at most ${APP_LIMITS.htmlBytes} bytes.`);
++  }
++
++  if (errors.length > 0) return { ok: false, errors };
++  return { ok: true, app: { id, name, version, description, permissions: { adapters: adapters.sort() }, html } };
++}
+diff --git a/src/apps/registry.ts b/src/apps/registry.ts
+new file mode 100644
+index 0000000..aae65c2
+--- /dev/null
++++ b/src/apps/registry.ts
+@@ -0,0 +1,89 @@
++// Where apps live. Built-in ones ship with the extension; user ones (written
++// by an agent or imported from a file) are stored locally and take precedence.
++// An app runs only after the user has agreed to its current permissions; if a
++// new version asks for more, it has to be agreed to again.
++
++import type { KeyValueStore } from '../adapters/types.js';
++import { BUILTIN_APPS } from './builtin/index.js';
++import { validateApp } from './manifest.js';
++import type { AppManifest, AppSummary } from './types.js';
++
++const USER_KEY = 'apps.user';
++const APPROVED_KEY = 'apps.approved';
++const MAX_USER_APPS = 50;
++
++type UserApps = Record<string, AppManifest>;
++type Approvals = Record<string, string>;
++
++export type SaveAppResult = { ok: true; app: AppManifest; replaced: boolean } | { ok: false; errors: string[] };
++
++const readUser = async (store: KeyValueStore): Promise<UserApps> => (await store.get<UserApps>(USER_KEY)) ?? {};
++const readApprovals = async (store: KeyValueStore): Promise<Approvals> =>
++  (await store.get<Approvals>(APPROVED_KEY)) ?? {};
++
++/** What the user agrees to: the exact set of adapters the app may read. */
++const fingerprint = (app: AppManifest): string => [...app.permissions.adapters].sort().join(',');
++
++export async function getApp(store: KeyValueStore, id: string): Promise<AppManifest | undefined> {
++  const user = await readUser(store);
++  return user[id] ?? BUILTIN_APPS.find((app) => app.id === id);
++}
++
++export async function isApproved(store: KeyValueStore, app: AppManifest): Promise<boolean> {
++  const user = await readUser(store);
++  if (!user[app.id] && BUILTIN_APPS.some((builtin) => builtin.id === app.id)) return true;
++  return (await readApprovals(store))[app.id] === fingerprint(app);
++}
++
++export async function approveApp(store: KeyValueStore, app: AppManifest): Promise<void> {
++  const approvals = await readApprovals(store);
++  approvals[app.id] = fingerprint(app);
++  await store.set(APPROVED_KEY, approvals);
++}
++
++export async function listApps(store: KeyValueStore): Promise<AppSummary[]> {
++  const user = await readUser(store);
++  const approvals = await readApprovals(store);
++  const summaries = new Map<string, AppSummary>();
++  const add = (app: AppManifest, origin: AppSummary['origin']) =>
++    summaries.set(app.id, {
++      id: app.id,
++      name: app.name,
++      version: app.version,
++      description: app.description,
++      adapters: app.permissions.adapters,
++      origin,
++      approved: origin === 'builtin' || approvals[app.id] === fingerprint(app),
++    });
++  for (const app of BUILTIN_APPS) add(app, 'builtin');
++  for (const app of Object.values(user)) add(app, 'user');
++  return [...summaries.values()].sort((a, b) => a.name.localeCompare(b.name));
++}
++
++/** Validates and stores an app. Saving never approves it. */
++export async function saveApp(store: KeyValueStore, input: unknown): Promise<SaveAppResult> {
++  const checked = validateApp(input);
++  if (!checked.ok) return checked;
++
++  const user = await readUser(store);
++  const previous = await getApp(store, checked.app.id);
++  if (!user[checked.app.id] && Object.keys(user).length >= MAX_USER_APPS) {
++    return { ok: false, errors: [`At most ${MAX_USER_APPS} saved apps are allowed. Remove one first.`] };
++  }
++  const app: AppManifest = { ...checked.app, version: Math.max(checked.app.version, (previous?.version ?? 0) + 1) };
++  user[app.id] = app;
++  await store.set(USER_KEY, user);
++  return { ok: true, app, replaced: Boolean(previous) };
++}
++
++export async function removeApp(store: KeyValueStore, id: string): Promise<boolean> {
++  const user = await readUser(store);
++  if (!user[id]) return false;
++  delete user[id];
++  await store.set(USER_KEY, user);
++  const approvals = await readApprovals(store);
++  delete approvals[id];
++  await store.set(APPROVED_KEY, approvals);
++  await store.set(`apps.data.${id}`, {});
++  return true;
++}
+diff --git a/src/apps/sdk.ts b/src/apps/sdk.ts
+new file mode 100644
+index 0000000..4c12fb3
+--- /dev/null
++++ b/src/apps/sdk.ts
+@@ -0,0 +1,46 @@
++// The small library every app gets as `window.oa`. It is injected ahead of the
++// app's own page inside the sandbox and only relays requests to the broker.
++
++export const SDK_SOURCE = `(() => {
++  const pending = new Map();
++  let next = 0;
++  addEventListener('message', (event) => {
++    if (event.source !== parent) return;
++    const message = event.data;
++    if (!message || message.type !== 'oa:reply') return;
++    const waiter = pending.get(message.id);
++    if (!waiter) return;
++    pending.delete(message.id);
++    if (message.ok) waiter.resolve(message.value);
++    else waiter.reject(new Error(message.error));
++  });
++  const call = (method, params) => new Promise((resolve, reject) => {
++    const id = ++next;
++    pending.set(id, { resolve, reject });
++    parent.postMessage({ type: 'oa:call', id, method, params }, '*');
++  });
++  window.oa = {
++    info: () => call('app.info'),
++    adapters: {
++      run: (id) => call('adapters.run', { id }),
++      last: (id) => call('adapters.last', { id }),
++    },
++    open: (url) => call('open', { url }),
++    image: (url) => call('image', { url }),
++    storage: {
++      get: (key) => call('storage.get', { key }),
++      set: (key, value) => call('storage.set', { key, value }),
++    },
++  };
++})();`;
++
++/** The page handed to the sandbox: the library first, then the app as written. */
++export const buildAppPage = (html: string): string => `<script>${SDK_SOURCE}</script>${html}`;
++
++/** What an agent needs to know to write an app. Kept next to the library it describes. */
++export const APP_GUIDE =
++  'An app is {"id":"calm-feed","name":"…","description":"…","permissions":{"adapters":["youtube.subscriptions"]},"html":"<!doctype html>…"}. ' +
++  '"html" is one complete page with inline <style> and <script>; it runs in a sandbox with NO network, no external scripts, fonts or images, and no access to any site. ' +
++  'It reaches data only through window.oa: await oa.info() → {lang, dir, adapters}; await oa.adapters.last(id) and await oa.adapters.run(id) → {ok, items, fetchedAt, problem} (items are flat objects of strings, see list_adapters for the fields; run opens the site in a background tab and takes a few seconds, last is instant); ' +
++  'await oa.image(url) → a data: address usable as <img src> (only for addresses an adapter returned); await oa.open(url) opens a returned address in a tab (plain <a href> links do not work); await oa.storage.get(key) / oa.storage.set(key, value) keep small private state. ' +
++  'Show adapters.last first, then offer a refresh button that calls adapters.run. Respect oa.info().dir, use CSS logical properties, support light and dark with prefers-color-scheme, and fit a 360px wide panel.';
+diff --git a/src/apps/types.ts b/src/apps/types.ts
+new file mode 100644
+index 0000000..9154dab
+--- /dev/null
++++ b/src/apps/types.ts
+@@ -0,0 +1,30 @@
++// An app is data: one manifest that carries its permissions and its whole
++// page. It can be exported as a single JSON file, shared, and installed
++// elsewhere. It runs in a sandbox and reaches the browser only through the
++// broker, which grants exactly what the manifest declares.
++
++export interface AppPermissions {
++  /** Adapter ids this app may read. Nothing else on any site is reachable. */
++  adapters: string[];
++}
++
++export interface AppManifest {
++  id: string;
++  name: string;
++  version: number;
++  description: string;
++  permissions: AppPermissions;
++  /** The complete page: HTML with inline style and script. */
++  html: string;
++}
++
++export interface AppSummary {
++  id: string;
++  name: string;
++  version: number;
++  description: string;
++  adapters: string[];
++  origin: 'builtin' | 'user';
++  /** False until the user has agreed to this app's current permissions. */
++  approved: boolean;
++}
