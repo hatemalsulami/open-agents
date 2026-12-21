@@ -216,7 +216,7 @@ store admin (top nav; orders, customers and number tiles):
   `suggest_adapter` calls and no selector probing (the author's earlier real
   run took 328 s, mostly probing).
 
-Not tried on a real site, and not on Salla. Still missing for "customize any
+Not tried on a real site. Still missing for "customize any
 SaaS": a source that reads a site's own API with the signed-in session (today
 sources read pages only), and one entry point so a person never chooses
 between "app" and "boost".
@@ -277,7 +277,7 @@ to ask when a layout request can mean two things, to check a boost with a
 screenshot without loading the page again, and never to report a change the
 screenshot does not show.
 
-**Changing a site, after the author's Salla run failed six times (nav into a
+**Changing a site, after the author's run on a real store dashboard failed six times (nav into a
 right side bar).** The agent had been working blind: it could not read an
 element's classes, colours or HTML, every script change needed Allow before it
 could be seen, and a failing script said nothing. Now:
@@ -303,7 +303,7 @@ sentence. Five runs, 157–343 s each; each run's fault became a finding the
 next trial reports. The last run's side bar moves the site without reloading,
 marks the current section, opens submenus inside itself and hides the old nav.
 Still weak: results differ from run to run, icons came out dark on the dark
-bar, and four minutes is slow. NOT tried on Salla: its real dashboard may
+bar, and four minutes is slow. NOT tried on that dashboard: a real one may
 resist in ways the stand-in does not. Not built: picking by clicking on the
 site, and running a script in the page's own world.
 
