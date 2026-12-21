@@ -335,6 +335,16 @@ tooltip says what it trades: good for changing a site, off for building a
 page. Checked in a browser with a stand-in (14 checks) and with a real Claude
 Code switching mid-conversation. Not in the builder tab or the home page.
 
+**An app as the new tab page.** The author asked for "a new Google home page"
+and the agent built a start page, then said Chrome does not allow replacing the
+new tab. That was wrong: OpenAgent had not built it. Now the manifest
+overrides the new tab with a page that shows the chosen app, or hands the tab
+back to the browser's own page when none is chosen. A card action and a tool
+(`set_new_tab`) choose it. 15 checks pass in Chromium. Not tried in the
+author's Chrome. Known: Chrome asks once to keep the change, and "Change
+back" there disables the extension; the address bar keeps the focus, so an
+app's own search box needs a click.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

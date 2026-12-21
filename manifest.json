@@ -55,6 +55,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "chrome_url_overrides": { "newtab": "apps/newtab.html" },
   "commands": {
     "_execute_action": {
       "suggested_key": {

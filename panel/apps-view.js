@@ -51,6 +51,7 @@ const STARTERS = ['page', 'site', 'task', 'record'];
 export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild = null }) {
   const store = createChromeStore();
   let thumbs = {};
+  let newTabApp = '';
 
   if (ask?.form && onSend) {
     const fill = (text) => {
@@ -102,6 +103,14 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
     button('button', t('apps.open'), () => openAppTab(app.id)).dataset.action = 'open';
     button('button quiet', t('apps.customize'), () => (onBuild ? onBuild({ ask: 'customize', app: app.id }) : onAsk(t('apps.customizePrompt', app.name, app.id)))).dataset.action = 'customize';
     button('button quiet', t('apps.remix'), () => (onBuild ? onBuild({ ask: 'remix', app: app.id }) : onAsk(t('apps.remixPrompt', app.name, app.id)))).dataset.action = 'remix';
+    // The person's own choice of what a new tab shows. One app at a time.
+    const isNewTab = newTabApp === app.id;
+    button('link', t(isNewTab ? 'newtab.stop' : 'newtab.use'), async () => {
+      if (isNewTab) await chrome.storage.local.remove('apps.newtab');
+      else await chrome.storage.local.set({ 'apps.newtab': app.id });
+      refresh();
+    }).dataset.action = 'newtab';
+    if (isNewTab) head.append(el('span', 'tag', t('newtab.tag')));
     if (app.origin === 'user') {
       // One file with the app and the sources it was taught: a copy to keep or to give away.
       button('link', t('share.save'), async () => download(`${app.id}.app.json`, await exportApp(store, app.id))).dataset.action = 'save-file';
@@ -371,6 +380,7 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
     ask?.draw?.();
     const [apps, adapters, boosts, recordings, saved, jobs] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs'), listJobs(store)]);
     thumbs = saved['apps.thumbs'] || {};
+    newTabApp = (await chrome.storage.local.get('apps.newtab'))['apps.newtab'] || '';
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
     const titles = new Map([...BUILTIN_ADAPTERS, ...adapters].map((adapter) => [adapter.id, adapter.title]));
     const group = (name, title, hint, cards, tail, start) => {

@@ -584,6 +584,15 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'set_new_tab',
+    description:
+      'Make one of the user\'s apps the page every NEW TAB shows, or put the browser\'s own new tab page back. Use it when the user wants an app as their start page, home page or new tab ("a new Google home page", "when I open a tab I want to see…"). OpenAgent CAN do this: never tell the user Chrome does not allow it. The first new tab afterwards, Chrome itself asks the user once to keep the change; tell them to press "Keep it".',
+    input_schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'App id from list_apps to show on new tabs. Leave out (or empty) to go back to the browser\'s own new tab page.' } },
+    },
+  },
+  {
     name: 'open_app',
     description: 'Open one of the user\'s apps as its own tab, by id from list_apps. The app shows its own data; nothing is returned to you.',
     input_schema: {
@@ -1632,6 +1641,18 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
           `Recording "${done.title}" is finished: ${done.screens.length} screen(s).\n${lines.join('\n')}\n` +
           'It is open in its own tab, and the user finds it again in OpenAgent → Apps → Recordings, where they can edit the notes, copy each picture (to paste into Figma or a document) and download the whole walk as one page. Tell them that in one or two sentences; do not repeat the screens.',
       };
+    }
+
+    case 'set_new_tab': {
+      const id = String(input.id || '');
+      if (!id) {
+        await chrome.storage.local.remove('apps.newtab');
+        return { text: 'New tabs show the browser\'s own page again.' };
+      }
+      const app = await apps.getApp(adapters.createChromeStore(), id);
+      if (!app) throw new Error(`No app named "${id}". Call list_apps to see what is there.`);
+      await chrome.storage.local.set({ 'apps.newtab': app.id });
+      return { text: `Every new tab now shows "${app.name}". Tell the user: open a new tab to see it; the first time, Chrome asks whether to keep the change, and they should press "Keep it". They can undo it in the Apps tab ("Stop using as new tab").` };
     }
 
     case 'open_app': {

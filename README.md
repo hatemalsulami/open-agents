@@ -83,6 +83,8 @@ Settings you can pass when starting the connector:
 
 **Boosts.** A boost is `{site, hide, css, script}`. One that only hides and restyles is CSS. One with a script runs on the real site as you, so it does nothing until you press **Allow**, where you can read its code. The agent inspects the real element, tries a change in your open tab without saving, and saves only when the trial comes back clean.
 
+**An app as your new tab.** Any app's card has **Use as my new tab**; the agent can set it too. With no app chosen, new tabs stay the browser's own page. The first time, Chrome asks whether to keep the change: press **Keep it** ("Change back" switches the whole extension off).
+
 **Keeping and sharing.** An app saves as one file: the app and the sources it was taught, none of your data. Someone who adds it runs it on their own accounts and is still asked to allow it. **Back up everything** writes all apps and boosts to one file.
 
 ## Safety and privacy
