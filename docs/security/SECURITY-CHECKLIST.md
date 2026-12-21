@@ -51,16 +51,17 @@ A page the agent visits is untrusted. So is every iframe in it.
 - [ ] The release zip leaves out `.claude/`, `docs/`, `scripts/`, `.git/`.
 - [ ] The landing page loads no third-party script.
 
-## Open leads (found in a first quick pass on 2026-12-21, not yet verified)
+## Verified findings (2026-12-21, by reading the code; not reproduced in a browser)
 
-- [ ] `content/customizer.js:77`: the `message` listener has no origin check, and `selector` goes into a CSS string. Any frame can send it on any page.
-- [ ] `canvas/canvas.js:61`: `art.title`, `art.url` and `art.selector` go into `innerHTML` unescaped. The inline `onload` is also blocked by the extension CSP.
-- [ ] `options/options.js:141` and `:346`: `domain` and `modelId` go into `innerHTML` unescaped.
-- [ ] `scripts/fetch-vendor.sh`: confirm the download from `esm.run` is hash-checked.
+- [ ] **Medium, confirmed.** `content/customizer.js:77`: the `message` listener checks neither origin nor source, and `selector` goes into a CSS string. Any frame or opener can restyle or blank any page the user has open, read attribute values through CSS, and make every link open in a new tab. No access to extension storage or keys. The listener also serves no purpose today: the content script does not run in iframes (`all_frames` is not set).
+- [ ] **Low to medium, confirmed.** `canvas/canvas.js:61`: `art.title` (the saved page's `document.title`), `art.url` and `art.selector` go into `innerHTML` unescaped. A page can inject markup into the extension's Canvas page when the user or the agent saves a widget from it. The extension CSP blocks script, so this is fake UI and links, not key theft. The inline `onload` is blocked by the same CSP, so `initIframe` never runs.
+- [ ] **Hardening only.** `options/options.js:141` and `:346`: `domain` is a hostname and `modelId` comes from the user's own settings, so a web page cannot put markup there. Still build these rows with `textContent`.
+- [ ] **Medium, confirmed.** `scripts/fetch-vendor.sh`: the version is pinned but the download from `esm.run` has no hash check, only a search for one string. Whatever is served runs with the extension's full permissions and can read the stored API keys.
 
 ## Last results
 
 | Date | Check | Result |
 |------|-------|--------|
 | 2026-12-21 | Secret patterns in tree and git history (3 commits) | None found |
+| 2026-12-21 | Four leads from the quick pass | 3 confirmed, 1 hardening only (see above) |
 | 2026-12-21 | Full audit with the skill | Not run yet |
