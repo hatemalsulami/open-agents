@@ -12,6 +12,7 @@
       <button class="tab" data-view="apps" data-i18n="nav.apps" aria-current="page"></button>
       <button class="tab" data-view="feed" data-i18n="nav.feed"></button>
       <button class="tab" data-view="agent" data-i18n="nav.agent"></button>
+      <button class="tab" data-view="tasks" data-i18n="nav.tasks"></button>
     </nav>
     <button id="open-home" class="icon-button" data-icon="board" data-i18n-title="launch.openHome"></button>
     <button class="icon-button" data-view="settings" data-icon="sliders" data-i18n-title="nav.settings"></button>
@@ -44,6 +45,29 @@
       <button id="feed-refresh" class="button" data-icon="refresh"><span data-i18n="feed.refreshAll"></span></button>
     </div>
     <div id="feed-list"></div>
+  </main>
+
+  <!-- Tasks: several jobs at once, each in a tab of its own, on one board -->
+  <main id="view-tasks" class="view" hidden>
+    <div class="page-head">
+      <div>
+        <h1 data-i18n="tasks.title"></h1>
+        <p class="lede" data-i18n="tasks.intro"></p>
+      </div>
+    </div>
+    <form id="tasks-form" class="tasks-form">
+      <textarea id="tasks-input" rows="4" data-i18n-placeholder="tasks.placeholder"></textarea>
+      <div class="tasks-row">
+        <label class="switch"><input type="checkbox" id="tasks-quick" /><span data-i18n="agent.quick"></span></label>
+        <button class="button" data-i18n="tasks.start"></button>
+      </div>
+    </form>
+    <p id="tasks-tally" class="note" role="status"></p>
+    <div id="tasks-actions" class="tasks-row" hidden>
+      <button id="tasks-stop-all" class="button quiet small" data-i18n="tasks.stopAll"></button>
+      <button id="tasks-clear" class="button quiet small" data-i18n="tasks.clear"></button>
+    </div>
+    <ul id="tasks-list" class="tasks-list"></ul>
   </main>
 
   <!-- Agent: tell it what to do in this browser -->

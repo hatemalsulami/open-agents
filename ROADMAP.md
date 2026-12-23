@@ -365,6 +365,18 @@ Known: the quick model is weak on long jobs; no voice in the box; "Open the
 panel" is unproven (headless has no side panel); a request that needs a yes
 can only be answered in the panel.
 
+**The task list.** A Tasks tab takes several tasks at once, one per line.
+Each becomes a conversation of its own in a tab of its own (never the tab the
+person is using), three at a time, the rest waiting their turn. One board
+shows each task: waiting, working (with what it is doing), needs you, done,
+failed or stopped, with what its agent said; Open goes to the conversation.
+Skip, Stop, Stop all and Clear finished. The board survives a restart; a task
+that was waiting or working then shows as stopped. Rules in `panel/tasks.js`,
+queue in the worker. 18 checks pass with a stand-in agent. Known: tasks run in
+background tabs of the same window, so an agent that takes a picture briefly
+brings its tab to the front; no list from the on-page button yet; the built-in
+(API key) agent was not tried with it.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log

@@ -9,9 +9,10 @@ import { createSetupForm, loadConfig } from '../ui/setup.js';
 import { createAgentView } from './agent-view.js';
 import { createAppsView } from './apps-view.js';
 import { createFeedView } from './feed-view.js';
+import { createTasksView } from './tasks-view.js';
 
 const $ = (id) => document.getElementById(id);
-const VIEW_NAMES = ['apps', 'feed', 'agent', 'settings'];
+const VIEW_NAMES = ['apps', 'feed', 'agent', 'tasks', 'settings'];
 let languageSetting = 'auto';
 
 function showView(name) {
@@ -43,6 +44,23 @@ const agent = createAgentView({
     ? (event) => window.parent.postMessage({ type: 'oa-builder-activity', event: { kind: event.kind, name: event.name, state: event.state, stopped: event.stopped } }, location.origin)
     : null,
 });
+
+const tasks = createTasksView({
+  form: $('tasks-form'),
+  input: $('tasks-input'),
+  quick: $('tasks-quick'),
+  tally: $('tasks-tally'),
+  actions: $('tasks-actions'),
+  stopAll: $('tasks-stop-all'),
+  clear: $('tasks-clear'),
+  list: $('tasks-list'),
+  post: (message) => agent.post(message),
+  onOpen: (sessionId) => {
+    showView('agent');
+    agent.select(sessionId);
+  },
+});
+agent.onSessions((sessions) => tasks.update(sessions));
 
 const feed = createFeedView({
   list: $('feed-list'),
@@ -113,6 +131,7 @@ async function applyStoredLanguage() {
   agent.refresh();
   apps.refresh();
   feed.refresh();
+  tasks.refresh();
   renderConnector();
   renderWidget();
 }

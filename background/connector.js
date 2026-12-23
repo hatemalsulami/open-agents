@@ -142,7 +142,7 @@ async function ensureTab(ctx, preferredTabId) {
   // One of the extension's own pages (the builder, the home page) is where the
   // person is asking from, not a page to work on: steering it would close it.
   const ours = /^chrome-extension:/i.test(tab?.url || '');
-  if (tab?.id != null && !taken && !ours) {
+  if (tab?.id != null && !taken && !ours && !ctx.ownTab) {
     ctx.tabId = tab.id;
     return null;
   }
@@ -150,7 +150,7 @@ async function ensureTab(ctx, preferredTabId) {
   ctx.tabId = opened.id;
   ctx.blankTabId = opened.id;
   await ctx.onTabOpened(opened.id);
-  if (ours) return null;
+  if (ours || ctx.ownTab) return null;
   return tab ?? null; // the tab the user is looking at, which this agent was kept out of
 }
 

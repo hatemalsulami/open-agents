@@ -81,6 +81,8 @@ Settings you can pass when starting the connector:
 
 **Boosts.** A boost is `{site, hide, css, script}`. One that only hides and restyles is CSS. One with a script runs on the real site as you, so it does nothing until you press **Allow**, where you can read its code. The agent inspects the real element, tries a change in your open tab without saving, and saves only when the trial comes back clean.
 
+**Several tasks at once.** The Tasks tab takes one task per line and runs them side by side, three at a time, each in a tab of its own, never the one you are using. One board shows which are working, which need you, and what each found.
+
 **A button on every site.** A small OpenAgent button sits in the corner of every page. Press it, say what you want done there, and watch it happen; it follows the job across pages. It uses the quick model, so it is fast and best for short jobs. Switch it off in Settings, or hide it per site.
 
 **An app as your new tab.** Any app's card has **Use as my new tab**; the agent can set it too. With no app chosen, new tabs stay the browser's own page. The first time, Chrome asks whether to keep the change: press **Keep it** ("Change back" switches the whole extension off).

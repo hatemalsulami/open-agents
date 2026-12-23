@@ -44,6 +44,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
 
   let port = null;
   let sessions = [];
+  let sessionsListener = null;
   let activeId = null;
   let currency = 'USD';
   let starting = false;
@@ -76,6 +77,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
     switch (msg.type) {
       case 'sessions': {
         sessions = msg.sessions;
+        sessionsListener?.(sessions);
         // Agents run side by side; the newest is shown unless you pick another.
         if (!sessions.find((s) => s.id === activeId)) activeId = sessions.at(-1)?.id || null;
         renderSessions();
@@ -602,6 +604,13 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
       });
     },
     reportError: (message, stack) => post({ type: 'panel_error', message, stack }),
+    /** For the other views that talk to the worker: send a message, hear the list of conversations, show one. */
+    post,
+    onSessions(listener) {
+      sessionsListener = listener;
+      listener(sessions);
+    },
+    select: selectSession,
     /** The build log: how many runs it holds, as a file, or emptied. */
     log: {
       onCount(listener) { logListener = listener; },

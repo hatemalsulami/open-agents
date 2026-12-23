@@ -29,6 +29,8 @@ export class Session {
     this.tabId = null;
     this.groupId = null;
     this.autoTitled = false;
+    // Set when this conversation is one task of a list: { list, text, state: queued | started | finished | stopped }.
+    this.task = null;
 
     // Live activity for the board: what the agent is doing right now.
     this.activity = { action: '', page: '', url: '', step: 0, maxSteps: 0 };
@@ -69,6 +71,7 @@ export class Session {
       createdAt: this.createdAt,
       endedAt: this.endedAt,
       activity: this.activity,
+      task: this.task,
       // Cheap board stats without shipping the whole event log.
       toolCount: this.events.filter((e) => e.kind === 'tool' && e.state !== 'running').length,
       screenshotCount: this.artifacts.length,
@@ -93,6 +96,7 @@ export class Session {
       autoTitled: this.autoTitled,
       usage: this.usage,
       status: this.status,
+      task: this.task,
       harnessConversation: this.harnessConversation || null,
       events: keepEvents(this.events),
       messages: JSON.stringify(context).length < 200_000 ? context : [],
@@ -107,6 +111,10 @@ export class Session {
     session.createdAt = stored.createdAt || session.createdAt;
     session.endedAt = stored.endedAt || null;
     session.autoTitled = stored.autoTitled === true;
+    // A task that was waiting or working when the extension restarted did not finish.
+    if (stored.task && typeof stored.task === 'object') {
+      session.task = { ...stored.task, state: stored.task.state === 'finished' ? 'finished' : 'stopped' };
+    }
     session.usage = { input: 0, output: 0, calls: 0, ...(stored.usage || {}) };
     session.harnessConversation = stored.harnessConversation || undefined;
     session.events = Array.isArray(stored.events) ? stored.events : [];

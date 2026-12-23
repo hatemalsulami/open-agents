@@ -352,6 +352,23 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 #connector-status.on { color: var(--accent); }
 .command { margin-block-end: 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--step--1); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 
+.tasks-form textarea { inline-size: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; resize: vertical; }
+.tasks-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 8px; }
+.tasks-list { list-style: none; margin: 0; padding: 0; }
+.task { padding-block: 12px; border-block-start: 1px solid var(--line); }
+.task-head { display: flex; align-items: center; gap: 6px; font-size: var(--step--1); color: var(--muted); margin-block-end: 2px; }
+.task-head .dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--line); flex: none; }
+.task-head .dot.working { background: var(--accent); animation: blink 1s steps(2) infinite; }
+.task-head .dot.needsYou { background: var(--alert); }
+.task-head .dot.failed { background: var(--alert); }
+.task-head .dot.done { background: var(--ok, #0a7d4f); }
+.task.needsYou .task-state, .task.failed .task-state { color: var(--alert); font-weight: 600; }
+.task-doing { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-title { display: block; overflow-wrap: anywhere; }
+.task-said { margin-block: 4px 0; color: var(--muted); font-size: var(--step--1); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.task-buttons { display: flex; gap: 6px; margin-block-start: 8px; }
+.task-buttons:empty { display: none; }
+
 .link-button { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; font: inherit; }
 
 .connect-rows { list-style: none; margin: 0; padding: 0; }

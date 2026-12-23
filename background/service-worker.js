@@ -190,7 +190,7 @@ const VOICE_BRIEF =
   'Still ask before anything that posts, buys, sends or deletes.';
 
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text, userTabId, { voice = false, quick = false, widget = false } = {}) {
+async function runHarnessTask(session, text, userTabId, { voice = false, quick = false, widget = false, ownTab = false } = {}) {
   // Spoken, or typed into the box on the page: about the page in front of the person, and wanted at once.
   const instant = voice || widget;
   setStatus(session, 'running');
@@ -198,6 +198,8 @@ async function runHarnessTask(session, text, userTabId, { voice = false, quick =
   session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
   // A spoken command is about the page in front of the person, whichever tab the agent used last.
   if (instant && userTabId != null) session.connectorContext.tabId = null;
+  // One task of a list works in a tab of its own, never the one the person is using.
+  if (ownTab) session.connectorContext.ownTab = true;
   // Telling the agent where it is saves it a wasted step, and tells it what
   // "this page" means when it was given a tab of its own.
   const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
@@ -302,7 +304,7 @@ async function runTask(session, text, options = {}) {
   }
 }
 
-async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false, widget = false } = {}) {
+async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false, widget = false, ownTab = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -315,7 +317,7 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick, widget });
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick, widget, ownTab });
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -525,6 +527,69 @@ function notify(title, message) {
 // ------------------------------------------------------------------ routines
 
 chrome.tabs.onRemoved.addListener((tabId) => cdp.detach(tabId));
+
+// ---------------------------------------------------------------- the task list
+// Several tasks given at once: each is a conversation of its own in a tab of
+// its own, a few at a time, the rest waiting their turn.
+const TASK_LIMIT = 3;
+const taskQueue = [];
+const tasksRunning = new Set();
+
+function pumpTasks() {
+  while (tasksRunning.size < TASK_LIMIT && taskQueue.length) {
+    const next = taskQueue.shift();
+    const session = sessions.get(next.sessionId);
+    if (!session || session.task?.state !== 'queued') continue;
+    session.task.state = 'started';
+    tasksRunning.add(session.id);
+    runTask(session, next.text, { ownTab: true, quick: next.quick })
+      .catch((error) => emitTo(session, { kind: 'error', text: String(error?.message || error) }))
+      .finally(() => {
+        tasksRunning.delete(session.id);
+        const last = [...session.events].reverse().find((event) => event.kind === 'done' || event.kind === 'error');
+        if (session.task) session.task.state = last?.kind === 'done' && last.stopped ? 'stopped' : 'finished';
+        saveSessionsSoon();
+        pumpTasks();
+      });
+  }
+  broadcastSessions();
+}
+
+function startTasks(texts, quick) {
+  const list = `l${Date.now().toString(36)}`;
+  for (const text of texts.slice(0, 20)) {
+    const clean = String(text || '').trim();
+    if (!clean) continue;
+    const session = createSession('New agent');
+    session.maybeAutoTitle(clean);
+    session.task = { list, text: clean.slice(0, 300), state: 'queued' };
+    taskQueue.push({ sessionId: session.id, text: clean, quick });
+  }
+  pumpTasks();
+}
+
+/** Stops one task, or all of them: a waiting one is skipped, a working one is stopped. */
+function stopTasks(sessionId) {
+  for (const session of sessions.values()) {
+    if (!session.task || (sessionId && session.id !== sessionId)) continue;
+    if (session.task.state === 'queued') session.task.state = 'stopped';
+    else if (session.task.state === 'started') {
+      session.run?.stop();
+      session.approvalResolver?.(false);
+    }
+  }
+  saveSessionsSoon();
+  broadcastSessions();
+}
+
+/** Takes finished tasks off the board. Their conversations stay. */
+function clearTasks() {
+  for (const session of sessions.values()) {
+    if (session.task && session.task.state !== 'queued' && session.task.state !== 'started') session.task = null;
+  }
+  saveSessionsSoon();
+  broadcastSessions();
+}
 
 // ---------------------------------------------------------------- the button on every site
 // content/widget.js draws it; this runs what is typed there and sends back
@@ -746,6 +811,20 @@ chrome.runtime.onConnect.addListener((port) => {
         loadConfig().then((config) => {
           if (PROVIDER_INFO[config.provider]?.isHarness) warmClaudeCode({ resume: session.harnessConversation, fast: true });
         }).catch(() => {});
+        break;
+      }
+
+      case 'tasks_start': {
+        await sessionsRestored;
+        if (Array.isArray(msg.texts)) startTasks(msg.texts, msg.quick === true);
+        break;
+      }
+      case 'tasks_stop': {
+        stopTasks(typeof msg.sessionId === 'string' ? msg.sessionId : null);
+        break;
+      }
+      case 'tasks_clear': {
+        clearTasks();
         break;
       }
 
