@@ -436,6 +436,14 @@ Notes from the merged pieces:
   cuts the reading when pressed; answers are asked for in one sentence and
   read in the best installed voice. 24 browser checks pass. Still not Sky:
   no live speech model, so no true interrupting and a system voice.
+- **Deeper pages, by the lead.** With the same "model" permission as
+  sorting, an app can ask for a brief of what it read (`oa.brief`: a
+  headline and points, each tied to the items it rests on) and for items
+  about the same thing to be put together (`oa.group`: one story told by
+  three sources is one card). No tools for the model, site text fenced as
+  data, answers accepted only in that shape, remembered for the same items.
+  9 browser checks and 6 unit tests pass with a stand-in AI. Not tried with
+  a real model or on real sites.
 - **Fonts, by the lead.** IBM Plex Sans and IBM Plex Sans Arabic on every
   extension page, files kept in `ui/fonts` (no network). Not in the on-page
   widget (a site could then detect the extension) and not in apps the agent

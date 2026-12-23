@@ -8,6 +8,7 @@
 import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox } from './players.js';
 import { pictureName, pictureSide, roomFor, PICTURE_LIMITS } from './pictures.js';
 import { readTriageRequest, triage } from './triage.js';
+import { brief, group, readInsightRequest } from './insight.js';
 const STORAGE_BYTES = 200_000;
 const HTTP = /^https?:\/\//i;
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -151,6 +152,16 @@ export function createBroker(app, deps) {
                         throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
                     const { answers } = await triage(deps.store, app.id, readTriageRequest(params), deps.askModel);
                     return answers;
+                }
+                case 'model.brief': {
+                    if (!app.permissions.model)
+                        throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
+                    return (await brief(deps.store, app.id, readInsightRequest(params, 'ask'), deps.askModel)).brief;
+                }
+                case 'model.group': {
+                    if (!app.permissions.model)
+                        throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
+                    return (await group(deps.store, app.id, readInsightRequest(params, 'by'), deps.askModel)).groups;
                 }
                 case 'jobs.info': {
                     const card = await deps.jobCard(jobId(params));

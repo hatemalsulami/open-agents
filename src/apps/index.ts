@@ -32,6 +32,8 @@ export { REFRESH_ALARM, appIdFromAlarm, nextRefresh, readRefreshPlan, refreshAla
 export type { RefreshPlan } from './refresh.js';
 export { TRIAGE_LIMITS, buildTriagePrompt, parseTriageReply, readTriageRequest, triage, triageKey } from './triage.js';
 export type { TriageAnswer, TriageRequest } from './triage.js';
+export { INSIGHT_LIMITS, brief, buildBriefPrompt, buildGroupPrompt, group, insightKey, parseBrief, parseGroups, readInsightRequest } from './insight.js';
+export type { Brief, BriefPoint, Group, InsightRequest } from './insight.js';
 export { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox } from './players.js';
 export type { PlayerAddress, PlayerBox, PlayerEnd, PlayerRequest, Players } from './players.js';
 export { formatAppList } from './format.js';

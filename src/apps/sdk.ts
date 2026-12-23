@@ -54,6 +54,9 @@ export const SDK_SOURCE = `(() => {
   // The person's own pictures, kept per app under a name. A name is never an address.
   let unfilled = false;
   const own = (address) => { unfilled = !address; return address; };
+  // What of an item is sent to the AI: its words, never its addresses.
+  const textOf = (item) => typeof item === 'string' ? item
+    : Object.entries(item || {}).filter(([key, value]) => typeof value === 'string' && value && key !== 'source' && !/^(https?:|data:)/i.test(value)).map(([, value]) => value).join(' — ');
   window.oa = {
     info: () => call('app.info'),
     adapters: {
@@ -138,18 +141,29 @@ export const SDK_SOURCE = `(() => {
     },
     pickImage: (name, options) => call('pictures.pick', { name, maxSize: options && options.maxSize }).then((address) => { if (address) unfilled = false; return address; }),
     removeImage: (name) => call('pictures.remove', { name }),
+    // (textOf, above the library: only the text of an item is ever sent to the AI.)
     // Items go in as they are (objects from a source, or plain texts) and come
     // back in the same order with .label and .why added; label is null where
     // the AI could not decide. Only the text of an item is sent, never its addresses.
     sort: async (items, question, labels) => {
       const list = Array.isArray(items) ? items : [];
-      const textOf = (item) => typeof item === 'string' ? item
-        : Object.entries(item || {}).filter(([key, value]) => typeof value === 'string' && value && key !== 'source' && !/^(https?:|data:)/i.test(value)).map(([, value]) => value).join(' — ');
       const answers = await call('model.sort', { items: list.map(textOf), question, labels });
       return list.map((item, index) => {
         const answer = answers[index] || { label: null, why: '' };
         return typeof item === 'string' ? { text: item, label: answer.label, why: answer.why } : { ...item, label: answer.label, why: answer.why };
       });
+    },
+    // A short brief of the items: {headline, points: [{text, items: [the items it rests on]}]}.
+    brief: async (items, ask) => {
+      const list = Array.isArray(items) ? items : [];
+      const result = await call('model.brief', { items: list.map(textOf), ask });
+      return { headline: result.headline, points: result.points.map((point) => ({ text: point.text, items: point.items.map((index) => list[index]).filter(Boolean) })) };
+    },
+    // Items about the same thing, together: [{title, items: [...]}], every item in exactly one group.
+    group: async (items, by) => {
+      const list = Array.isArray(items) ? items : [];
+      const groups = await call('model.group', { items: list.map(textOf), by });
+      return groups.map((entry) => ({ title: entry.title, items: entry.items.map((index) => list[index]).filter(Boolean) }));
     },
     job: (id) => call('jobs.info', { id }),
     act: (id, values) => call('jobs.run', { id, values }),
@@ -184,6 +198,11 @@ export const APP_GUIDE =
   '(1) SORTING BY THE USER\'S OWN AI. Whenever the user wants items marked, ranked or separated by meaning (needs me / noise, urgent, a question for me, worth reading), you MUST use oa.sort and MUST NOT write your own rule from keywords, question marks or senders: such rules are wrong in Arabic and in every case you did not think of. Put "model": true in permissions, then: ' +
   'const sorted = await oa.sort(items, "Which of these need a reply or an action from me?", ["needs you", "noise"]); // pass the items exactly as the source gave them; you get the SAME items back in the SAME order, each with .label (one of your labels, or null where undecided) and .why (a few words to show under the item) added. ' +
   'At most 60 items a call. Answers are remembered, so the same item is never sent twice. It takes seconds: draw the items first, then draw again with the labels when they arrive, and show the error text if it throws. ' +
+  'The same permission gives two more, for when a list is not enough. A BRIEF, whenever the user wants to know what is going on without reading everything (what is new, a summary, the gist, catch me up): ' +
+  'const b = await oa.brief(items, "What is new in AI today, in five points"); // {headline, points: [{text, items: [the items that point rests on]}]}: draw the headline and the points at the top, and under each point its items as links. ' +
+  'ONE THING TOLD SEVERAL TIMES, whenever sources overlap (the same story on three sites, the same customer in two inboxes): ' +
+  'const groups = await oa.group(items, "the same news story"); // [{title, items}], every item in exactly one group, biggest first: draw one card per group with its title, its first item and "+N more". ' +
+  'Never write a summary or a duplicate-finder yourself from keywords or matching titles. Both are remembered for the same items, so call them again freely after a refresh. ' +
   '(2) ACTING ON A SITE THROUGH A SAVED JOB. Put the job ids in permissions.jobs (call list_jobs; if the job does not exist, make it yourself in this same request, WITHOUT doing the action and without asking first: open one real item on the site, read_page, write_job with the item\'s address as an input, then dry_run_job and fix the job until every step is found; a job that has not passed its dry run is refused). ' +
   'const result = await oa.act("reply-post", { post: item.url, words: box.value }); // the input names are the job\'s own, from list_jobs. The user is shown the job and these exact values and must say yes; resolves to {ok, text}; show text when not ok. ' +
   'Call oa.act only from a click, never when the page loads; give the user a box to write or edit the words first; do not build your own confirmation, the browser shows one. This is the ONLY way an app can change anything on a site. ' +

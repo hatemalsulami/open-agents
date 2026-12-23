@@ -10,6 +10,7 @@ import type { Item, KeyValueStore } from '../adapters/types.js';
 import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox, type PlayerEnd, type PlayerRequest } from './players.js';
 import { pictureName, pictureSide, roomFor, PICTURE_LIMITS, type PictureStore } from './pictures.js';
 import { readTriageRequest, triage } from './triage.js';
+import { brief, group, readInsightRequest } from './insight.js';
 import type { AppManifest } from './types.js';
 
 /** A saved job as the app and the person see it: its name and what it needs, never its steps. */
@@ -209,6 +210,14 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
           if (!app.permissions.model) throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
           const { answers } = await triage(deps.store, app.id, readTriageRequest(params), deps.askModel);
           return answers;
+        }
+        case 'model.brief': {
+          if (!app.permissions.model) throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
+          return (await brief(deps.store, app.id, readInsightRequest(params, 'ask'), deps.askModel)).brief;
+        }
+        case 'model.group': {
+          if (!app.permissions.model) throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
+          return (await group(deps.store, app.id, readInsightRequest(params, 'by'), deps.askModel)).groups;
         }
         case 'jobs.info': {
           const card = await deps.jobCard(jobId(params));

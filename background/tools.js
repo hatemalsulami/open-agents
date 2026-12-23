@@ -1198,13 +1198,19 @@ export async function dryRunJob(job, given, ctx) {
 /** Where what an app asks for and what its page does do not match, said to whoever wrote it. */
 function appMismatches(app) {
   const html = app.html;
-  const sorts = /\boa\.sort\s*\(/.test(html);
+  const sorts = /\boa\.(sort|brief|group)\s*\(/.test(html);
   const acts = /\boa\.act\s*\(/.test(html);
   const notes = [];
-  if (app.permissions.model && !sorts) notes.push('The app asks to sort with the AI but its page never calls oa.sort. Call it, or drop "model" from permissions.');
-  if (!app.permissions.model && sorts) notes.push('The page calls oa.sort but permissions has no "model": true, so every call is refused.');
+  if (app.permissions.model && !sorts) notes.push('The app asks for the AI but its page never calls oa.sort, oa.brief or oa.group. Call one, or drop "model" from permissions.');
+  if (!app.permissions.model && sorts) notes.push('The page calls oa.sort, oa.brief or oa.group but permissions has no "model": true, so every call is refused.');
   if (app.permissions.jobs?.length && !acts) notes.push('The app asks to run saved jobs but its page never calls oa.act, so nothing it does reaches the site. Call oa.act(id, values) from the button, or drop "jobs".');
   if (!app.permissions.jobs?.length && acts) notes.push('The page calls oa.act but permissions.jobs is empty, so every call is refused.');
+  if (!/\boa\.brief\s*\(/.test(html) && /(summar(y|ize|ise)|digest|tl;?dr)\w*\s*(=|\()/i.test(html)) {
+    notes.push('The page writes its own summary. Use oa.brief(items, what the user wants) with "model": true in permissions instead: it reads the items and returns {headline, points}.');
+  }
+  if (!/\boa\.group\s*\(/.test(html) && /(dedup|duplicate|similar(ity)?|sameStory|cluster)\w*\s*(=|\()/i.test(html)) {
+    notes.push('The page finds items about the same thing with its own rule. Use oa.group(items, "the same story") with "model": true in permissions instead.');
+  }
   if (!sorts && /(classif|triage|isNoise|isUrgent|needs(Me|You|Reply|Action)|priorit)\w*\s*(=|\()/i.test(html)) {
     notes.push('The page decides what matters with its own rule (keywords, question marks or senders). That is wrong in Arabic and in every case the rule did not foresee. Delete the rule and use oa.sort(texts, question, labels) with "model": true in permissions; save the app again with save_app, since permissions change.');
   }
