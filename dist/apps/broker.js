@@ -136,6 +136,9 @@ export function createBroker(app, deps) {
                     const card = await deps.jobCard(id);
                     if (!card)
                         return { ok: false, text: 'That job is no longer saved.' };
+                    // A job nobody ever did, and whose elements were never found on the site, presses nothing.
+                    if (card.unchecked)
+                        return { ok: false, text: 'This action has not been checked on the site yet, so nothing was done. Ask the agent to check it.' };
                     const given = isRecord(params) && isRecord(params.values) ? params.values : {};
                     const values = {};
                     for (const input of card.inputs) {

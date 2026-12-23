@@ -13,7 +13,7 @@ import {
 } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts, type UserScriptsApi } from './boost-scripts.js';
-import { getJob } from '../jobs/index.js';
+import { getJob, readyToAct } from '../jobs/index.js';
 import type { BrokerDeps, JobCard } from './broker.js';
 import type { Players } from './players.js';
 import { getApp, isApproved } from './registry.js';
@@ -206,6 +206,7 @@ export function createChromeBrokerDeps(
         description: job.description,
         site: job.site,
         inputs: job.inputs.map((input) => ({ name: input.name, description: input.description })),
+        ...(readyToAct(job) ? {} : { unchecked: true }),
       };
     },
     async runJob(id, values) {

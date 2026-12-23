@@ -18,6 +18,8 @@ export interface JobCard {
   description: string;
   site: string;
   inputs: Array<{ name: string; description: string }>;
+  /** True for a job written without doing it, until a dry run has found its elements. */
+  unchecked?: boolean;
 }
 
 export interface JobOutcome {
@@ -187,6 +189,8 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
           const id = jobId(params);
           const card = await deps.jobCard(id);
           if (!card) return { ok: false, text: 'That job is no longer saved.' } satisfies JobOutcome;
+          // A job nobody ever did, and whose elements were never found on the site, presses nothing.
+          if (card.unchecked) return { ok: false, text: 'This action has not been checked on the site yet, so nothing was done. Ask the agent to check it.' } satisfies JobOutcome;
           const given = isRecord(params) && isRecord(params.values) ? params.values : {};
           const values: Record<string, string> = {};
           for (const input of card.inputs) {
