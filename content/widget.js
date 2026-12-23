@@ -109,6 +109,8 @@
     card.append(head, out, form, foot);
     root.append(style, card, fab);
     ui = { fab, card, out, asked, step, stepText, say, error, input, go };
+    // Pick by clicking (content/picker.js) adds its own controls to this box.
+    window.__openagentPick?.attach({ host, root, card, form, t, ask, setOpen, busy: () => state.running });
 
     fab.addEventListener('click', () => setOpen(true));
     close.addEventListener('click', () => setOpen(false));
@@ -133,10 +135,7 @@
       if (!text) return;
       input.value = '';
       input.style.blockSize = 'auto';
-      state = { running: true, step: t('widget.starting'), say: '', error: '', asked: text };
-      render();
-      link();
-      send({ type: 'ask', text });
+      ask(text);
     });
     // Opening the side panel needs the click itself, so it goes as a message, not through the port.
     panel.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'oa-widget-panel' }).catch(() => {}));
@@ -147,6 +146,14 @@
     });
     (document.body || document.documentElement).append(host);
     render();
+  }
+
+  /** Sends a request to the worker and shows it as running. `extra` rides along with it (a picked element). */
+  function ask(text, extra = {}) {
+    state = { running: true, step: t('widget.starting'), say: '', error: '', asked: text };
+    render();
+    link();
+    send({ type: 'ask', text, ...extra });
   }
 
   function setOpen(value) {
@@ -175,6 +182,7 @@
   }
 
   function remove() {
+    window.__openagentPick?.detach();
     host?.remove();
     host = null;
     ui = null;
