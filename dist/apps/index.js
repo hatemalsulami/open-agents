@@ -11,4 +11,5 @@ export { readingFromLastRun } from './readings.js';
 export { approveApp, asksBeyondReading, fingerprint, getApp, isApproved, listApps, removeApp, saveApp } from './registry.js';
 export { exportAll, exportApp, importFile } from './share.js';
 export { APP_GUIDE, buildAppPage, SDK_SOURCE } from './sdk.js';
+export { PICTURE_LIMITS, createBrowserPictureStore, createMemoryPictureStore, fitWithin, forgetPictures, pictureName, pictureSide, refuseFile, roomFor } from './pictures.js';
 export { KIT_CSS, KIT_GUIDE, KIT_SOURCE } from './kit.js';

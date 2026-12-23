@@ -5,6 +5,7 @@
 //     adapter returned to it
 //   - keep its own small private storage
 // The app has no network of its own, so data it reads cannot leave through it.
+import { pictureName, pictureSide, roomFor, PICTURE_LIMITS } from './pictures.js';
 import { readTriageRequest, triage } from './triage.js';
 const STORAGE_BYTES = 200_000;
 const HTTP = /^https?:\/\//i;
@@ -47,6 +48,7 @@ export function createBroker(app, deps) {
         return id;
     };
     let acting = false;
+    let choosing = false;
     const readData = async () => (await deps.store.get(dataKey)) ?? {};
     return {
         async handle(method, params) {
@@ -86,6 +88,33 @@ export function createBroker(app, deps) {
                     await deps.store.set(dataKey, data);
                     return true;
                 }
+                // The person's own pictures: chosen by them, kept for this app alone.
+                case 'pictures.pick': {
+                    const name = pictureName(isRecord(params) ? params.name : undefined);
+                    const side = pictureSide(isRecord(params) ? params.maxSize : undefined);
+                    if (!roomFor(await deps.pictures.names(app.id), name)) {
+                        throw new Error(`An app keeps at most ${PICTURE_LIMITS.perApp} pictures. Remove one first with oa.removeImage(name).`);
+                    }
+                    if (choosing)
+                        throw new Error('Another picture is still being chosen.');
+                    choosing = true;
+                    try {
+                        const address = await deps.choosePicture(side);
+                        if (!address)
+                            return null;
+                        if (!address.startsWith('data:image/'))
+                            throw new Error('That file is not a picture.');
+                        await deps.pictures.write(app.id, name, address);
+                        return address;
+                    }
+                    finally {
+                        choosing = false;
+                    }
+                }
+                case 'pictures.get':
+                    return deps.pictures.read(app.id, pictureName(isRecord(params) ? params.name : undefined));
+                case 'pictures.remove':
+                    return deps.pictures.remove(app.id, pictureName(isRecord(params) ? params.name : undefined));
                 case 'model.sort': {
                     if (!app.permissions.model)
                         throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');

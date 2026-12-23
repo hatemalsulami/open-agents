@@ -2,6 +2,7 @@
 // by an agent or imported from a file) are stored locally and take precedence.
 // An app runs only after the user has agreed to its current permissions; if a
 // new version asks for more, it has to be agreed to again.
+import { forgetPictures } from './pictures.js';
 import { BUILTIN_APPS } from './builtin/index.js';
 import { validateApp } from './manifest.js';
 const USER_KEY = 'apps.user';
@@ -93,5 +94,6 @@ export async function removeApp(store, id) {
     await store.set(APPROVED_KEY, approvals);
     await store.set(`apps.data.${id}`, {});
     await store.set(`apps.triage.${id}`, {});
+    await forgetPictures(id);
     return true;
 }

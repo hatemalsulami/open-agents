@@ -15,6 +15,7 @@ import {
 } from '../dist/apps/index.js';
 import { applyLanguage, getLanguage, isRtl, t } from '../ui/i18n.js';
 import { loadConfig } from '../ui/setup.js';
+import { createPictureChooser } from './pictures.js';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('frame');
@@ -97,6 +98,9 @@ $('act-no').addEventListener('click', () => closeAct(false));
 addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !$('act').hidden) closeAct(false);
 });
+
+// ---- "choose a picture": the file chooser opens here, outside the app
+const choosePicture = createPictureChooser({ box: $('pick'), yes: $('pick-yes'), no: $('pick-no') });
 
 /** What an app asks for beyond reading, in the person's words. */
 async function describeExtras(app, store) {
@@ -226,6 +230,7 @@ async function start() {
   const tab = await chrome.tabs.getCurrent();
   if (tab?.id !== undefined) await allowFramingInTab(tab.id);
   const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob);
+  deps.choosePicture = choosePicture;
   const app = await getApp(deps.store, id);
   if (!app) {
     health.state = 'missing';

@@ -4,6 +4,7 @@ import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLa
 import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts } from './boost-scripts.js';
 import { getJob } from '../jobs/index.js';
+import { createBrowserPictureStore } from './pictures.js';
 import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
 // Most sites refuse to be shown inside another page. For frames inside an
@@ -124,6 +125,9 @@ export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async
         store,
         language,
         confirmJob,
+        pictures: createBrowserPictureStore(),
+        // The host page puts its own chooser here; without one, nothing can be chosen.
+        choosePicture: async () => null,
         async askModel(prompt) {
             const reply = await chrome.runtime.sendMessage({ type: 'oa-app-ask', prompt });
             if (!isRecord(reply) || reply.ok !== true) {

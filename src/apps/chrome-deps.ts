@@ -15,6 +15,7 @@ import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts, type UserScriptsApi } from './boost-scripts.js';
 import { getJob } from '../jobs/index.js';
 import type { BrokerDeps, JobCard } from './broker.js';
+import { createBrowserPictureStore } from './pictures.js';
 import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
 
@@ -186,6 +187,9 @@ export function createChromeBrokerDeps(
     store,
     language,
     confirmJob,
+    pictures: createBrowserPictureStore(),
+    // The host page puts its own chooser here; without one, nothing can be chosen.
+    choosePicture: async () => null,
     async askModel(prompt) {
       const reply = await chrome.runtime.sendMessage({ type: 'oa-app-ask', prompt });
       if (!isRecord(reply) || reply.ok !== true) {

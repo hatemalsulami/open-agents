@@ -12,6 +12,9 @@ body.home { display: block; block-size: auto; min-block-size: 100vh; font-size: 
 .build:focus-within { border-color: var(--accent); }
 .build textarea { flex: 1; min-inline-size: 0; field-sizing: content; min-block-size: 52px; max-block-size: 200px; padding: 8px 10px; border: 0; background: none; resize: none; outline: none; font-size: 1rem; }
 .build .button { min-block-size: 44px; padding-inline: 18px; display: inline-flex; gap: 8px; align-items: center; }
+.build-meta { display: flex; justify-content: flex-start; margin-block-start: 8px; min-block-size: 32px; }
+.build-meta .switch { padding: 2px 12px; border: 1px solid var(--line, rgba(127,127,127,.35)); border-radius: 999px; text-decoration: none; min-block-size: 32px; }
+.build-meta .switch[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: #fff; }
 .ideas { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-block-start: 14px; }
 .idea { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: 0.8125rem; }
 .idea:hover { color: var(--ink); background: var(--wash); }
