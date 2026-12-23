@@ -3,7 +3,8 @@
 // rendering; this file only connects them.
 
 import { applyIcons } from '../ui/icons.js';
-import { applyLanguage, getLanguage, t } from '../ui/i18n.js';
+import { applyLanguage, getLanguage, locale, t } from '../ui/i18n.js';
+import { connectRows } from './connect.js';
 import { createSetupForm, loadConfig } from '../ui/setup.js';
 import { createAgentView } from './agent-view.js';
 import { createAppsView } from './apps-view.js';
@@ -139,16 +140,65 @@ chrome.storage.onChanged.addListener((changes) => {
 // Lets Claude Code or Gemini CLI on this computer use the browser. The switch
 // only records the choice; background/connector.js does the work.
 async function renderConnector() {
-  const stored = await chrome.storage.local.get(['connector', 'connectorStatus']);
+  const stored = await chrome.storage.local.get(['connector', 'connectorStatus', 'connectorLinks']);
   const enabled = stored.connector?.enabled === true;
   const connected = enabled && stored.connectorStatus?.connected === true;
   // The connector is running but driving another browser: the set-up commands would not help.
   const taken = enabled && !connected && stored.connectorStatus?.reason === 'other-browser';
   $('connector-enabled').checked = enabled;
-  $('connector-setup').hidden = !enabled || connected || taken;
+  $('connector-setup').hidden = !enabled || taken;
+  renderConnectRows(stored.connectorLinks);
   const status = $('connector-status');
   status.textContent = !enabled ? '' : t(connected ? 'connector.connected' : taken ? 'connector.otherBrowser' : 'connector.waiting');
   status.classList.toggle('on', connected);
+}
+
+// One row per agent app: its exact line or config, a copy button, and a mark
+// once that app has really called in.
+function renderConnectRows(links) {
+  const { exact, rows } = connectRows(links);
+  $('connect-inexact').hidden = exact;
+  const list = $('connect-rows');
+  list.textContent = '';
+  for (const row of rows) {
+    const item = document.createElement('li');
+    item.className = 'connect-row';
+    item.dataset.app = row.id;
+    const head = document.createElement('div');
+    head.className = 'connect-head';
+    const name = document.createElement('strong');
+    name.textContent = row.name;
+    const state = document.createElement('span');
+    state.className = row.seen ? 'connect-state on' : 'connect-state';
+    state.textContent = row.seen
+      ? t('connect.seen', new Date(row.seen).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }))
+      : t('connect.notYet');
+    head.append(name, state);
+    item.append(head);
+    if (row.kind !== 'other') {
+      const where = document.createElement('p');
+      where.className = 'hint';
+      where.textContent = t(`connect.where.${row.id}`);
+      const text = document.createElement('pre');
+      text.className = 'command';
+      text.dir = 'ltr';
+      text.textContent = row.text;
+      const copy = document.createElement('button');
+      copy.className = 'button quiet small';
+      copy.textContent = t('connect.copy');
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(row.text);
+          copy.textContent = t('connect.copied');
+        } catch {
+          copy.textContent = t('connect.copyFailed');
+        }
+        setTimeout(() => { copy.textContent = t('connect.copy'); }, 1800);
+      });
+      item.append(where, text, copy);
+    }
+    list.append(item);
+  }
 }
 
 $('connector-enabled').addEventListener('change', async (event) => {
@@ -157,7 +207,7 @@ $('connector-enabled').addEventListener('change', async (event) => {
 });
 
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.connector || changes.connectorStatus) renderConnector();
+  if (changes.connector || changes.connectorStatus || changes.connectorLinks) renderConnector();
 });
 
 // --------------------------------------------------------------- settings

@@ -352,6 +352,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 #connector-status.on { color: var(--accent); }
 .command { margin-block-end: 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--step--1); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 
+.connect-rows { list-style: none; margin: 0; padding: 0; }
+.connect-row { padding-block: 12px; border-block-start: 1px solid var(--line); }
+.connect-row:first-child { border-block-start: none; }
+.connect-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-block-end: 4px; }
+.connect-state { font-size: var(--step--1); color: var(--muted); }
+.connect-state.on { color: var(--ok, #0a7d4f); font-weight: 600; }
+.connect-row .command { margin-block: 6px; max-block-size: 9.5em; overflow: auto; }
+
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .segmented button { padding: 7px 16px; background: none; border: none; }
 .segmented button + button { border-inline-start: 1px solid var(--line); }

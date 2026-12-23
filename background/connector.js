@@ -221,6 +221,7 @@ async function loop() {
       await setStatus(true);
       announce = reply.needTools === true;
       if (reply.build) await noteBuild(reply.build);
+      await noteLinks(reply);
       if (reply.call) {
         const outcome = await run(reply.call);
         await post(port, '/result', { id: reply.call.id, ...outcome }, 30000).catch(() => {});
@@ -232,6 +233,25 @@ async function loop() {
 }
 
 // ---------------------------------------------- reloading after an update
+
+// The connector says where it lives on this computer and which agent apps have
+// called in. Kept so Settings can write each app's exact set-up line and show
+// which are connected, also while the connector is off.
+const LINKS_KEY = 'connectorLinks';
+let linksSeen = '';
+async function noteLinks(reply) {
+  if (!reply.paths && !Array.isArray(reply.clients)) return;
+  const seen = JSON.stringify([reply.paths, reply.clients]);
+  if (seen === linksSeen) return;
+  linksSeen = seen;
+  const stored = (await chrome.storage.local.get(LINKS_KEY))[LINKS_KEY] || {};
+  const clients = { ...(stored.clients || {}) };
+  for (const client of reply.clients || []) {
+    if (client && typeof client.name === 'string') clients[client.name] = { name: client.name, version: String(client.version || ''), at: Number(client.at) || Date.now() };
+  }
+  const paths = reply.paths && typeof reply.paths.server === 'string' ? { node: String(reply.paths.node || 'node'), server: reply.paths.server } : stored.paths;
+  await chrome.storage.local.set({ [LINKS_KEY]: { ...(paths ? { paths } : {}), clients } });
+}
 
 // The connector says which build of the extension's files is on disk. The
 // first answer after this copy loaded is taken as "what I am"; a different

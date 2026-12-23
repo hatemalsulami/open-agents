@@ -161,7 +161,7 @@ test('service: two browsers with the switch on — one is connected, the other i
   };
 
   const firstHello = await ask('a', '/poll', { tools: [tool] });
-  assert.deepEqual(Object.keys(firstHello), ['build']); // which build of the extension is on disk
+  assert.deepEqual(Object.keys(firstHello), ['build', 'clients', 'paths']); // which build of the extension is on disk
   assert.match(firstHello.build, /^\d+-[0-9a-f]+$/);
   const refused = await ask('b', '/poll', { tools: [tool] });
   assert.equal(refused.otherBrowser, true);
@@ -170,10 +170,10 @@ test('service: two browsers with the switch on — one is connected, the other i
   // Asking whether the service is up is open to both and takes nobody's place.
   assert.equal((await ask('b', '/agent/health')).service, true);
   assert.equal((await ask('', '/agent/health')).service, true);
-  assert.deepEqual(Object.keys(await ask('a', '/poll', { tools: [tool] })), ['build']);
+  assert.deepEqual(Object.keys(await ask('a', '/poll', { tools: [tool] })), ['build', 'clients', 'paths']);
   // The first browser turns its switch off: the second is let in at once.
   await ask('a', '/bye');
-  assert.deepEqual(Object.keys(await ask('b', '/poll', { tools: [tool] })), ['build']);
+  assert.deepEqual(Object.keys(await ask('b', '/poll', { tools: [tool] })), ['build', 'clients', 'paths']);
   assert.equal((await ask('a', '/poll', { tools: [tool] })).otherBrowser, true);
 });
 

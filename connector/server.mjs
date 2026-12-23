@@ -188,6 +188,20 @@ const handlerFor = (run) =>
   });
 const handleLocally = handlerFor(undefined);
 
+// Agent apps that have called in, by the name each introduces itself with, so
+// Settings can show which of them is really connected. The panel's own Claude
+// Code runs are not listed: they are OpenAgent, not an app the person linked.
+const clients = new Map();
+function noteClient(message, run) {
+  if (run || message?.method !== 'initialize') return;
+  const info = message.params?.clientInfo;
+  const name = typeof info?.name === 'string' && info.name.trim() ? info.name.trim().slice(0, 80) : 'unknown';
+  const version = typeof info?.version === 'string' ? info.version.slice(0, 40) : '';
+  clients.set(name, { name, version, at: Date.now() });
+}
+/** What Settings needs to write each app's exact set-up line. */
+const linkInfo = () => ({ clients: [...clients.values()], paths: { node: process.execPath, server: SELF } });
+
 // ------------------------------------------------------------------ http
 
 function readJson(request) {
@@ -526,6 +540,7 @@ const server = http.createServer(async (request, response) => {
       const agent = agents.get(named);
       const handle = agent ? handlerFor(currentRunOf(named) ?? named) : handleLocally;
       const message = await readJson(request);
+      noteClient(message, named);
       const reply = await handle(message);
       if (agent && message?.method === 'tools/list') agent.toolsListed();
       return json(200, { reply });
@@ -553,10 +568,10 @@ const server = http.createServer(async (request, response) => {
         if (Array.isArray(body.tools)) {
           // Answer the introduction at once, so the extension can show "connected".
           queue.hello(body.tools);
-          return json(200, { build: extensionBuild.settled() });
+          return json(200, { build: extensionBuild.settled(), ...linkInfo() });
         }
         if (queue.needsHello()) return json(200, { needTools: true });
-        return json(200, { call: await queue.poll(), build: extensionBuild.settled() });
+        return json(200, { call: await queue.poll(), build: extensionBuild.settled(), ...linkInfo() });
 
       case '/result':
         queue.answer(Number(body.id), {
@@ -686,7 +701,10 @@ if (SERVE) {
 
   async function handle(message) {
     const state = await ready;
-    if (state.mode !== 'relay') return handleLocally(message);
+    if (state.mode !== 'relay') {
+      noteClient(message, process.env.OPENAGENT_RUN);
+      return handleLocally(message);
+    }
     const response = await fetch(`http://127.0.0.1:${PORT}/mcp`, {
       method: 'POST',
       headers: {
