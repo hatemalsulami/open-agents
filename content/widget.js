@@ -15,6 +15,9 @@
   let listening = false;
   let heardText = '';
   let voiceNote = ''; // why it is not listening, when there is something to say
+  let voiceLang = 'en'; // what it listens for: 'en' or 'ar'
+  let where = 'menu'; // where the heard words show: the list, or the box
+  let auto = false; // it started listening by itself after an answer
   let spoken = false; // the running request was spoken, so its answer is read out
   const HOLD_MS = 500;
   let host = null;
@@ -42,6 +45,12 @@
     .menu { position: absolute; bottom: 56px; right: 0; display: flex; flex-direction: column; align-items: stretch; gap: 6px; inline-size: max-content; max-inline-size: min(300px, calc(100vw - 32px)); }
     .heard { background: #17152b; color: #fff; border-radius: 14px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 6px 20px rgba(20, 16, 60, .3); font-size: 14px; line-height: 1.45; animation: pop .14s ease-out both; }
     .heard .words { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+    .lang { flex: none; min-inline-size: 34px; block-size: 28px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .28); background: transparent; color: #fff; font-size: 12px; font-weight: 600; padding: 0 6px; }
+    .lang:hover, .lang:focus-visible { background: rgba(255, 255, 255, .14); outline: none; }
+    .talk { flex: none; inline-size: 36px; block-size: 36px; border-radius: 50%; border: 1px solid #dcd9e6; background: #fff; display: grid; place-items: center; padding: 0; }
+    .talk svg { inline-size: 18px; block-size: 18px; fill: none; stroke: #4a3fd6; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .talk.on { background: #4a3fd6; border-color: #4a3fd6; animation: pulse 1.2s ease-in-out infinite; }
+    .talk.on svg { stroke: #fff; }
     .bars { display: inline-flex; align-items: center; gap: 3px; block-size: 18px; flex: none; }
     .bars i { inline-size: 3px; block-size: 6px; border-radius: 2px; background: #8f86ff; }
     .heard.on .bars i { animation: wave .9s ease-in-out infinite; }
@@ -83,6 +92,8 @@
       .act { background: #1d1b27; border-color: #353246; color: #ecebf5; }
       .act:hover, .act:focus-visible { background: #2a2738; }
       .act svg { stroke: #a79fff; }
+      .talk { background: #1d1b27; border-color: #353246; }
+      .talk svg { stroke: #a79fff; }
       .asked, .icon, .link { color: #9a96ad; }
       .step { color: #a79fff; }
       .go.stop { background: #eeecf6; color: #17151f; }
@@ -129,7 +140,18 @@
     const bars = el('span', 'bars');
     for (let i = 0; i < 4; i++) bars.append(el('i'));
     const words = el('span', 'words');
-    heard.append(bars, words);
+    const langChip = el('button', 'lang');
+    langChip.type = 'button';
+    langChip.title = t('widget.voice.lang');
+    langChip.setAttribute('aria-label', t('widget.voice.lang'));
+    langChip.addEventListener('click', async () => {
+      voiceLang = voiceLang === 'ar' ? 'en' : 'ar';
+      if (!muted) listen('menu');
+      render();
+      const { widget } = await chrome.storage.local.get('widget');
+      await chrome.storage.local.set({ widget: { ...(widget || {}), voiceLang } });
+    });
+    heard.append(bars, words, langChip);
     row.append(heard);
     const acts = {};
     for (const action of ACTIONS) {
@@ -175,7 +197,21 @@
     input.setAttribute('aria-label', t('widget.placeholder'));
     const go = el('button', 'go', t('widget.send'));
     go.type = 'submit';
-    form.append(input, go);
+    const talk = el('button', 'talk');
+    talk.type = 'button';
+    talk.title = t('widget.voice.mic');
+    talk.setAttribute('aria-label', t('widget.voice.mic'));
+    {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M12 4a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v3');
+      svg.append(path);
+      talk.append(svg);
+    }
+    // Pressing it while the answer is being read out cuts the reading and listens.
+    talk.addEventListener('click', () => (listening ? hush() : listen('card'), render()));
+    form.append(input, talk, go);
     const foot = el('div', 'foot');
     const panel = el('button', 'link', t('widget.panel'));
     const hide = el('button', 'link', t('widget.hideHere'));
@@ -183,7 +219,7 @@
     foot.append(panel, hide);
     card.append(head, out, form, foot);
     root.append(style, card, bar);
-    ui = { fab, bar, row, heard, words, acts, ICONS, card, out, asked, step, stepText, say, error, input, go };
+    ui = { fab, bar, row, heard, words, langChip, talk, acts, ICONS, card, out, asked, step, stepText, say, error, input, go };
     // Pick by clicking (content/picker.js) adds its own controls to this box.
     window.__openagentPick?.attach({ host, root, card, form, t, ask, setOpen, busy: () => state.running });
 
@@ -231,6 +267,8 @@
     });
     close.addEventListener('click', () => setOpen(false));
     input.addEventListener('input', () => {
+      if (listening && where === 'card') hush(); // typing takes over from speaking
+      speechSynthesis.cancel();
       input.style.blockSize = 'auto';
       input.style.blockSize = `${Math.min(input.scrollHeight, 120)}px`;
     });
@@ -284,18 +322,20 @@
     document.removeEventListener('pointerdown', outside, true);
     if (menu) document.addEventListener('pointerdown', outside, true);
     // Opening it is asking to be heard; closing it throws away what was heard so far.
-    if (menu && !muted) listen();
+    if (menu && !muted) listen('menu');
     else if (!menu) hush();
     render();
   }
 
   const voiceSend = (type) => chrome.runtime.sendMessage({ type }).catch(() => {});
-  function listen() {
+  function listen(target = 'menu', byItself = false) {
     speechSynthesis.cancel();
+    where = target;
+    auto = byItself;
     heardText = '';
     voiceNote = '';
     listening = true;
-    voiceSend('oa-voice-start');
+    chrome.runtime.sendMessage({ type: 'oa-voice-start', lang: voiceLang }).catch(() => {});
   }
   function hush() {
     if (listening) voiceSend('oa-voice-stop');
@@ -306,52 +346,92 @@
     muted = value;
     voiceNote = '';
     if (muted) hush();
-    else if (menu) listen();
+    else if (menu) listen('menu');
     render();
     const { widget } = await chrome.storage.local.get('widget');
     await chrome.storage.local.set({ widget: { ...(widget || {}), micMuted: muted } });
   }
+  // A few things need no thinking: they are done on the spot.
+  const QUICK = [
+    [/^(scroll |go )?down$|^(انزل|نزل|نزّل|تحت)( تحت| شوي)?$/i, () => window.scrollBy({ top: innerHeight * 0.8, behavior: 'smooth' }), 'scroll'],
+    [/^(scroll |go )?up$|^(اطلع|طلّع|فوق)( فوق| شوي)?$/i, () => window.scrollBy({ top: -innerHeight * 0.8, behavior: 'smooth' }), 'scroll'],
+    [/^(scroll |go )?(to )?(the )?top$|^(أول|اول|بداية) الصفحة$/i, () => window.scrollTo({ top: 0, behavior: 'smooth' }), 'scroll'],
+    [/^(scroll |go )?(to )?(the )?bottom$|^(آخر|اخر|نهاية) الصفحة$/i, () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }), 'scroll'],
+    [/^(go )?back$|^(ارجع|رجوع)( ورا)?$/i, () => history.back(), 'back'],
+    [/^(go )?forward$|^(قدام|للأمام)$/i, () => history.forward(), 'forward'],
+    [/^(reload|refresh)( the| this)?( page)?$|^(حدّث|حدث|تحديث)( الصفحة)?$/i, () => location.reload(), 'reload'],
+  ];
+
   /** What the hidden page heard, relayed by the worker. */
   function onVoice(message) {
-    if (!host || !menu) return;
-    if (message.kind === 'interim') heardText = message.text || '';
-    else if (message.kind === 'final') {
+    if (!host) return;
+    if (!listening && (message.kind === 'interim' || message.kind === 'final')) return;
+    const inBox = where === 'card';
+    if (message.kind === 'interim') {
+      heardText = message.text || '';
+      if (inBox) ui.input.value = heardText;
+    } else if (message.kind === 'final') {
       const text = (message.text || '').trim();
       listening = false;
+      if (inBox) ui.input.value = '';
       if (text) {
-        setMenu(false);
+        const quick = QUICK.find(([pattern]) => pattern.test(text.replace(/[.،؟?!]/g, '').trim()));
+        if (quick && !inBox) {
+          quick[1]();
+          listen('menu'); // stay ready for the next one
+          voiceNote = t(`widget.voice.did.${quick[2]}`);
+          return render();
+        }
+        if (menu) setMenu(false);
         spoken = true;
         return ask(text, { voice: true });
       }
     } else if (message.kind === 'state') {
-      if (!message.listening && listening && !heardText && !voiceNote) voiceNote = t('widget.voice.nothing');
       listening = !!message.listening;
     } else if (message.kind === 'error') {
       listening = false;
       const code = message.code;
-      voiceNote = code === 'not-allowed' || code === 'service-not-allowed' ? t('widget.voice.needsMic') : code === 'no-speech' ? t('widget.voice.nothing') : code === 'network' ? t('widget.voice.offline') : t('widget.voice.failed');
+      if (inBox) ui.input.value = '';
+      // Listening that started by itself after an answer gives up quietly.
+      if (!(auto && code === 'no-speech')) {
+        voiceNote = code === 'not-allowed' || code === 'service-not-allowed' ? t('widget.voice.needsMic') : code === 'no-speech' ? t('widget.voice.nothing') : code === 'network' ? t('widget.voice.offline') : t('widget.voice.failed');
+        if (inBox && code !== 'no-speech') state = { ...state, error: voiceNote };
+      }
     }
     render();
   }
 
-  /** Reads an answer out in the best voice this computer has for its language. */
+  /** Reads an answer out, briefly, in the best voice this computer has, then listens for what comes next. */
   function speak(text) {
-    if (!text || muted || !('speechSynthesis' in window)) return;
+    const again = () => {
+      if (host && open && !muted && !state.running && !listening) {
+        listen('card', true);
+        render();
+      }
+    };
+    if (!text || muted || !('speechSynthesis' in window)) return again();
     const arabic = /[\u0600-\u06FF]/.test(text);
     const lang = arabic ? 'ar' : 'en';
-    const rank = (voice) => (/premium|enhanced|natural|siri|neural/i.test(voice.name) ? 4 : 0) + (/google/i.test(voice.name) ? 2 : 0) + (voice.localService ? 1 : 0) + (arabic && /SA/i.test(voice.lang) ? 1 : 0);
+    const rank = (voice) => (/premium/i.test(voice.name) ? 8 : 0) + (/enhanced|natural|neural/i.test(voice.name) ? 6 : 0) + (/google/i.test(voice.name) ? 3 : 0) + (/samantha|daniel|karen|majed|maged|tarik|laila/i.test(voice.name) ? 1 : 0) + (arabic && /SA/i.test(voice.lang) ? 1 : 0) - (/compact|eloquence|novelty/i.test(voice.voiceURI + voice.name) ? 5 : 0);
     const voice = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang)).sort((a, b) => rank(b) - rank(a))[0];
-    const utterance = new SpeechSynthesisUtterance(text.slice(0, 600));
+    // Two sentences at most: the rest is on screen.
+    const brief = (text.match(/[^.!?؟]+[.!?؟]?/g) || [text]).slice(0, 2).join(' ').slice(0, 320);
+    const utterance = new SpeechSynthesisUtterance(brief);
     utterance.lang = voice?.lang || (arabic ? 'ar-SA' : 'en-US');
     if (voice) utterance.voice = voice;
-    utterance.rate = 1.05;
+    utterance.onend = again;
+    utterance.onerror = again;
     speechSynthesis.cancel();
     speechSynthesis.speak(utterance);
   }
+  speechSynthesis.getVoices(); // the list loads late: ask for it early
 
   function setOpen(value) {
     open = value;
-    if (!open) speechSynthesis.cancel();
+    if (!open) {
+      speechSynthesis.cancel();
+      if (where === 'card') hush();
+    }
     if (open && menu) setMenu(false);
     render();
     if (open) ui.input.focus();
@@ -363,8 +443,11 @@
     ui.card.hidden = !shown;
     ui.bar.hidden = shown;
     ui.row.hidden = !menu;
-    ui.heard.classList.toggle('on', listening);
+    ui.heard.classList.toggle('on', listening && where === 'menu');
     ui.words.textContent = heardText || voiceNote || (muted ? t('widget.voice.muted') : t('widget.voice.listening'));
+    ui.langChip.textContent = voiceLang === 'ar' ? 'ع' : 'EN';
+    ui.talk.classList.toggle('on', listening && where === 'card');
+    ui.talk.hidden = state.running;
     ui.acts.mic.label.textContent = t(muted ? 'widget.act.micOn' : 'widget.act.micOff');
     ui.acts.mic.path.setAttribute('d', muted ? ui.ICONS.micOff : ui.ICONS.mic);
     ui.acts.mic.button.classList.toggle('off', muted);
@@ -437,6 +520,7 @@
     send({ type: 'sync' });
   }
 
+  let pendingLang = false; // no listening language chosen yet: follow the panel's language
   let starting = false;
   async function start() {
     if (host || starting) return;
@@ -450,6 +534,7 @@
     starting = false;
     if (!reply || host) return;
     strings = reply.strings || {};
+    if (pendingLang && (reply.lang === 'ar' || reply.lang === 'en')) voiceLang = reply.lang;
     state = { ...state, ...(reply.state || {}) };
     build(reply.dir === 'rtl' ? 'rtl' : 'ltr');
     if (state.running) rejoin();
@@ -464,6 +549,8 @@
     }
     const wanted = widget?.enabled !== false && !(widget?.hiddenSites || []).includes(SITE);
     muted = widget?.micMuted === true;
+    if (widget?.voiceLang === 'ar' || widget?.voiceLang === 'en') voiceLang = widget.voiceLang;
+    else if (!host) pendingLang = true;
     if (wanted) start().then(render);
     else remove();
   }

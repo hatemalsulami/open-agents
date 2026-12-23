@@ -594,7 +594,7 @@ function clearTasks() {
 // ---------------------------------------------------------------- the button on every site
 // content/widget.js draws it; this runs what is typed there and sends back
 // only that request's progress. A page never sees another conversation.
-const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel', 'fabTitle', 'act.ask', 'act.pick', 'act.summarize', 'act.micOff', 'act.micOn', 'act.summarizePrompt', 'voice.listening', 'voice.muted', 'voice.nothing', 'voice.needsMic', 'voice.failed', 'voice.offline'].map((key) => `widget.${key}`);
+const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel', 'fabTitle', 'act.ask', 'act.pick', 'act.summarize', 'act.micOff', 'act.micOn', 'act.summarizePrompt', 'voice.listening', 'voice.muted', 'voice.lang', 'voice.mic', 'voice.did.scroll', 'voice.did.back', 'voice.did.forward', 'voice.did.reload', 'voice.nothing', 'voice.needsMic', 'voice.failed', 'voice.offline'].map((key) => `widget.${key}`);
 const WIDGET_STEPS = { navigate: 'open', open_tab: 'open', switch_tab: 'open', open_app: 'open', click: 'click', type_text: 'type', press_key: 'type', read_page: 'read', get_page_text: 'read', find: 'read', screenshot: 'read', query_dom: 'read', batch: 'act' };
 const idleWidget = () => ({ running: false, step: '', say: '', error: '', asked: '' });
 /** tabId → { sessionId, port, state, strings } */
@@ -642,13 +642,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const entry = widgetOf(tabId);
       const { dir, strings } = stringsFor(config.resolvedLanguage, WIDGET_KEYS);
       entry.strings = strings;
-      sendResponse({ dir, strings, state: entry.state });
+      sendResponse({ dir, strings, state: entry.state, lang: config.resolvedLanguage === 'ar' ? 'ar' : 'en' });
     }).catch(() => sendResponse(null));
     return true;
   }
   // Listening for the button: the hidden page hears, this tab is told what it heard.
   if (msg?.type === 'oa-voice-start') {
-    loadConfig().then((config) => voiceRequest({ type: 'start', tabId, lang: config.resolvedLanguage === 'ar' ? 'ar-SA' : 'en-US' })).catch(() => {});
+    loadConfig().then((config) => {
+      const lang = msg.lang === 'ar' || msg.lang === 'en' ? msg.lang : config.resolvedLanguage;
+      voiceRequest({ type: 'start', tabId, lang: lang === 'ar' ? 'ar-SA' : 'en-US' });
+      // Claude Code is started while the person is still speaking, so their sentence does not wait for it.
+      if (PROVIDER_INFO[config.provider]?.isHarness) warmClaudeCode({ resume: sessions.get(widgetTabs.get(tabId)?.sessionId)?.harnessConversation, fast: true });
+    }).catch(() => {});
   } else if (msg?.type === 'oa-voice-done' || msg?.type === 'oa-voice-stop') {
     voiceRequest({ type: msg.type === 'oa-voice-done' ? 'done' : 'stop', tabId }).catch(() => {});
   }
@@ -668,7 +673,8 @@ chrome.runtime.onMessage.addListener((msg) => {
   // The microphone can only be allowed on a page of the extension's own.
   if (kind === 'error' && (code === 'not-allowed' || code === 'service-not-allowed')) {
     const url = chrome.runtime.getURL('panel/mic.html');
-    chrome.tabs.query({ url }).then(([open]) => (open ? chrome.tabs.update(open.id, { active: true }) : chrome.tabs.create({ url }))).catch(() => {});
+    // Opened once: it does not take the person away from the page again on every try.
+    chrome.tabs.query({ url }).then(([open]) => open || chrome.tabs.create({ url })).catch(() => {});
   }
   return false;
 });
@@ -702,7 +708,7 @@ chrome.runtime.onConnect.addListener((port) => {
     // A request about a picked part is a change to the site: it goes to the normal agent with the part's details, not the quick path.
     const pick = readPickDetails(msg.pick);
     if (pick) return runTask(session, pickPrompt(pick, msg.text), { tabId });
-    runTask(session, msg.text.trim(), { tabId, widget: true });
+    runTask(session, msg.text.trim() + (msg.voice === true ? '\n\n[This was spoken, and your answer will be read out loud: answer in ONE short, natural sentence, no lists, no addresses.]' : ''), { tabId, widget: true });
   });
 });
 

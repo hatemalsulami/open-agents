@@ -428,7 +428,14 @@ Notes from the merged pieces:
   browser checks pass with heard words fed in. **Real listening is unproven:**
   the test browser has no microphone or speech service, so whether Chrome
   lets the hidden page hear after the permission is given is the first thing
-  to try. Not Sky yet: one sentence at a time, no interrupting, system voice.
+  to try. Second pass, free only (the author chose no paid voice service):
+  it keeps hearing through pauses and ends after 1.3 s of quiet; the
+  listening language is its own switch (EN / ع); Claude Code is warmed while
+  the person speaks; scroll, back, forward and reload are done on the spot
+  with no agent; the box has a mic that listens again after each answer and
+  cuts the reading when pressed; answers are asked for in one sentence and
+  read in the best installed voice. 24 browser checks pass. Still not Sky:
+  no live speech model, so no true interrupting and a system voice.
 - **Fonts, by the lead.** IBM Plex Sans and IBM Plex Sans Arabic on every
   extension page, files kept in `ui/fonts` (no network). Not in the on-page
   widget (a site could then detect the extension) and not in apps the agent
