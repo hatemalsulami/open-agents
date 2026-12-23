@@ -677,8 +677,45 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     entry.state = { ...idleWidget(), running: true, step: entry.strings['widget.starting'] || '', asked: msg.text.trim().slice(0, 400) };
     widgetPost(entry);
+    // A request about a picked part is a change to the site: it goes to the normal agent with the part's details, not the quick path.
+    const pick = readPickDetails(msg.pick);
+    if (pick) return runTask(session, pickPrompt(pick, msg.text), { tabId });
     runTask(session, msg.text.trim(), { tabId, widget: true });
   });
+});
+
+// Pick by clicking (content/picker.js): point at a part of the site. Hiding it
+// needs no model: the selector goes into one boost per site, "My changes to
+// <site>". Anything else is sent to the agent above, with the part's details.
+import { hideOnSite, pickEngine, pickPrompt, pickSite, readPickDetails, unhideOnSite } from '../dist/pick/index.js';
+const PICK_KINDS = ['link', 'button', 'image', 'video', 'heading', 'field', 'list', 'item', 'nav', 'table', 'row', 'form', 'header', 'footer', 'text', 'part'];
+WIDGET_KEYS.push(...['start', 'hint', 'cancel', 'picked', 'one', 'all', 'hide', 'again', 'what', 'change', 'hidden', 'undo', 'restored', 'failed', 'noSelector', ...PICK_KINDS.map((kind) => `kind.${kind}`)].map((key) => `widget.pick.${key}`));
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const tabId = sender.tab?.id;
+  if (tabId == null || sender.frameId !== 0 || typeof msg?.type !== 'string' || !msg.type.startsWith('oa-pick-')) return undefined;
+  (async () => {
+    // The page gets the selector engine as it is tested (src/pick/engine.ts), in the extension's own world.
+    if (msg.type === 'oa-pick-start') {
+      await chrome.scripting.executeScript({ target: { tabId }, func: pickEngine, args: [true] });
+      return { ok: true };
+    }
+    const selector = typeof msg.selector === 'string' ? msg.selector.trim() : '';
+    const site = pickSite(new URL(sender.url || sender.tab.url).hostname);
+    if (!selector || !site) return { ok: false, error: 'Nothing was picked.' };
+    const store = createBoostStore();
+    if (msg.type === 'oa-pick-hide') {
+      const { strings } = stringsFor((await loadConfig()).resolvedLanguage, ['widget.pick.boostName', 'widget.pick.boostAbout']);
+      const result = await hideOnSite(store, { site, selector, name: strings['widget.pick.boostName'].replace('$1', site), description: strings['widget.pick.boostAbout'] });
+      return result.ok ? result : { ok: false, error: result.errors.join(' ') };
+    }
+    if (msg.type === 'oa-pick-undo') {
+      const result = await unhideOnSite(store, { site, selector });
+      return result.ok ? result : { ok: false, error: result.errors.join(' ') };
+    }
+    return { ok: false, error: 'Unknown request.' };
+  })().then(sendResponse, (error) => sendResponse({ ok: false, error: error?.message || String(error) }));
+  return true;
 });
 
 chrome.runtime.onInstalled.addListener(() => rescheduleAll());
