@@ -35,6 +35,7 @@ export function createMcpHandler(deps) {
                             'When a site has no adapter yet, open the page that shows the list and call suggest_adapter once: it returns a ready spec for save_adapter. ' +
                             'To record a walk through a site step by step: start_recording, do the walk, note_step on each screen, stop_recording. ' +
                             'A task done before may be a saved job: list_jobs, then run_job does it in one call. When the user asks to save or reuse a task you just did, save_job. ' +
+                            'When an app needs an action on a site (like, save, reply) and no job exists, write_job makes one without doing the action, and dry_run_job checks it without pressing anything; do both before the app\'s button calls oa.act. ' +
                             'Otherwise navigate or open_tab, then read_page, then act. Ask the user before anything that posts, buys, sends or deletes.',
                     });
                 case 'ping':

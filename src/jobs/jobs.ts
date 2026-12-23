@@ -24,6 +24,8 @@ export interface Target {
   href?: string;
   /** Which one it was, counted from 0, when several on the page read the same. */
   nth?: number;
+  /** Written jobs only: a CSS selector for the element. May hold {{input}} marks. */
+  selector?: string;
 }
 
 export type JobTool = 'navigate' | 'click' | 'type_text' | 'select_option' | 'press_key';
@@ -67,7 +69,22 @@ export interface Job {
   lastRunAt: string | null;
   /** How the last run ended, in one line. */
   lastResult: string;
+  /** True when the steps were written from looking at the page, and never done. */
+  authored?: boolean;
+  /** The last dry run: whether each step's element was found, with nothing pressed. */
+  check?: JobCheck;
 }
+
+export interface JobCheck {
+  at: string;
+  /** ok: every element found once. partial: the rest need a press first. failed: one was missing or unclear. */
+  state: 'ok' | 'partial' | 'failed';
+  result: string;
+}
+
+/** Whether a job may be run from an app: a written job only after a dry run that did not fail. */
+export const readyToAct = (job: Pick<Job, 'authored' | 'check'>): boolean =>
+  !job.authored || job.check?.state === 'ok' || job.check?.state === 'partial';
 
 const JOBS = 'jobs.saved';
 const TRACES = 'jobs.traces';
@@ -224,6 +241,168 @@ export function buildJob(draft: JobDraft, trace: TracedStep[], now: number = Dat
   };
 }
 
+/** A step as the agent writes it: the tool, its values, and the element by a lasting description. */
+export interface WrittenStep {
+  tool: string;
+  url?: string;
+  text?: string;
+  value?: string;
+  key?: string;
+  press_enter?: boolean;
+  target?: Partial<Target>;
+  says?: string;
+}
+
+export interface WrittenDraft {
+  id?: string;
+  name: string;
+  description?: string;
+  /** What changes from one run to the next, with a real value to try the job with. */
+  inputs?: { name: string; example: string; description?: string }[];
+  steps: WrittenStep[];
+}
+
+const TARGET_KEYS = ['tag', 'type', 'role', 'id', 'name', 'testid', 'label', 'placeholder', 'text', 'href', 'selector'] as const;
+/** The fields that say which element is meant; tag, type and role alone do not. */
+const NAMING_KEYS = ['id', 'name', 'testid', 'label', 'placeholder', 'text', 'href', 'selector'] as const;
+const MARKS = /\{\{([a-z][a-z0-9_]*)\}\}/g;
+
+/** A target in words, for the person and for the agent. */
+export function sayTarget(target: Partial<Target>): string {
+  const kind = `${target.tag || 'control'}${target.type ? `(${target.type})` : ''}`;
+  const named = target.label || target.text || target.placeholder || target.name || target.testid || target.id || target.selector || '';
+  return `${kind} "${named}"${target.nth !== undefined ? ` (number ${target.nth + 1} of those)` : ''}`;
+}
+
+/**
+ * Turns steps written from looking at a page into a job, in the same form as
+ * one built from a trace. Nothing was done on the site, so the job is marked
+ * as written: it has to pass a dry run before an app may use it.
+ */
+export function writeJob(draft: WrittenDraft, now: number = Date.now()): BuildResult {
+  const errors: string[] = [];
+  const name = clip(draft.name, 80);
+  if (!name) errors.push('A job needs a name.');
+
+  const inputs = (Array.isArray(draft.inputs) ? draft.inputs : []).map((input) => ({
+    name: clip(input?.name, 30),
+    example: typeof input?.example === 'string' ? input.example.trim() : '',
+    description: clip(input?.description, 160),
+  }));
+  for (const input of inputs) {
+    if (!/^[a-z][a-z0-9_]*$/.test(input.name)) errors.push(`Input name "${input.name}" must be lower-case letters, digits and _ (for example "post").`);
+    if (!input.example) errors.push(`Input "${input.name}" needs an example: a real value from the page you looked at, so the job can be dry-run with it.`);
+  }
+  if (new Set(inputs.map((input) => input.name)).size !== inputs.length) errors.push('Two inputs have the same name.');
+  const known = new Map(inputs.map((input) => [input.name, input.example]));
+  const used = new Set<string>();
+  const noteMarks = (text: string, where: string): void => {
+    for (const [, mark] of text.matchAll(MARKS)) {
+      if (known.has(mark!)) used.add(mark!); else errors.push(`${where} uses {{${mark}}}, which is not one of the inputs.`);
+    }
+  };
+
+  const written = Array.isArray(draft.steps) ? draft.steps : [];
+  if (!written.length) errors.push('A job needs steps: first navigate to the address, then the control to press.');
+  if (written.length > MAX_STEPS) errors.push(`A job may have at most ${MAX_STEPS} steps.`);
+
+  const steps: JobStep[] = [];
+  for (const [index, step] of written.slice(0, MAX_STEPS).entries()) {
+    const where = `Step ${index + 1}`;
+    const tool = clip(step?.tool, 20);
+    if (!JOB_TOOLS.includes(tool)) { errors.push(`${where}: "${tool}" is not a step. Use one of ${JOB_TOOLS.join(', ')}.`); continue; }
+    const input: Record<string, string | boolean> = {};
+    const need = (key: 'url' | 'text' | 'value' | 'key'): string => {
+      const value = typeof step[key] === 'string' ? (step[key] as string) : '';
+      if (!value.trim()) errors.push(`${where} (${tool}) needs "${key}".`);
+      else { input[key] = value; noteMarks(value, where); }
+      return value;
+    };
+    let target: Target | undefined;
+    if (tool === 'click' || tool === 'type_text' || tool === 'select_option') {
+      const given: Partial<Target> = step.target && typeof step.target === 'object' ? step.target : {};
+      const kept: Record<string, string | number> = {};
+      for (const key of TARGET_KEYS) {
+        const value = key === 'selector' ? String(given[key] ?? '').trim().slice(0, 300) : clip(given[key], key === 'href' ? 200 : 80);
+        if (value) kept[key] = key === 'tag' ? value.toLowerCase() : value;
+      }
+      if (Number.isInteger(given.nth) && (given.nth as number) >= 0) kept.nth = given.nth as number;
+      if (!NAMING_KEYS.some((key) => kept[key])) {
+        errors.push(`${where} (${tool}) needs a target that names one element: a ref from read_page or find, or target with label, text, testid, id, name, placeholder, href or selector.`);
+      } else {
+        target = { tag: '', ...kept } as Target;
+        if (target.selector) noteMarks(target.selector, `${where}'s selector`);
+      }
+    }
+    let says = clip(step.says, 200);
+    if (tool === 'navigate') {
+      const url = need('url');
+      says ||= `Open ${url}`;
+    } else if (tool === 'click') {
+      says ||= `Press ${target ? sayTarget(target) : ''}`;
+    } else if (tool === 'type_text') {
+      const text = need('text');
+      if (step.press_enter === true) input.press_enter = true;
+      says ||= `Type "${text}" into ${target ? sayTarget(target) : ''}${step.press_enter === true ? ' and press Enter' : ''}`;
+    } else if (tool === 'select_option') {
+      const value = need('value');
+      says ||= `Choose "${value}" in ${target ? sayTarget(target) : ''}`;
+    } else {
+      const key = need('key');
+      says ||= `Press the ${key} key`;
+    }
+    steps.push({ tool: tool as JobTool, input, ...(target ? { target } : {}), says: clip(says, 200) });
+  }
+
+  // A job run from an app starts in a tab of its own, so it has to open its page itself.
+  let site = '';
+  const first = written[0];
+  if (first && clip(first.tool, 20) !== 'navigate') {
+    errors.push('Step 1 must be navigate: the address the job starts at (an input such as {{post}} when it is a different item each time).');
+  } else if (first && typeof first.url === 'string') {
+    const startsAt = first.url.replace(MARKS, (whole, mark: string) => known.get(mark) ?? whole);
+    site = /^https?:\/\//i.test(startsAt) ? hostOf(startsAt) : '';
+    if (!site) errors.push(`Step 1 must open a full web address (https://…); with the examples it reads "${clip(startsAt, 120)}".`);
+  }
+  for (const input of inputs) {
+    if (!used.has(input.name)) errors.push(`Input "${input.name}" is not used in any step. Put {{${input.name}}} where its value goes, or drop it.`);
+  }
+  if (errors.length) return { ok: false, errors };
+
+  return {
+    ok: true,
+    job: {
+      id: jobIdOf({ id: draft.id, name }, now),
+      name,
+      description: clip(draft.description, 240),
+      site,
+      inputs: inputs.map((input) => ({ name: input.name, description: input.description, example: clip(input.example, 400) })),
+      steps,
+      createdAt: new Date(now).toISOString(),
+      runs: 0,
+      lastRunAt: null,
+      lastResult: '',
+      authored: true,
+    },
+  };
+}
+
+/** A value made safe to stand anywhere in a selector: inside quotes or as part of a name. */
+const cssEscape = (value: string): string =>
+  [...value].map((char) => (/[a-zA-Z0-9_-]/.test(char) ? char : `\\${char.codePointAt(0)!.toString(16)} `)).join('');
+
+/** A step's target with this run's values in its selector. */
+export function fillTarget(target: Target, values: Record<string, unknown>): { ok: true; target: Target } | { ok: false; missing: string[] } {
+  if (!target.selector || !target.selector.includes('{{')) return { ok: true, target };
+  const missing = new Set<string>();
+  const selector = target.selector.replace(MARKS, (_, name: string) => {
+    const given = values[name];
+    if (given == null || String(given).trim() === '') { missing.add(name); return ''; }
+    return cssEscape(String(given));
+  });
+  return missing.size ? { ok: false, missing: [...missing] } : { ok: true, target: { ...target, selector } };
+}
+
 export type FillResult =
   | { ok: true; input: Record<string, string | boolean> }
   | { ok: false; missing: string[]; problem?: string };
@@ -305,11 +484,42 @@ export function noteRun(store: KeyValueStore, id: string, result: string, now: n
   });
 }
 
+/** Records how a job's dry run ended. */
+export function noteCheck(store: KeyValueStore, id: string, state: JobCheck['state'], result: string, now: number = Date.now()): Promise<void> {
+  return inTurn(JOBS, async () => {
+    const jobs = await listJobs(store);
+    const job = jobs.find((other) => other.id === id);
+    if (!job) return;
+    job.check = { at: new Date(now).toISOString(), state, result: clip(result, 300) };
+    await store.set(JOBS, jobs);
+  });
+}
+
+/**
+ * Whether an element is the one a written target means. Everything the target
+ * says must hold; a label may be what the element shows, and the other way
+ * round, since whoever wrote it saw the words and not the markup. A selector
+ * is checked in the page: only elements it matched are handed in.
+ */
+function fitsWritten(target: Target, found: Target): boolean {
+  if (target.tag && target.tag !== found.tag) return false;
+  if (target.type !== undefined && target.type !== (found.type ?? '')) return false;
+  if (target.role !== undefined && target.role !== found.role) return false;
+  for (const key of ['id', 'name', 'testid', 'placeholder', 'href'] as const) {
+    if (target[key] !== undefined && target[key] !== found[key]) return false;
+  }
+  for (const key of ['label', 'text'] as const) {
+    if (target[key] !== undefined && target[key] !== found.label && target[key] !== found.text) return false;
+  }
+  return true;
+}
+
 /**
  * How well an element fits a target. 0 means it is not the one. The caller
  * takes the best, and only when it is clearly meant (see ENOUGH).
  */
-export function scoreTarget(target: Target, found: Target): number {
+export function scoreTarget(target: Target, found: Target, written = false): number {
+  if (written) return fitsWritten(target, found) ? ENOUGH : 0;
   if (target.tag !== found.tag) return 0;
   if ((target.type ?? '') !== (found.type ?? '')) return 0;
   let score = 0;
@@ -334,12 +544,22 @@ export const ENOUGH = 4;
  * same place among them as when the step was saved.
  */
 export function pickTarget<T extends { target: Target }>(target: Target, found: T[]): T | undefined {
+  return resolveTarget(target, found).pick;
+}
+
+/**
+ * The same, and how many elements fit equally well. For a written job the
+ * element is taken only when it is the single one that fits (or "nth" names
+ * one): a guess between two buttons is never pressed.
+ */
+export function resolveTarget<T extends { target: Target }>(target: Target, found: T[], written = false): { count: number; fits: T[]; pick?: T } {
   let best = 0;
   let fits: T[] = [];
   for (const candidate of found) {
-    const score = scoreTarget(target, candidate.target);
+    const score = scoreTarget(target, candidate.target, written);
     if (score > best) { best = score; fits = [candidate]; } else if (score === best && score > 0) fits.push(candidate);
   }
-  if (best < ENOUGH) return undefined;
-  return fits[target.nth ?? 0] ?? (target.nth === undefined ? fits[0] : undefined);
+  if (best < ENOUGH) return { count: 0, fits: [] };
+  const pick = target.nth !== undefined ? fits[target.nth] : written && fits.length > 1 ? undefined : fits[0];
+  return { count: fits.length, fits, ...(pick ? { pick } : {}) };
 }

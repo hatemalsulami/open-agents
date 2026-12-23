@@ -3,7 +3,7 @@
 import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLastRuns, resolveView, runAdapter, saveLastRun, } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts } from './boost-scripts.js';
-import { getJob } from '../jobs/index.js';
+import { getJob, readyToAct } from '../jobs/index.js';
 import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
 // Most sites refuse to be shown inside another page. For frames inside an
@@ -141,6 +141,7 @@ export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async
                 description: job.description,
                 site: job.site,
                 inputs: job.inputs.map((input) => ({ name: input.name, description: input.description })),
+                ...(readyToAct(job) ? {} : { unchecked: true }),
             };
         },
         async runJob(id, values) {

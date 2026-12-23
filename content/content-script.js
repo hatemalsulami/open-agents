@@ -862,10 +862,13 @@
     // Every visible element of one kind, each with a ref, for a saved job to pick its element from.
     target_candidates: (input) => {
       const out = [];
-      for (const el of document.querySelectorAll(INTERACTIVE_SELECTOR)) {
-        if (el.tagName.toLowerCase() !== input.tag || !isVisible(el)) continue;
+      // A written job may name its element by a selector, or leave the kind of element open.
+      let all;
+      try { all = document.querySelectorAll(input.selector || INTERACTIVE_SELECTOR); } catch { throw new Error(`"${input.selector}" is not a valid CSS selector.`); }
+      for (const el of all) {
+        if ((input.tag && el.tagName.toLowerCase() !== input.tag) || !isVisible(el)) continue;
         const target = targetOf(el);
-        if ((target.type || '') !== (input.type || '')) continue;
+        if (!input.loose && (target.type || '') !== (input.type || '')) continue;
         let ref = null;
         for (const [key, value] of state.refs) if (value === el) ref = key;
         if (!ref) {

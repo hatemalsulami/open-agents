@@ -497,6 +497,7 @@ export const TOOL_DEFINITIONS = [
         },
         name: { type: 'string', description: 'A new name, if it should change.' },
         description: { type: 'string', description: 'A new one-line description, if it should change.' },
+        jobs: { type: 'array', items: { type: 'string' }, description: 'Saved-job ids to add to the app\'s permissions.jobs, when an edit adds a button that calls oa.act. The user is asked to allow the app again.' },
       },
       required: ['id', 'edits'],
     },
@@ -566,8 +567,73 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'write_job',
+    description:
+      'Write a saved job from looking at the page, WITHOUT doing the action: nothing is pressed, typed or sent on the user\'s account. Use it when an app needs an action on a site (like, save, follow, mark, archive) and list_jobs has no job for it; never do the action by hand just to record it. ' +
+      'How: open one real item of the kind the button will act on, read_page or find to see the control, then write the steps: first navigate to the item\'s address given as an input ({{post}}), then click the control. Name the control by its ref from read_page or find (best: it is described exactly as the page has it), or by target {label or text, and tag}, or target {selector}. Give each input an example: the real value from the item you looked at. ' +
+      'Then call dry_run_job and fix the steps until every one is found exactly once. Only then put the id in the app\'s permissions.jobs and call oa.act from the button. The first real press is the user\'s own, in their app, after the browser shows them the action and they say yes.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Short lower-case English id, e.g. "like-post". Use the same id to replace a job.' },
+        name: { type: 'string', description: 'What the job does, in the user\'s language, e.g. "Like a post". The user sees it when asked to say yes.' },
+        description: { type: 'string', description: 'One sentence: what it does and where.' },
+        inputs: {
+          type: 'array',
+          description: 'What changes each time, usually the item\'s address.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Lower-case name, e.g. "post".' },
+              example: { type: 'string', description: 'A real value from the page you looked at, e.g. the full address of one post. The dry run uses it.' },
+              description: { type: 'string', description: 'What it is, in the user\'s language.' },
+            },
+            required: ['name', 'example'],
+          },
+        },
+        steps: {
+          type: 'array',
+          description: 'The steps in order. The first must be navigate.',
+          items: {
+            type: 'object',
+            properties: {
+              tool: { type: 'string', enum: ['navigate', 'click', 'type_text', 'select_option', 'press_key'] },
+              url: { type: 'string', description: 'navigate: the address; "{{post}}" when the whole address is an input.' },
+              ref: { type: 'string', description: 'click, type_text, select_option: the element\'s ref from read_page or find on the page open now. It is only described, never pressed.' },
+              target: {
+                type: 'object',
+                description: 'Instead of ref: what the element is. Everything given must match. label or text is what the control reads; tag narrows it ("button"); nth picks one, counted from 0, when several match; selector is a CSS selector and may hold {{input}} marks, e.g. "[data-id=\\"{{id}}\\"] button.like".',
+                properties: { label: { type: 'string' }, text: { type: 'string' }, tag: { type: 'string' }, testid: { type: 'string' }, id: { type: 'string' }, name: { type: 'string' }, placeholder: { type: 'string' }, href: { type: 'string' }, selector: { type: 'string' }, nth: { type: 'number' } },
+              },
+              text: { type: 'string', description: 'type_text: what to type; may hold {{input}} marks.' },
+              press_enter: { type: 'boolean', description: 'type_text: press Enter afterwards.' },
+              value: { type: 'string', description: 'select_option: the option.' },
+              key: { type: 'string', description: 'press_key: the key.' },
+              says: { type: 'string', description: 'The step in plain words, in the user\'s language.' },
+            },
+            required: ['tool'],
+          },
+        },
+      },
+      required: ['name', 'steps'],
+    },
+  },
+  {
+    name: 'dry_run_job',
+    description:
+      'Check a saved job without acting: in your current tab it opens the job\'s address and looks for each step\'s element, and reports per step whether it was found exactly once. NOTHING is pressed, typed, chosen or submitted. Call it after write_job, and again after each fix, until every step is found. When the control may differ from one item to the next, try a second item\'s address in inputs too. A job you wrote cannot be used by an app before this passes. Never use run_job to test a job you wrote: that would do the action.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Job id.' },
+        inputs: { type: 'object', description: 'Values to try with, by name. Leave out to use the examples saved with the job.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
     name: 'list_jobs',
-    description: 'List the saved jobs: tasks done before on a site and kept to run again. Check it before doing a browser task by hand: if one fits, run_job does it in one call instead of many.',
+    description: 'List the saved jobs: tasks done before on a site and kept to run again. Check it before doing a browser task by hand: if one fits, run_job does it in one call instead of many. When an app needs an action that has no job, write_job makes one without doing the action.',
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -802,7 +868,9 @@ async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
       if (Date.now() - allowedAt > 40_000) break;
     } else if (report?.state === 'needs-allow') {
       if (waited > allowWaitMs) {
-        return { text: 'The app is saved and open in front of the user, but it has NOT run: it asks for more than reading (their AI, a saved job or a schedule), so the user has to press Allow on it first. Tell them in one sentence what it asks for and to press Allow, and when they say they have, call check_app to see whether it works.' };
+        const waiting = await apps.getApp(adapters.createChromeStore(), id).catch(() => null);
+        const unready = waiting ? await jobFaults(waiting) : [];
+        return { text: `${unready.length ? `FIX FIRST, before telling the user anything:\n- ${unready.join('\n- ')}\n\n` : ''}The app is saved and open in front of the user, but it has NOT run: it asks for more than reading (their AI, a saved job or a schedule), so the user has to press Allow on it first. Tell them in one sentence what it asks for and to press Allow, and when they say they have, call check_app to see whether it works.` };
       }
     } else if (waited > 20_000) {
       return { text: 'The app is saved, but its tab did not answer, so it could not be checked. Call check_app to try again.' };
@@ -839,7 +907,7 @@ async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
   }
   if (page && !page.lang) faults.push('The page never set its language and direction (await oa.ready()).');
   const written = await apps.getApp(adapters.createChromeStore(), id).catch(() => null);
-  if (written) faults.push(...appMismatches(written));
+  if (written) faults.push(...appMismatches(written), ...(await jobFaults(written)));
 
   lines.push(faults.length ? `THE APP HAS ${faults.length} FAULT(S). Fix them with edit_app (small, exact replacements) before answering the user:` : 'The app ran with no faults found.');
   for (const fault of faults) lines.push(`- ${fault}`);
@@ -995,19 +1063,135 @@ function plainInput(input) {
   return out;
 }
 
-const sayTarget = (target) =>
-  `${target.tag}${target.type ? `(${target.type})` : ''} "${target.label || target.text || target.placeholder || target.name || target.id || ''}"`;
+const sayTarget = jobs.sayTarget;
+
+/** The elements on the page a target could mean. A written target may be a selector, or leave the kind open. */
+const targetCandidates = (tabId, target, written) =>
+  callPageTool(tabId, 'target_candidates', written ? { tag: target.tag, selector: target.selector, loose: true } : { tag: target.tag, type: target.type });
 
 /** Finds on the page the element a saved step was done on, waiting for it to appear. */
-async function locateTarget(tabId, target, waitMs = 8000) {
+async function locateTarget(tabId, target, waitMs = 8000, written = false) {
   const deadline = Date.now() + waitMs;
   for (;;) {
-    const found = await callPageTool(tabId, 'target_candidates', { tag: target.tag, type: target.type }).catch(() => []);
-    const best = jobs.pickTarget(target, found);
-    if (best) return best.ref;
-    if (Date.now() > deadline) throw new Error(`${sayTarget(target)} is not on the page`);
+    const found = await targetCandidates(tabId, target, written).catch(() => []);
+    const { pick, count } = jobs.resolveTarget(target, found, written);
+    if (pick) return pick.ref;
+    if (Date.now() > deadline) {
+      // A written job never presses a guess: several that fit is as much a stop as none.
+      throw new Error(count > 1 ? `${count} elements fit ${sayTarget(target)}, so none was touched` : `${sayTarget(target)} is not on the page`);
+    }
     await sleep(500);
   }
+}
+
+/** Faults in the saved jobs an app's buttons call, said to whoever wrote the app. */
+async function jobFaults(app) {
+  const store = adapters.createChromeStore();
+  const allowed = app.permissions.jobs ?? [];
+  const called = [...app.html.matchAll(/\boa\.act\s*\(\s*(["'`])([a-z0-9-]+)\1/g)].map((match) => match[2]);
+  const faults = [];
+  for (const id of new Set(called)) {
+    if (!allowed.includes(id)) faults.push(`A button calls oa.act("${id}") but "${id}" is not in permissions.jobs, so the call is refused. Add it (edit_app with jobs: ["${id}"]).`);
+  }
+  for (const id of new Set([...allowed, ...called])) {
+    const job = await jobs.getJob(store, id);
+    if (!job) { faults.push(`No saved job named "${id}", so oa.act("${id}") will fail. Make it with write_job (open one item, look at the control, write the steps), then dry_run_job; or fix the id.`); continue; }
+    if (job.steps[0]?.tool !== 'navigate') faults.push(`The job "${id}" does not begin by opening a page, so it cannot run from an app. Save it again starting from navigate.`);
+    if (!job.authored) continue;
+    if (!job.check) faults.push(`A button calls oa.act("${id}"), but that job was written and NEVER DRY-RUN, so the browser refuses it and the button does nothing. Call dry_run_job with id "${id}" and fix the job until every step is found.`);
+    else if (job.check.state === 'failed') faults.push(`A button calls oa.act("${id}"), but that job's last dry run FAILED (${job.check.result}), so the browser refuses it and the button does nothing. Fix it with write_job and call dry_run_job again.`);
+    else if (job.check.state === 'partial') faults.push(`The job "${id}" was dry-run only in part: ${job.check.result} Its first real use is the test of the rest, so say that to the user in one sentence.`);
+  }
+  return faults;
+}
+
+/**
+ * Walks a job on the real page without acting: addresses are opened, and each
+ * step's element is looked for and counted. Nothing is pressed, typed, chosen
+ * or submitted. The outcome is kept on the job.
+ * @returns {Promise<{ state: 'ok' | 'partial' | 'failed', text: string }>}
+ */
+export async function dryRunJob(job, given, ctx) {
+  const store = adapters.createChromeStore();
+  const values = { ...Object.fromEntries(job.inputs.map((input) => [input.name, input.example])), ...(given || {}) };
+  const written = job.authored === true;
+  const lines = [];
+  const bad = [];
+  const unsure = [];
+  let pressed = false; // a press that was skipped: what comes after may only appear once it is done
+  const wasReplaying = ctx.replaying;
+  ctx.replaying = true;
+  try {
+    for (const [index, step] of job.steps.entries()) {
+      const n = index + 1;
+      const says = jobs.sayStep(step, values);
+      const filled = jobs.fillStep(step, values, job.site);
+      if (!filled.ok) {
+        bad.push(n);
+        lines.push(`${n}. ${says} — NOT CHECKED: ${filled.problem || `no value for ${filled.missing.join(', ')}`}.`);
+        if (step.tool === 'navigate') break;
+        continue;
+      }
+      if (step.tool === 'navigate') {
+        try {
+          await runTool('navigate', filled.input, ctx);
+          lines.push(`${n}. ${says} — opened (${(await getTab(ctx.tabId)).url}).`);
+          pressed = false;
+        } catch (err) {
+          bad.push(n);
+          lines.push(`${n}. ${says} — COULD NOT OPEN: ${err?.message || err}. The steps after it were not checked.`);
+          break;
+        }
+        continue;
+      }
+      if (!step.target) {
+        lines.push(`${n}. ${says} — not done (a key press has no element to find).`);
+        pressed = true;
+        continue;
+      }
+      const aimed = jobs.fillTarget(step.target, values);
+      if (!aimed.ok) { bad.push(n); lines.push(`${n}. ${says} — NOT CHECKED: no value for ${aimed.missing.join(', ')}.`); continue; }
+      let found = [];
+      let resolved = { count: 0, fits: [] };
+      let fault = '';
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        try { found = await targetCandidates(ctx.tabId, aimed.target, written); } catch (err) { fault = String(err?.message || err); }
+        resolved = jobs.resolveTarget(aimed.target, found, written);
+        // Fault here means a selector the page cannot read: waiting will not mend it.
+        if (resolved.count || /valid CSS selector/.test(fault) || Date.now() > deadline) break;
+        await sleep(500);
+      }
+      const what = sayTarget(aimed.target);
+      if (resolved.pick && (resolved.count === 1 || aimed.target.nth !== undefined)) {
+        lines.push(`${n}. ${says} — FOUND${resolved.count > 1 ? ` (number ${aimed.target.nth + 1} of ${resolved.count} alike)` : ' once'}: ${sayTarget(resolved.pick.target)}. Not ${step.tool === 'click' ? 'pressed' : step.tool === 'type_text' ? 'typed' : 'chosen'}.`);
+      } else if (resolved.count > 1) {
+        bad.push(n);
+        lines.push(`${n}. ${says} — FOUND ${resolved.count} TIMES, so it is not clear which is meant: ${resolved.fits.slice(0, 4).map((fit) => sayTarget(fit.target)).join(', ')}. If this page lists many items, open ONE item's own address instead; or name one with a selector, or with nth (counted from 0).`);
+      } else if (pressed) {
+        unsure.push(n);
+        lines.push(`${n}. ${says} — could not be checked: ${what} is not on the page, and it may only appear after the step before it is really done.`);
+      } else {
+        bad.push(n);
+        const near = found.slice(0, 12).map((candidate) => sayTarget(candidate.target)).join(', ');
+        lines.push(`${n}. ${says} — NOT FOUND: ${fault || `${what} is not on the page`}.${near ? ` On the page: ${near}.` : aimed.target.selector ? '' : ' Nothing of that kind is on the page: is the address right, and is the user signed in?'}`);
+      }
+      if (step.tool === 'click' || step.input.press_enter === true) pressed = true;
+    }
+  } finally {
+    ctx.replaying = wasReplaying;
+  }
+  const state = bad.length ? 'failed' : unsure.length ? 'partial' : 'ok';
+  const result = state === 'ok' ? 'Every step was found.'
+    : state === 'partial' ? `Step(s) ${unsure.join(', ')} could not be checked without pressing.`
+      : `Step(s) ${bad.join(', ')} not found exactly once.`;
+  await jobs.noteCheck(store, job.id, state, result);
+  const verdict = state === 'ok'
+    ? `PASSED. "${job.id}" can now be used by an app: put it in permissions.jobs and call oa.act("${job.id}", {${job.inputs.map((input) => `${input.name}: …`).join(', ')}}) from the button's click.`
+    : state === 'partial'
+      ? `PASSED IN PART. ${result} An app may use "${job.id}", but tell the user in one sentence that the first use is the test of those steps.`
+      : `FAILED. ${result} Fix those steps with write_job (same id) and call dry_run_job again; an app cannot use this job until it passes.`;
+  return { state, text: [`Dry run of "${job.name}" (${job.id}) — nothing was pressed, typed or sent.`, ...lines, verdict].join('\n') };
 }
 
 /** Where what an app asks for and what its page does do not match, said to whoever wrote it. */
@@ -1047,7 +1231,11 @@ export async function runJob(job, values, ctx) {
     for (const [index, step] of job.steps.entries()) {
       try {
         const input = { ...filled[index].input };
-        if (step.target) input.ref = await locateTarget(ctx.tabId, step.target);
+        if (step.target) {
+          const aimed = jobs.fillTarget(step.target, values || {});
+          if (!aimed.ok) throw new Error(`no value for ${aimed.missing.join(', ')}`);
+          input.ref = await locateTarget(ctx.tabId, aimed.target, 8000, job.authored === true);
+        }
         await executeTool(step.tool, input, ctx);
       } catch (err) {
         const where = await describeTab(ctx.tabId).catch(() => '');
@@ -1354,15 +1542,9 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const head =
         `${saved.replaced ? 'Updated' : 'Created'} app "${saved.app.name}" (${saved.app.id}) v${saved.app.version} and opened it in its own tab. ` +
         (unknown.length ? `WARNING: no adapter named ${unknown.join(', ')} is installed, so the app will show nothing for it. Build it with save_adapter or fix the id. ` : '');
-      const jobNotes = [];
-      for (const id of saved.app.permissions.jobs ?? []) {
-        const job = await jobs.getJob(store, id);
-        if (!job) jobNotes.push(`WARNING: no saved job named ${id}; oa.act("${id}") will fail. Do the task once on the site and save_job it, or fix the id.`);
-        else if (job.steps[0]?.tool !== 'navigate') jobNotes.push(`WARNING: the job ${id} does not begin by opening a page, so it cannot run from an app. Save it again starting from navigate.`);
-      }
       await allowIfOnlyReads(store, saved.app);
       const checked = await checkApp(saved.app.id);
-      return { text: `${head}${jobNotes.join(' ')}\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
+      return { text: `${head}\n\n${checked.text}`, imageDataUrl: checked.imageDataUrl };
     }
 
     case 'edit_app': {
@@ -1388,7 +1570,9 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         id: app.id,
         name: typeof input.name === 'string' && input.name ? input.name : app.name,
         description: typeof input.description === 'string' && input.description ? input.description : app.description,
-        permissions: app.permissions,
+        permissions: Array.isArray(input.jobs) && input.jobs.length
+          ? { ...app.permissions, jobs: [...new Set([...(app.permissions.jobs ?? []), ...input.jobs.map(String)])] }
+          : app.permissions,
         html,
         refresh: app.refresh,
       });
@@ -1607,17 +1791,49 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       };
     }
 
+    case 'write_job': {
+      const store = adapters.createChromeStore();
+      const steps = [];
+      for (const [index, step] of (Array.isArray(input.steps) ? input.steps : []).entries()) {
+        if (!step?.ref) { steps.push(step); continue; }
+        // Described as the page has it, the way a traced step is. The element is not touched.
+        let target;
+        try { target = await callPageTool(ctx.tabId, 'describe_target', { ref: String(step.ref) }); } catch (err) {
+          throw new Error(`Step ${index + 1}: ${err?.message || err} Refs belong to the page open now: open the item, read_page, then write_job.`);
+        }
+        steps.push({ ...step, target });
+      }
+      const built = jobs.writeJob({ id: input.id, name: String(input.name || ''), description: input.description, inputs: Array.isArray(input.inputs) ? input.inputs : [], steps });
+      if (!built.ok) throw new Error(`Job not saved:\n- ${built.errors.join('\n- ')}`);
+      await jobs.saveJob(store, built.job);
+      return {
+        text: [
+          `Wrote "${built.job.name}" (id ${built.job.id}) for ${built.job.site}: ${built.job.steps.length} steps${built.job.inputs.length ? `, inputs: ${built.job.inputs.map((i) => i.name).join(', ')}` : ', no inputs'}. Nothing was done on the site.`,
+          ...built.job.steps.map((step, index) => `${index + 1}. ${step.says}`),
+          `It is NOT checked yet, and an app cannot use it until it is: call dry_run_job with id "${built.job.id}" now.`,
+        ].join('\n'),
+      };
+    }
+
+    case 'dry_run_job': {
+      const job = await jobs.getJob(adapters.createChromeStore(), String(input.id || ''));
+      if (!job) throw new Error(`No saved job "${input.id}". Call list_jobs.`);
+      const dry = await dryRunJob(job, input.inputs && typeof input.inputs === 'object' ? input.inputs : {}, ctx);
+      return { text: dry.text };
+    }
+
     case 'list_jobs': {
       const all = await jobs.listJobs(adapters.createChromeStore());
       if (!all.length) return { text: 'No saved jobs yet. After doing a browser task the user will repeat, save_job keeps it.' };
       return {
-        text: all.map((job) => `${job.id} — ${job.name}${job.site ? ` (${job.site})` : ''}: ${job.description || `${job.steps.length} steps`}${job.inputs.length ? ` Inputs: ${job.inputs.map((i) => `${i.name}${i.description ? ` — ${i.description}` : ''} (e.g. "${i.example}")`).join('; ')}.` : ' No inputs.'}`).join('\n'),
+        text: all.map((job) => `${job.id} — ${job.name}${job.site ? ` (${job.site})` : ''}: ${job.description || `${job.steps.length} steps`}${job.inputs.length ? ` Inputs: ${job.inputs.map((i) => `${i.name}${i.description ? ` — ${i.description}` : ''} (e.g. "${i.example}")`).join('; ')}.` : ' No inputs.'}${job.authored ? (jobs.readyToAct(job) ? ' Written and dry-run: an app can use it.' : ' WRITTEN, NOT DRY-RUN: call dry_run_job before an app uses it.') : ''}`).join('\n'),
       };
     }
 
     case 'run_job': {
       const job = await jobs.getJob(adapters.createChromeStore(), String(input.id || ''));
       if (!job) throw new Error(`No saved job "${input.id}". Call list_jobs.`);
+      if (!jobs.readyToAct(job)) throw new Error(`"${job.id}" was written and has not passed a dry run, so it was not run. Call dry_run_job first. To test a job you wrote, use dry_run_job, never run_job: run_job does the action on the user's account.`);
       const ran = await runJob(job, input.inputs && typeof input.inputs === 'object' ? input.inputs : {}, ctx);
       return { text: ran.text };
     }

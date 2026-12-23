@@ -15,7 +15,7 @@ import {
   allowBoost, boostScriptsAvailable, exportAll, exportApp, importFile, setBoostOn,
 } from '../dist/apps/index.js';
 import { getPicture, listRecordings, removeRecording } from '../dist/record/index.js';
-import { listJobs, removeJob, sayStep } from '../dist/jobs/index.js';
+import { listJobs, readyToAct, removeJob, sayStep } from '../dist/jobs/index.js';
 import { getLanguage, t } from '../ui/i18n.js';
 
 const el = (tag, className, text) => {
@@ -296,7 +296,13 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
 
     card.append(art(job.name, '', job.id), head);
     if (job.description) card.append(el('p', '', job.description));
-    card.append(el('p', 'reads', job.runs ? t('jobs.ran', job.runs) : t('jobs.never')), steps, form);
+    card.append(el('p', 'reads', job.runs ? t('jobs.ran', job.runs) : t('jobs.never')));
+    if (job.authored) {
+      const state = el('p', 'reads', t(readyToAct(job) ? 'jobs.checked' : 'jobs.unchecked'));
+      state.dataset.check = job.check?.state || 'none';
+      card.append(state);
+    }
+    card.append(steps, form);
     const said = jobSaid.get(job.id);
     if (said) {
       const line = el('p', said.ok ? 'job-said' : 'job-said notice', said.text);
