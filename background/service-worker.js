@@ -2,7 +2,7 @@
 // routines, and talks to the side panel over a long-lived port.
 
 import { createProvider, DEFAULT_CONFIG, configProblem, PROVIDER_INFO } from '../providers/index.js';
-import { localBridge } from './local-host.js';
+import { localBridge, voiceRequest } from './local-host.js';
 import { createScope, describeScopeForModel } from './scope.js';
 import { AgentRun } from './agent.js';
 import { clearPageActivity, executeTool, pictureOfTab, runJob } from './tools.js';
@@ -594,7 +594,7 @@ function clearTasks() {
 // ---------------------------------------------------------------- the button on every site
 // content/widget.js draws it; this runs what is typed there and sends back
 // only that request's progress. A page never sees another conversation.
-const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel', 'fabTitle', 'act.ask', 'act.pick', 'act.summarize', 'act.mute', 'act.summarizePrompt'].map((key) => `widget.${key}`);
+const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel', 'fabTitle', 'act.ask', 'act.pick', 'act.summarize', 'act.micOff', 'act.micOn', 'act.summarizePrompt', 'voice.listening', 'voice.muted', 'voice.nothing', 'voice.needsMic', 'voice.failed', 'voice.offline'].map((key) => `widget.${key}`);
 const WIDGET_STEPS = { navigate: 'open', open_tab: 'open', switch_tab: 'open', open_app: 'open', click: 'click', type_text: 'type', press_key: 'type', read_page: 'read', get_page_text: 'read', find: 'read', screenshot: 'read', query_dom: 'read', batch: 'act' };
 const idleWidget = () => ({ running: false, step: '', say: '', error: '', asked: '' });
 /** tabId → { sessionId, port, state, strings } */
@@ -646,12 +646,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }).catch(() => sendResponse(null));
     return true;
   }
+  // Listening for the button: the hidden page hears, this tab is told what it heard.
+  if (msg?.type === 'oa-voice-start') {
+    loadConfig().then((config) => voiceRequest({ type: 'start', tabId, lang: config.resolvedLanguage === 'ar' ? 'ar-SA' : 'en-US' })).catch(() => {});
+  } else if (msg?.type === 'oa-voice-done' || msg?.type === 'oa-voice-stop') {
+    voiceRequest({ type: msg.type === 'oa-voice-done' ? 'done' : 'stop', tabId }).catch(() => {});
+  }
   if (msg?.type === 'oa-widget-panel') {
     // The click on the page is what allows the panel to open.
     chrome.sidePanel.open({ tabId }).catch(() => {});
     const session = sessions.get(widgetTabs.get(tabId)?.sessionId);
     if (session) setTimeout(() => send({ type: 'session_snapshot', session: session.snapshot(), focus: true }), 900);
   }
+});
+
+// What the hidden page heard goes to the tab that asked.
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.__oaVoice !== true || msg.target !== 'background') return false;
+  const { tabId, kind, text, code, listening } = msg;
+  chrome.tabs.sendMessage(tabId, { type: 'oa-voice', kind, text, code, listening }, { frameId: 0 }).catch(() => {});
+  // The microphone can only be allowed on a page of the extension's own.
+  if (kind === 'error' && (code === 'not-allowed' || code === 'service-not-allowed')) {
+    const url = chrome.runtime.getURL('panel/mic.html');
+    chrome.tabs.query({ url }).then(([open]) => (open ? chrome.tabs.update(open.id, { active: true }) : chrome.tabs.create({ url }))).catch(() => {});
+  }
+  return false;
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.runtime.getContexts?.({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).then((found) => found.length && voiceRequest({ type: 'stop', tabId })).catch(() => {});
 });
 
 chrome.runtime.onConnect.addListener((port) => {

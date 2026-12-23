@@ -420,6 +420,15 @@ Notes from the merged pieces:
   press fans out Ask, Pick, Summarize and Mute; holding it opens the side
   panel on release. 30 browser checks pass. That the hold really opens the
   panel is unproven (the test browser has no side panel).
+- **Voice in the widget, by the lead.** One press listens at once and shows
+  a labelled list: the words as they are heard, Mute the mic, Type instead,
+  Pick, Summarize. The finished sentence is sent; the answer is read out in
+  the best voice the computer has. Listening runs in the extension's hidden
+  page, so the microphone is allowed once for OpenAgent, not per site. 17
+  browser checks pass with heard words fed in. **Real listening is unproven:**
+  the test browser has no microphone or speech service, so whether Chrome
+  lets the hidden page hear after the permission is given is the first thing
+  to try. Not Sky yet: one sentence at a time, no interrupting, system voice.
 - **Fonts, by the lead.** IBM Plex Sans and IBM Plex Sans Arabic on every
   extension page, files kept in `ui/fonts` (no network). Not in the on-page
   widget (a site could then detect the extension) and not in apps the agent
