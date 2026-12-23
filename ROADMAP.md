@@ -386,12 +386,25 @@ Mac as before. This table is the tracker: the lead keeps it current.
 
 | # | Piece | Branch | State |
 |---|---|---|---|
-| A | Inline players in apps: an app shows a site's official player inside a card | `claude/oa-inline-players` | started |
-| B | Actions without asking: the agent records an action as a saved job itself, acts before it asks, and a starter set (like, save) | `claude/oa-actions` | started |
-| C | Pick by clicking: point at a part of a site and say hide, restyle or move | `claude/oa-pick` | started |
+| A | Inline players in apps: an app shows a site's official player inside a card | `claude/oa-inline-players` | merged to lead branch |
+| B | Actions without asking: the agent records an action as a saved job itself, acts before it asks, and a starter set (like, save) | `claude/oa-actions` | merged to lead branch |
+| C | Pick by clicking: point at a part of a site and say hide, restyle or move. Also the widget itself: always on the right, hold opens the panel, one press fans out Ask, Pick, Summarize, Mute | `claude/oa-pick` | started |
 | D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | started |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
+
+Notes from the merged pieces:
+- **A, inline players.** `oa.player(element, item)`: the host page draws the
+  site's official player over a box in the app; the address is derived by
+  OpenAgent (`src/apps/players.ts`), never given by the app. YouTube, TikTok
+  and Instagram; at most three at once. 27 browser checks pass. The players
+  never loaded here (the network blocks those sites), so real playback, sound
+  and X posts are unverified.
+- **B, actions.** The agent can write a job's steps without doing them, and
+  dry-run it: each target is looked for on the page and nothing is pressed.
+  An app's button presses only after the person's yes. 26 browser checks
+  pass on a stand-in site. No real model and no real site tried; no ready-made
+  like or save for real sites ships.
 
 Shared test kit: `tests/browser/fake-claude.mjs` stands in for Claude Code;
 `tests/browser/tasks.mjs` is the pattern for a browser check.
