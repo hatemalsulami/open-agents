@@ -15,6 +15,7 @@ import { boostAppliesTo } from './boosts.js';
 import { syncBoostScripts, type UserScriptsApi } from './boost-scripts.js';
 import { getJob } from '../jobs/index.js';
 import type { BrokerDeps, JobCard } from './broker.js';
+import type { Players } from './players.js';
 import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
 
@@ -121,10 +122,12 @@ export interface Pane {
 }
 
 const REFERER_RULE_BASE = 900_000;
+/** Inline players keep a rule of their own, so a pop-up and a player in one tab do not undo each other. */
+const PLAYER_REFERER_RULE_BASE = 1_000_000;
 
 /** Tells a player inside this tab which page it is shown on; some refuse to start otherwise. */
-async function setFrameReferer(tabId: number, frameUrl: string, referer: string): Promise<void> {
-  const id = REFERER_RULE_BASE + (tabId % 100_000);
+async function setFrameReferer(tabId: number, frameUrl: string, referer: string, base = REFERER_RULE_BASE): Promise<void> {
+  const id = base + (tabId % 100_000);
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [id],
     addRules: [
@@ -169,6 +172,7 @@ export function createChromeBrokerDeps(
   pane: Pane,
   tabId?: number,
   confirmJob: ConfirmJob = async () => false,
+  players?: Players,
 ): BrokerDeps {
   const store = createChromeStore();
   const images = new Map<string, Promise<string>>();
@@ -220,6 +224,16 @@ export function createChromeBrokerDeps(
     },
     async closeView() {
       await pane.close();
+    },
+    async showPlayer(request) {
+      if (!players) throw new Error('This page cannot show a player.');
+      if (request.referer && tabId !== undefined) {
+        await setFrameReferer(tabId, request.url, request.referer, PLAYER_REFERER_RULE_BASE).catch(() => undefined);
+      }
+      await players.show(request);
+    },
+    async closePlayer(id, reason) {
+      await players?.close(id, reason);
     },
     async runAdapter(id) {
       const spec = await getAdapter(store, id);

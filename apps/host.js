@@ -12,6 +12,7 @@ import {
   createChromeBrokerDeps,
   getApp,
   isApproved,
+  readPlayerBox,
 } from '../dist/apps/index.js';
 import { applyLanguage, getLanguage, isRtl, t } from '../ui/i18n.js';
 import { loadConfig } from '../ui/setup.js';
@@ -67,6 +68,59 @@ addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !pane.hidden) paneControls.close();
 });
 $('pane-open').addEventListener('click', () => paneUrl && chrome.tabs.create({ url: paneUrl, active: true }));
+
+// ---- players: a site's own player, drawn over a box the app marked
+const playersLayer = $('players');
+const players = new Map();
+// The layer sits exactly over the app's frame, so a box is placed by the numbers the app gave.
+const placeLayer = () => {
+  const area = frame.getBoundingClientRect();
+  Object.assign(playersLayer.style, { left: `${area.left}px`, top: `${area.top}px`, width: `${area.width}px`, height: `${area.height}px` });
+};
+new ResizeObserver(placeLayer).observe(frame);
+addEventListener('resize', placeLayer);
+const placePlayer = (node, box) => {
+  Object.assign(node.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px`, borderRadius: `${box.radius}px` });
+  // The part of the box under a sticky header of the app is not drawn, so the header stays readable.
+  node.style.clipPath = box.cutTop || box.cutBottom ? `inset(${box.cutTop}px 0 ${box.cutBottom}px 0)` : '';
+};
+const playerControls = {
+  /** Set once the app runs: closing goes through the broker, which keeps count. */
+  closed: null,
+  show({ id, url, original, box }) {
+    const node = Object.assign(document.createElement('div'), { className: 'player' });
+    node.dataset.player = id;
+    // The same in-between page as the pane, so this page's own frames stay extension pages only.
+    const inner = Object.assign(document.createElement('iframe'), {
+      src: 'viewer.html',
+      allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture',
+      allowFullscreen: true,
+      title: new URL(original).hostname.replace(/^www\./, ''),
+    });
+    inner.addEventListener('load', () => {
+      inner.contentDocument.getElementById('site').src = url;
+    }, { once: true });
+    const close = Object.assign(document.createElement('button'), { className: 'player-close', textContent: '✕', title: t('apps.playerClose') });
+    close.setAttribute('aria-label', t('apps.playerClose'));
+    close.addEventListener('click', () => playerControls.closed?.(id));
+    node.append(inner, close);
+    placeLayer();
+    placePlayer(node, box);
+    players.set(id, node);
+    playersLayer.append(node);
+  },
+  move(id, box) {
+    const node = players.get(id);
+    if (node) placePlayer(node, box);
+  },
+  close(id, reason) {
+    const node = players.get(id);
+    if (!node) return;
+    players.delete(id);
+    node.remove();
+    frame.contentWindow?.postMessage({ type: 'oa:player:ended', id, reason }, '*');
+  },
+};
 
 // ---- "may it do this?": asked here, outside the app, before a job runs
 let answerAct = null;
@@ -155,6 +209,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
 function run(app, deps) {
   const broker = createBroker(app, deps);
+  playerControls.closed = (id) => broker.handle('player.close', { id });
   const page = buildAppPage(app.html);
   Object.assign(health, { state: 'running', version: app.version, startedAt: Date.now() });
   // Once it has drawn what it read, a small picture of it is kept for the launcher.
@@ -181,6 +236,14 @@ function run(app, deps) {
     if (message?.type === 'oa:inspected') {
       inspections.get(message.id)?.(message.report);
       inspections.delete(message.id);
+      return;
+    }
+    if (message?.type === 'oa:player:move') {
+      try {
+        playerControls.move(String(message.id), readPlayerBox(message.box));
+      } catch {
+        // A box that is no rectangle is left where it was; the app closes the player itself.
+      }
       return;
     }
     if (message?.type !== 'oa:call') return;
@@ -225,7 +288,7 @@ async function start() {
   const id = new URLSearchParams(location.search).get('id') || '';
   const tab = await chrome.tabs.getCurrent();
   if (tab?.id !== undefined) await allowFramingInTab(tab.id);
-  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob);
+  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob, playerControls);
   const app = await getApp(deps.store, id);
   if (!app) {
     health.state = 'missing';

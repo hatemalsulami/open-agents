@@ -47,6 +47,19 @@ body { display: flex; }
 .pane[data-shape="tall"] { block-size: min(860px, 94vh); inline-size: min(calc((min(860px, 94vh) - 50px) * 9 / 16), 96vw); }
 .pane[data-shape="card"] { inline-size: min(580px, 96vw); block-size: min(820px, 92vh); }
 
+/* A site's own player inside the app. The layer covers the app's frame
+   exactly, so a box that scrolls out of the app is cut off with it. */
+.players { position: fixed; z-index: 0; overflow: hidden; pointer-events: none; }
+.player { position: absolute; overflow: hidden; pointer-events: auto; background: #000; }
+.player iframe { display: block; inline-size: 100%; block-size: 100%; border: 0; }
+.player-close {
+  position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 32px; block-size: 32px; padding: 0;
+  font: inherit; line-height: 1; cursor: pointer; color: #fff; background: rgba(8, 7, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; opacity: 0; transition: opacity .15s;
+}
+.player:hover .player-close, .player-close:focus-visible { opacity: 1; }
+@media (hover: none) { .player-close { opacity: 1; } }
+
 /* What an app asks for beyond reading, at the Allow step. */
 .notice .extras { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
 .notice .extras:empty { display: none; }

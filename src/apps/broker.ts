@@ -7,6 +7,7 @@
 // The app has no network of its own, so data it reads cannot leave through it.
 
 import type { Item, KeyValueStore } from '../adapters/types.js';
+import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox, type PlayerEnd, type PlayerRequest } from './players.js';
 import { readTriageRequest, triage } from './triage.js';
 import type { AppManifest } from './types.js';
 
@@ -41,6 +42,10 @@ export interface BrokerDeps {
   /** Shows the real page at this address in a pane beside the app. The app cannot read the pane. */
   showView(url: string): Promise<void>;
   closeView(): Promise<void>;
+  /** Draws a site's own player over a box of the app's page. The app cannot read it. */
+  showPlayer(request: PlayerRequest): Promise<void>;
+  /** Takes a player away and tells the app why. */
+  closePlayer(id: string, reason: PlayerEnd): Promise<void>;
   /** Returns the image as a data: address. */
   fetchImage(url: string): Promise<string>;
   language: () => { lang: string; dir: 'ltr' | 'rtl' };
@@ -99,6 +104,9 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
     return id;
   };
   let acting = false;
+  /** The players on screen, oldest first. */
+  const players: string[] = [];
+  let nextPlayer = 0;
 
   const readData = async (): Promise<Record<string, unknown>> =>
     (await deps.store.get<Record<string, unknown>>(dataKey)) ?? {};
@@ -129,6 +137,29 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
         case 'view.close':
           await deps.closeView();
           return true;
+        case 'player': {
+          const original = knownUrl(params);
+          const found = playerAddress(original);
+          if (!found) throw new Error(PLAYER_REFUSED);
+          const box = readPlayerBox(isRecord(params) ? params.box : undefined);
+          // A newer player takes the place of the oldest; the app is told, so it can show its picture again.
+          while (players.length >= PLAYER_LIMIT) await deps.closePlayer(players.shift()!, 'replaced');
+          const id = `p${++nextPlayer}`;
+          players.push(id);
+          try {
+            await deps.showPlayer({ id, original, box, ...found });
+          } catch (error) {
+            players.splice(players.indexOf(id), 1);
+            throw error;
+          }
+          return { id, site: found.site };
+        }
+        case 'player.close': {
+          const at = players.indexOf(text(params, 'id'));
+          if (at < 0) return false;
+          await deps.closePlayer(players.splice(at, 1)[0]!, 'closed');
+          return true;
+        }
         case 'image':
           return deps.fetchImage(knownUrl(params));
         case 'storage.get':

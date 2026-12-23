@@ -815,7 +815,8 @@ async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
   if (!page) faults.push('The page did not answer: its script is probably stuck in a loop or failed before loading.');
   for (const problem of page?.problems ?? []) faults.push(`Script error: ${problem}`);
   const reads = report.calls.filter((call) => call.method === 'adapters.run' || call.method === 'adapters.last');
-  for (const call of report.calls) if (call.result.startsWith('REFUSED')) faults.push(`${call.method}(${call.about}) was ${call.result}`);
+  // A player refused for an address with no embed is expected: the app falls back to oa.view.
+  for (const call of report.calls) if (call.result.startsWith('REFUSED') && call.method !== 'player') faults.push(`${call.method}(${call.about}) was ${call.result}`);
   if (!reads.length) faults.push('The app read no adapter at all, so it has no data to show. Its script ran without an error but never reached oa.feed / oa.adapters: look for a step that never happens (a promise not awaited, a callback never called, an event that never fires).');
   // An app that only shows the saved reading is empty the first time, and the user is left to work out why.
   const itemsOf = (call) => Number(/(\d+) items/.exec(call.result)?.[1] ?? 0);

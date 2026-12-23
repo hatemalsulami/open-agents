@@ -58,6 +58,8 @@ main {
 .card:hover, .card:focus-visible { border-color: var(--accent); outline: none; }
 .card.seen { opacity: .55; }
 .card img { inline-size: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--line); display: block; }
+.card img { cursor: pointer; }
+.card img.tall { aspect-ratio: 9 / 16; }
 .body { padding: 10px 12px 12px; display: grid; gap: 4px; }
 .title { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .meta { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
@@ -202,12 +204,18 @@ const SCRIPT = String.raw`
       var meta = [entry.by, entry.at ? ago(entry.at) : ''].filter(Boolean).join(' · ');
       if (meta) body.appendChild(make('span', 'meta', meta));
       card.appendChild(body);
-      card.onclick = function () {
+      card.onclick = function (event) {
         state.seen[entry.url] = true;
         card.classList.add('seen');
         oa.storage.set('seen', Object.keys(state.seen).slice(-500));
-        // Plays or opens here, beside the feed, instead of leaving the app.
-        oa.view(entry.url);
+        // A press on the picture plays the video in its place, inside the card.
+        // Anything else, and an item with no player, opens over the feed.
+        var picture = event.target.tagName === 'IMG' ? event.target : null;
+        if (!picture) { oa.view(entry.url); return; }
+        oa.player(picture, entry.url).then(function (player) {
+          if (player.site === 'tiktok' || player.site === 'instagram') picture.classList.add('tall');
+          player.ended.then(function () { picture.classList.remove('tall'); });
+        }, function () { oa.view(entry.url); });
       };
       main.appendChild(card);
     });
@@ -280,7 +288,7 @@ const HTML = `<!doctype html>
 export const MY_FEED: AppManifest = {
   id: 'my-feed',
   name: 'My feed',
-  version: 2,
+  version: 3,
   description: 'YouTube, X, Instagram and TikTok from the accounts you follow, in one page.',
   permissions: { adapters: ['youtube.subscriptions', 'x.following', 'instagram.feed', 'tiktok.following'] },
   html: HTML,

@@ -5,6 +5,7 @@
 //     adapter returned to it
 //   - keep its own small private storage
 // The app has no network of its own, so data it reads cannot leave through it.
+import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox } from './players.js';
 import { readTriageRequest, triage } from './triage.js';
 const STORAGE_BYTES = 200_000;
 const HTTP = /^https?:\/\//i;
@@ -47,6 +48,9 @@ export function createBroker(app, deps) {
         return id;
     };
     let acting = false;
+    /** The players on screen, oldest first. */
+    const players = [];
+    let nextPlayer = 0;
     const readData = async () => (await deps.store.get(dataKey)) ?? {};
     return {
         async handle(method, params) {
@@ -74,6 +78,33 @@ export function createBroker(app, deps) {
                 case 'view.close':
                     await deps.closeView();
                     return true;
+                case 'player': {
+                    const original = knownUrl(params);
+                    const found = playerAddress(original);
+                    if (!found)
+                        throw new Error(PLAYER_REFUSED);
+                    const box = readPlayerBox(isRecord(params) ? params.box : undefined);
+                    // A newer player takes the place of the oldest; the app is told, so it can show its picture again.
+                    while (players.length >= PLAYER_LIMIT)
+                        await deps.closePlayer(players.shift(), 'replaced');
+                    const id = `p${++nextPlayer}`;
+                    players.push(id);
+                    try {
+                        await deps.showPlayer({ id, original, box, ...found });
+                    }
+                    catch (error) {
+                        players.splice(players.indexOf(id), 1);
+                        throw error;
+                    }
+                    return { id, site: found.site };
+                }
+                case 'player.close': {
+                    const at = players.indexOf(text(params, 'id'));
+                    if (at < 0)
+                        return false;
+                    await deps.closePlayer(players.splice(at, 1)[0], 'closed');
+                    return true;
+                }
                 case 'image':
                     return deps.fetchImage(knownUrl(params));
                 case 'storage.get':

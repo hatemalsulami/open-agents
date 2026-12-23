@@ -65,9 +65,11 @@ function asDataUrl(blob) {
     });
 }
 const REFERER_RULE_BASE = 900_000;
+/** Inline players keep a rule of their own, so a pop-up and a player in one tab do not undo each other. */
+const PLAYER_REFERER_RULE_BASE = 1_000_000;
 /** Tells a player inside this tab which page it is shown on; some refuse to start otherwise. */
-async function setFrameReferer(tabId, frameUrl, referer) {
-    const id = REFERER_RULE_BASE + (tabId % 100_000);
+async function setFrameReferer(tabId, frameUrl, referer, base = REFERER_RULE_BASE) {
+    const id = base + (tabId % 100_000);
     await chrome.declarativeNetRequest.updateSessionRules({
         removeRuleIds: [id],
         addRules: [
@@ -106,7 +108,7 @@ export async function refreshAppSources(appId) {
     }
     return { read, failed };
 }
-export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false) {
+export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false, players) {
     const store = createChromeStore();
     const images = new Map();
     const fetchImage = async (url) => {
@@ -160,6 +162,17 @@ export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async
         },
         async closeView() {
             await pane.close();
+        },
+        async showPlayer(request) {
+            if (!players)
+                throw new Error('This page cannot show a player.');
+            if (request.referer && tabId !== undefined) {
+                await setFrameReferer(tabId, request.url, request.referer, PLAYER_REFERER_RULE_BASE).catch(() => undefined);
+            }
+            await players.show(request);
+        },
+        async closePlayer(id, reason) {
+            await players?.close(id, reason);
         },
         async runAdapter(id) {
             const spec = await getAdapter(store, id);

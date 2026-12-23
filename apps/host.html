@@ -21,6 +21,9 @@
     </div>
   </main>
   <iframe id="frame" sandbox="allow-scripts" hidden></iframe>
+  <!-- A site's own player, drawn over a box the app marked. It belongs to
+       the host: the app says where its box is and cannot look inside. -->
+  <div id="players" class="players"></div>
   <!-- The real page of something the app pointed at. It belongs to the host:
        the app asks for it to be shown and cannot look inside. -->
   <div id="pane-backdrop" class="pane-backdrop" hidden></div>

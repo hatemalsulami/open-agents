@@ -56,6 +56,75 @@ export const SDK_SOURCE = `(() => {
     },
     open: (url) => call('open', { url }),
     view: (url) => (url ? call('view', { url }) : call('view.close')),
+    // The site's own player, drawn by the browser over a box of this page. The
+    // box is measured here and followed for as long as the player lives; the
+    // page never holds the player itself.
+    player: (() => {
+      const live = new Map();
+      let looping = false;
+      // A sticky or fixed part of the page drawn over this point of the box (a header the box scrolls under).
+      const coverAt = (element, x, y) => {
+        let found = document.elementFromPoint(x, y);
+        if (!found || found === element || element.contains(found) || found.contains(element)) return null;
+        for (; found && found !== document.documentElement; found = found.parentElement) {
+          const position = getComputedStyle(found).position;
+          if (position === 'sticky' || position === 'fixed') return found.getBoundingClientRect();
+        }
+        return null;
+      };
+      const boxOf = (element) => {
+        const rect = element.getBoundingClientRect();
+        const box = { x: rect.left, y: rect.top, width: rect.width, height: rect.height, radius: parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, cutTop: 0, cutBottom: 0 };
+        const x = Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1);
+        const top = Math.max(rect.top, 0);
+        const bottom = Math.min(rect.bottom, innerHeight);
+        if (bottom - top < 2) return box;
+        const above = coverAt(element, x, top + 1);
+        const below = coverAt(element, x, bottom - 1);
+        if (above) box.cutTop = Math.max(0, above.bottom - rect.top);
+        if (below) box.cutBottom = Math.max(0, rect.bottom - below.top);
+        return box;
+      };
+      const keyOf = (box) => [box.x, box.y, box.width, box.height, box.radius, box.cutTop, box.cutBottom].join(',');
+      const end = (id) => {
+        const entry = live.get(id);
+        if (!entry || entry.closing) return;
+        entry.closing = true;
+        call('player.close', { id }).catch(() => {});
+      };
+      const watch = () => {
+        if (!live.size) { looping = false; return; }
+        for (const [id, entry] of live) {
+          if (entry.closing) continue;
+          const box = entry.element.isConnected ? boxOf(entry.element) : null;
+          if (!box || box.width < 1 || box.height < 1) { end(id); continue; }
+          const key = keyOf(box);
+          if (key === entry.key) continue;
+          entry.key = key;
+          parent.postMessage({ type: 'oa:player:move', id, box }, '*');
+        }
+        requestAnimationFrame(watch);
+      };
+      addEventListener('message', (event) => {
+        if (event.source !== parent || !event.data || event.data.type !== 'oa:player:ended') return;
+        const entry = live.get(event.data.id);
+        if (!entry) return;
+        live.delete(event.data.id);
+        entry.done(event.data.reason);
+      });
+      return async (element, item) => {
+        if (!(element instanceof Element) || !element.isConnected) throw new Error('oa.player needs an element that is on the page.');
+        const url = typeof item === 'string' ? item : item && item.url;
+        for (const [id, entry] of live) if (entry.element === element) end(id);
+        const box = boxOf(element);
+        const started = await call('player', { url, box });
+        let done;
+        const ended = new Promise((resolve) => { done = resolve; });
+        live.set(started.id, { element, done, closing: false, key: keyOf(box) });
+        if (!looping) { looping = true; requestAnimationFrame(watch); }
+        return { site: started.site, ended, close: () => { end(started.id); return ended; } };
+      };
+    })(),
     image: (url) => call('image', { url }),
     storage: {
       get: (key) => call('storage.get', { key }),
@@ -92,6 +161,8 @@ export const APP_GUIDE = 'An app is {"id":"calm-feed","name":"…","description"
     'await oa.adapters.last(id) (instant, the saved reading) and await oa.adapters.run(id) (reads the site now in a background tab; seconds) → {ok, items, fetchedAt, problem}; items are flat objects of strings whose fields list_adapters shows, so call list_adapters BEFORE writing and use only fields it lists; ' +
     'await oa.image(url) → a data: address for <img src>, only for an address an adapter returned; ' +
     'await oa.view(url) shows the REAL item at an address an adapter returned (the video playing, the post with its replies) over your page, inside the same tab, with the user signed in; call it when the user clicks an item, so they stay in the app; oa.view(null) closes it; ' +
+    'const player = await oa.player(box, item.url) plays the item INSIDE your page instead: the browser draws the site\'s own player (YouTube, X, Instagram or TikTok only) over the element box, keeps it there on scroll and resize, and takes it away when box leaves the page or on player.close(). Use it when the user wants a video to play inside the card: make box the thumbnail\'s place with the size the player should have (aspect-ratio 16/9; 9/16 for TikTok and reels) and call it from the click. ' +
+    'It throws for any other address: catch that and call oa.view(url). At most 3 play at once and a fourth ends the oldest, so player.ended.then(() => { /* show the thumbnail again */ }); ' +
     'await oa.open(url) opens such an address in a new tab instead; ' +
     'await oa.storage.get(key) / oa.storage.set(key, value) keep small private state between visits. ' +
     'Only adapters listed in permissions.adapters can be read; if the site the user wants has none, build one first with save_adapter. A number on a dashboard is a source too: items are the tiles, with fields such as label and value. ' +
