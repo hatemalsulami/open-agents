@@ -8,6 +8,7 @@
 
 import type { Item, KeyValueStore } from '../adapters/types.js';
 import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox, type PlayerEnd, type PlayerRequest } from './players.js';
+import { pictureName, pictureSide, roomFor, PICTURE_LIMITS, type PictureStore } from './pictures.js';
 import { readTriageRequest, triage } from './triage.js';
 import type { AppManifest } from './types.js';
 
@@ -57,6 +58,13 @@ export interface BrokerDeps {
   /** Shows the person the job and the exact values, and resolves to their answer. */
   confirmJob(job: JobCard, values: Record<string, string>): Promise<boolean>;
   runJob(id: string, values: Record<string, string>): Promise<JobOutcome>;
+  /** Where the person's own pictures are kept, per app. */
+  pictures: PictureStore;
+  /**
+   * Lets the person choose one picture, outside the app, and resolves to it
+   * scaled down as a data: address; null when they chose nothing.
+   */
+  choosePicture(side: number): Promise<string | null>;
 }
 
 export interface Broker {
@@ -109,6 +117,7 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
   /** The players on screen, oldest first. */
   const players: string[] = [];
   let nextPlayer = 0;
+  let choosing = false;
 
   const readData = async (): Promise<Record<string, unknown>> =>
     (await deps.store.get<Record<string, unknown>>(dataKey)) ?? {};
@@ -173,6 +182,29 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
           await deps.store.set(dataKey, data);
           return true;
         }
+        // The person's own pictures: chosen by them, kept for this app alone.
+        case 'pictures.pick': {
+          const name = pictureName(isRecord(params) ? params.name : undefined);
+          const side = pictureSide(isRecord(params) ? params.maxSize : undefined);
+          if (!roomFor(await deps.pictures.names(app.id), name)) {
+            throw new Error(`An app keeps at most ${PICTURE_LIMITS.perApp} pictures. Remove one first with oa.removeImage(name).`);
+          }
+          if (choosing) throw new Error('Another picture is still being chosen.');
+          choosing = true;
+          try {
+            const address = await deps.choosePicture(side);
+            if (!address) return null;
+            if (!address.startsWith('data:image/')) throw new Error('That file is not a picture.');
+            await deps.pictures.write(app.id, name, address);
+            return address;
+          } finally {
+            choosing = false;
+          }
+        }
+        case 'pictures.get':
+          return deps.pictures.read(app.id, pictureName(isRecord(params) ? params.name : undefined));
+        case 'pictures.remove':
+          return deps.pictures.remove(app.id, pictureName(isRecord(params) ? params.name : undefined));
         case 'model.sort': {
           if (!app.permissions.model) throw new Error('This app has no permission to ask the model. Add "model": true to its permissions.');
           const { answers } = await triage(deps.store, app.id, readTriageRequest(params), deps.askModel);

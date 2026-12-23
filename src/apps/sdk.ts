@@ -33,7 +33,8 @@ export const SDK_SOURCE = `(() => {
     if (event.source !== parent || !event.data || event.data.type !== 'oa:inspect') return;
     const root = document.documentElement;
     const body = document.body;
-    const images = [...document.images];
+    // A slot for the person's own picture that they have not filled is not a broken picture.
+    const images = [...document.images].filter((img) => !(unfilled && !img.getAttribute('src')));
     parent.postMessage({ type: 'oa:inspected', id: event.data.id, report: {
       problems: problems.slice(),
       title: document.title,
@@ -50,6 +51,9 @@ export const SDK_SOURCE = `(() => {
       pageHeight: root.scrollHeight,
     } }, '*');
   });
+  // The person's own pictures, kept per app under a name. A name is never an address.
+  let unfilled = false;
+  const own = (address) => { unfilled = !address; return address; };
   window.oa = {
     info: () => call('app.info'),
     adapters: {
@@ -127,11 +131,13 @@ export const SDK_SOURCE = `(() => {
         return { site: started.site, ended, close: () => { end(started.id); return ended; } };
       };
     })(),
-    image: (url) => call('image', { url }),
+    image: (ref) => (/^https?:/i.test(String(ref)) ? call('image', { url: ref }) : call('pictures.get', { name: ref }).then(own)),
     storage: {
       get: (key) => call('storage.get', { key }),
       set: (key, value) => call('storage.set', { key, value }),
     },
+    pickImage: (name, options) => call('pictures.pick', { name, maxSize: options && options.maxSize }).then((address) => { if (address) unfilled = false; return address; }),
+    removeImage: (name) => call('pictures.remove', { name }),
     // Items go in as they are (objects from a source, or plain texts) and come
     // back in the same order with .label and .why added; label is null where
     // the AI could not decide. Only the text of an item is sent, never its addresses.
@@ -171,6 +177,8 @@ export const APP_GUIDE =
   'It throws for any other address: catch that and call oa.view(url). At most 3 play at once and a fourth ends the oldest, so player.ended.then(() => { /* show the thumbnail again */ }); ' +
   'await oa.open(url) opens such an address in a new tab instead; ' +
   'await oa.storage.get(key) / oa.storage.set(key, value) keep small private state between visits. ' +
+  'THE USER\'S OWN PICTURE (a background, a logo, a photo): const address = await oa.pickImage("background"); // call it ONLY from a click on your own button; the browser lets the user choose one picture, scales it down (longest side 1920; {maxSize: 800} for a smaller one), keeps it for this app under that name and resolves to a data: address, or null when they chose nothing; it rejects with a sentence to show when the file is not a picture. ' +
+  'await oa.image("background") gives the kept picture back on every later visit (null when there is none) and await oa.removeImage("background") deletes it; use the address as <img src> or element.style.backgroundImage = "url(" + JSON.stringify(address) + ")". Never put the address in oa.storage or oa.saved (too large); at most 8 names per app. ' +
   'Only adapters listed in permissions.adapters can be read; if the site the user wants has none, build one first with save_adapter. A number on a dashboard is a source too: items are the tiles, with fields such as label and value. ' +
   'THREE THINGS AN APP MAY ASK FOR, each shown to the user before the app first runs. ' +
   '(1) SORTING BY THE USER\'S OWN AI. Whenever the user wants items marked, ranked or separated by meaning (needs me / noise, urgent, a question for me, worth reading), you MUST use oa.sort and MUST NOT write your own rule from keywords, question marks or senders: such rules are wrong in Arabic and in every case you did not think of. Put "model": true in permissions, then: ' +

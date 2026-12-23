@@ -8,6 +8,7 @@ import { icon } from '../ui/icons.js';
 import { formatCost } from '../providers/pricing.js';
 import { t, locale } from '../ui/i18n.js';
 import { loadConfig } from '../ui/setup.js';
+import { bindQuickSwitch, readQuick } from '../ui/quick.js';
 import { PROVIDER_INFO, configProblem } from '../providers/index.js';
 import { createVoice } from '../sidepanel/voice.js';
 import { createVoiceInput } from './voice-input.js';
@@ -501,6 +502,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const isFirst = !(snapshots.get(activeId) || []).some((e) => e.kind === 'user');
+      const quick = !voice && (await readQuick());
       post({
         type: 'start',
         sessionId: activeId,
@@ -508,7 +510,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
         // A spoken command is about the page in front of the person, every time.
         tabId: isFirst || voice ? tab?.id : undefined,
         voice,
-        quick: quickOn && !voice,
+        quick,
         mentions: mentions.getMentions(),
         restrictOrigins: mentions.getRestrictOrigins(),
       });
@@ -536,15 +538,9 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
     if (ui.quick) ui.quick.hidden = config.provider !== 'claudecode' || !!problem;
   }
 
-  // The Fast switch is remembered, and applies to each request as it is sent.
-  let quickOn = false;
-  const showQuick = () => ui.quick?.setAttribute('aria-pressed', String(quickOn));
-  chrome.storage.local.get('agent.quick').then((kept) => { quickOn = kept['agent.quick'] === true; showQuick(); });
-  ui.quick?.addEventListener('click', () => {
-    quickOn = !quickOn;
-    chrome.storage.local.set({ 'agent.quick': quickOn });
-    showQuick();
-  });
+  // The Fast switch is remembered, shared with the builder and the home page,
+  // and read as each request is sent.
+  bindQuickSwitch(ui.quick);
 
   ui.send.addEventListener('click', send);
   ui.input.addEventListener('input', autosize);

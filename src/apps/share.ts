@@ -2,7 +2,9 @@
 // to someone. The file carries the app and the sources it reads that the
 // person taught (built-in ones are already everywhere). It carries no data,
 // no approval and no saved job: the app runs on the other person's own
-// accounts, after their own yes.
+// accounts, after their own yes. Pictures the person put in an app
+// (oa.pickImage) are their data too: they stay in this browser and are never
+// written to the file.
 
 import { BUILTIN_ADAPTERS, getAdapter, saveAdapter } from '../adapters/index.js';
 import type { AdapterSpec, KeyValueStore } from '../adapters/types.js';

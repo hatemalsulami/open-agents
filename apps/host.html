@@ -50,6 +50,18 @@
       </div>
     </div>
   </div>
+  <!-- Asked when an app wants a picture without a click behind the request.
+       It belongs to the host, like the dialog above. -->
+  <div id="pick" class="act" role="dialog" aria-modal="true" aria-labelledby="pick-title" hidden>
+    <div class="act-box">
+      <h2 id="pick-title" data-i18n="apps.picture.ask"></h2>
+      <p class="act-note" data-i18n="apps.picture.note"></p>
+      <div class="act-row">
+        <button id="pick-no" class="pane-button" data-i18n="apps.picture.no"></button>
+        <button id="pick-yes" class="button" data-i18n="apps.picture.choose"></button>
+      </div>
+    </div>
+  </div>
   <script type="module" src="host.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@
 import { createAppsView } from '../panel/apps-view.js';
 import { applyIcons } from '../ui/icons.js';
 import { applyLanguage, t } from '../ui/i18n.js';
+import { bindQuickSwitch } from '../ui/quick.js';
 import { loadConfig } from '../ui/setup.js';
 
 const $ = (name) => document.getElementById(name);
@@ -35,6 +36,8 @@ $('want').addEventListener('keydown', (event) => {
 const config = await loadConfig();
 applyLanguage(config.language || 'auto');
 applyIcons();
+// The same Fast switch as the Agent composer: what is built from here starts with it.
+bindQuickSwitch($('quick'), { visibility: true });
 for (const key of ['launch.idea1', 'launch.idea2', 'launch.idea3']) {
   const idea = Object.assign(document.createElement('button'), { type: 'button', className: 'idea', textContent: t(key) });
   idea.addEventListener('click', () => { $('want').value = t(key); $('want').focus(); });
