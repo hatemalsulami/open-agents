@@ -94,7 +94,7 @@ const seen = () => page.evaluate(() => window.seen.splice(0));
 const boosts = async () => Object.values((await panel.evaluate(() => chrome.storage.local.get('boosts.user')))['boosts.user'] || {});
 const mine = async () => (await boosts()).find((b) => b.id === 'my-changes-127-0-0-1');
 const noHash = (selector) => !HASHES.some((hash) => selector.includes(hash));
-const openBox = async () => { if (!(await part('div.card'))) await press('button.fab'); };
+const openBox = async () => { if (await part('div.card')) return; await press('button.fab'); await press('button.act-ask'); };
 const startPick = async () => { await openBox(); await press('button.pickbtn'); await until(async () => !!(await part('div.oa-hint'))); };
 
 // ---- 1. pick mode

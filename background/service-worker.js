@@ -594,7 +594,7 @@ function clearTasks() {
 // ---------------------------------------------------------------- the button on every site
 // content/widget.js draws it; this runs what is typed there and sends back
 // only that request's progress. A page never sees another conversation.
-const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel'].map((key) => `widget.${key}`);
+const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel', 'fabTitle', 'act.ask', 'act.pick', 'act.summarize', 'act.mute', 'act.summarizePrompt'].map((key) => `widget.${key}`);
 const WIDGET_STEPS = { navigate: 'open', open_tab: 'open', switch_tab: 'open', open_app: 'open', click: 'click', type_text: 'type', press_key: 'type', read_page: 'read', get_page_text: 'read', find: 'read', screenshot: 'read', query_dom: 'read', batch: 'act' };
 const idleWidget = () => ({ running: false, step: '', say: '', error: '', asked: '' });
 /** tabId → { sessionId, port, state, strings } */

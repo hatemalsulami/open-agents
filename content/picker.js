@@ -497,5 +497,5 @@
   window.addEventListener('scroll', () => mode !== 'idle' && place(), { capture: true, passive: true });
   window.addEventListener('resize', () => mode !== 'idle' && place(), { passive: true });
 
-  window.__openagentPick = { attach, detach };
+  window.__openagentPick = { attach, detach, begin };
 })();

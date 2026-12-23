@@ -388,8 +388,8 @@ Mac as before. This table is the tracker: the lead keeps it current.
 |---|---|---|---|
 | A | Inline players in apps: an app shows a site's official player inside a card | `claude/oa-inline-players` | merged to lead branch |
 | B | Actions without asking: the agent records an action as a saved job itself, acts before it asks, and a starter set (like, save) | `claude/oa-actions` | merged to lead branch |
-| C | Pick by clicking: point at a part of a site and say hide, restyle or move. Also the widget itself: always on the right, hold opens the panel, one press fans out Ask, Pick, Summarize, Mute | `claude/oa-pick` | started |
-| D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | started |
+| C | Pick by clicking: point at a part of a site and say hide, restyle or move. Also the widget itself: always on the right, hold opens the panel, one press fans out Ask, Pick, Summarize, Mute | `claude/oa-pick` | merged to lead branch |
+| D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | merged to lead branch |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
@@ -405,6 +405,25 @@ Notes from the merged pieces:
   An app's button presses only after the person's yes. 26 browser checks
   pass on a stand-in site. No real model and no real site tried; no ready-made
   like or save for real sites ships.
+- **C, pick by clicking.** In the widget's box, Pick outlines the part under
+  the pointer; a click selects it. "Hide this" needs no model: it adds a
+  selector to one "My changes to <site>" boost, at once, with Undo; "all like
+  it" hides the whole set. A typed change goes to the agent with the part's
+  details up front. 49 browser checks pass on a stand-in page with hashed
+  class names. Not tried on real sites.
+- **D, your own picture and Fast.** `oa.pickImage`, `oa.image`,
+  `oa.removeImage`: the host page takes one picture, scales it down and keeps
+  it for that app only. Fast is now in the builder tab and the home page. 47
+  browser checks pass. A real file dialog and a real Claude Code run were not
+  tried.
+- **The widget, by the lead.** Always bottom-right in every language. One
+  press fans out Ask, Pick, Summarize and Mute; holding it opens the side
+  panel on release. 30 browser checks pass. That the hold really opens the
+  panel is unproven (the test browser has no side panel).
+- **Fonts, by the lead.** IBM Plex Sans and IBM Plex Sans Arabic on every
+  extension page, files kept in `ui/fonts` (no network). Not in the on-page
+  widget (a site could then detect the extension) and not in apps the agent
+  builds (their sandbox takes no outside files).
 
 Shared test kit: `tests/browser/fake-claude.mjs` stands in for Claude Code;
 `tests/browser/tasks.mjs` is the pattern for a browser check.

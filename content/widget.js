@@ -10,6 +10,8 @@
   let strings = {};
   let state = { running: false, step: '', say: '', error: '', asked: '' };
   let open = false;
+  let menu = false;
+  const HOLD_MS = 500;
   let host = null;
   let ui = null;
 
@@ -23,11 +25,20 @@
   };
 
   const CSS = `
-    :host { all: initial; position: fixed; inset-block-end: 16px; inset-inline-end: 16px; z-index: 2147483646; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #17151f; }
+    :host { all: initial; position: fixed; bottom: 16px; right: 16px; z-index: 2147483646; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #17151f; }
     * { box-sizing: border-box; font: inherit; }
     button { cursor: pointer; }
     .fab { inline-size: 44px; block-size: 44px; border-radius: 50%; border: none; background: #4a3fd6; color: #fff; font-size: 20px; box-shadow: 0 4px 14px rgba(20, 16, 60, .28); display: grid; place-items: center; transition: transform .12s; }
     .fab:hover { transform: scale(1.06); }
+    .fab.held { box-shadow: 0 0 0 6px rgba(74, 63, 214, .3); }
+    .fab { touch-action: none; user-select: none; -webkit-user-select: none; }
+    /* The button and its row keep to the right edge in every language. */
+    .bar { display: flex; flex-direction: row; direction: ltr; justify-content: flex-end; align-items: center; gap: 8px; }
+    .row { display: flex; flex-direction: row; gap: 8px; }
+    .act { inline-size: 40px; block-size: 40px; border-radius: 50%; border: 1px solid #dcd9e6; background: #fff; color: #4a3fd6; display: grid; place-items: center; box-shadow: 0 3px 10px rgba(20, 16, 60, .16); padding: 0; animation: pop .14s ease-out both; }
+    .act:hover, .act:focus-visible { background: #4a3fd6; color: #fff; outline: none; }
+    .act svg { inline-size: 20px; block-size: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    @keyframes pop { from { opacity: 0; transform: translateX(10px) scale(.8); } }
     .fab.busy { animation: pulse 1.2s ease-in-out infinite; }
     @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(74, 63, 214, .18); } }
     .card { inline-size: min(340px, calc(100vw - 32px)); background: #fff; border: 1px solid #dcd9e6; border-radius: 14px; box-shadow: 0 10px 34px rgba(20, 16, 60, .22); padding: 12px; }
@@ -54,12 +65,13 @@
       .card { background: #1d1b27; border-color: #353246; }
       textarea { background: #14121c; border-color: #353246; }
       .icon:hover { background: #2a2738; }
+      .act { background: #1d1b27; border-color: #353246; color: #a79fff; }
       .asked, .icon, .link { color: #9a96ad; }
       .step { color: #a79fff; }
       .go.stop { background: #eeecf6; color: #17151f; }
       .error { color: #ff8a80; }
     }
-    @media (prefers-reduced-motion: reduce) { .fab, .fab.busy, .dot { animation: none; transition: none; } }
+    @media (prefers-reduced-motion: reduce) { .fab, .fab.busy, .dot, .act { animation: none; transition: none; } }
   `;
 
   function build(dir) {
@@ -75,8 +87,38 @@
       return node;
     };
     const fab = el('button', 'fab', '✦');
-    fab.setAttribute('aria-label', t('widget.open'));
-    fab.title = t('widget.open');
+    fab.setAttribute('aria-label', t('widget.fabTitle'));
+    fab.title = t('widget.fabTitle');
+    fab.setAttribute('aria-haspopup', 'true');
+    // What one press offers, in order from the button outward. Add an entry to add an action.
+    const ACTIONS = [
+      { id: 'ask', icon: 'M4 5h16v11H9l-5 4z', run: () => setOpen(true) },
+      { id: 'pick', icon: 'M5 3l14 8-6 2-2 6z', run: () => { setOpen(true); window.__openagentPick?.begin?.(); } },
+      { id: 'summarize', icon: 'M5 7h14M5 12h14M5 17h9', run: () => ask(t('widget.act.summarizePrompt')) },
+      { id: 'mute', icon: 'M6 16V11a6 6 0 0 1 9.5-4.9M18 11v5l1.5 2H9M10 21h4M4 4l16 16', run: () => muteHere() },
+    ];
+    const row = el('div', 'row');
+    row.setAttribute('role', 'menu');
+    for (const action of [...ACTIONS].reverse()) {
+      const button = el('button', `act act-${action.id}`);
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.title = t(`widget.act.${action.id}`);
+      button.setAttribute('aria-label', t(`widget.act.${action.id}`));
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', action.icon);
+      svg.append(path);
+      button.append(svg);
+      button.addEventListener('click', () => {
+        setMenu(false);
+        action.run();
+      });
+      row.append(button);
+    }
+    const bar = el('div', 'bar');
+    bar.append(row, fab);
     const card = el('div', 'card');
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-label', 'OpenAgent');
@@ -107,12 +149,54 @@
     panel.type = hide.type = 'button';
     foot.append(panel, hide);
     card.append(head, out, form, foot);
-    root.append(style, card, fab);
-    ui = { fab, card, out, asked, step, stepText, say, error, input, go };
+    root.append(style, card, bar);
+    ui = { fab, bar, row, card, out, asked, step, stepText, say, error, input, go };
     // Pick by clicking (content/picker.js) adds its own controls to this box.
     window.__openagentPick?.attach({ host, root, card, form, t, ask, setOpen, busy: () => state.running });
 
-    fab.addEventListener('click', () => setOpen(true));
+    // One press shows the row of actions. Holding the button opens the side panel: the
+    // panel may only be opened by the person's own gesture, so it is asked for on release.
+    let holdTimer = null;
+    let held = false;
+    const endHold = () => {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      fab.classList.remove('held');
+    };
+    fab.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      held = false;
+      holdTimer = setTimeout(() => {
+        held = true;
+        fab.classList.add('held');
+      }, HOLD_MS);
+    });
+    fab.addEventListener('pointerup', () => {
+      const wasHeld = held;
+      endHold();
+      if (wasHeld) {
+        setMenu(false);
+        chrome.runtime.sendMessage({ type: 'oa-widget-panel' }).catch(() => {});
+      }
+    });
+    fab.addEventListener('pointerleave', endHold);
+    fab.addEventListener('pointercancel', endHold);
+    fab.addEventListener('contextmenu', (event) => event.preventDefault());
+    fab.addEventListener('click', () => {
+      if (held) {
+        held = false; // that press was a hold, not a click
+        return;
+      }
+      setMenu(!menu);
+      if (menu) row.lastElementChild?.focus();
+    });
+    bar.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        setMenu(false);
+        fab.focus();
+      }
+    });
     close.addEventListener('click', () => setOpen(false));
     input.addEventListener('input', () => {
       input.style.blockSize = 'auto';
@@ -139,11 +223,7 @@
     });
     // Opening the side panel needs the click itself, so it goes as a message, not through the port.
     panel.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'oa-widget-panel' }).catch(() => {}));
-    hide.addEventListener('click', async () => {
-      const { widget } = await chrome.storage.local.get('widget');
-      const hiddenSites = [...new Set([...(widget?.hiddenSites || []), SITE])];
-      await chrome.storage.local.set({ widget: { ...(widget || {}), hiddenSites } });
-    });
+    hide.addEventListener('click', muteHere);
     (document.body || document.documentElement).append(host);
     render();
   }
@@ -156,8 +236,27 @@
     send({ type: 'ask', text, ...extra });
   }
 
+  /** Takes the button off this site until Settings brings it back. */
+  async function muteHere() {
+    const { widget } = await chrome.storage.local.get('widget');
+    const hiddenSites = [...new Set([...(widget?.hiddenSites || []), SITE])];
+    await chrome.storage.local.set({ widget: { ...(widget || {}), hiddenSites } });
+  }
+
+  // A press anywhere else on the page closes the row.
+  const outside = (event) => {
+    if (menu && event.target !== host) setMenu(false);
+  };
+  function setMenu(value) {
+    menu = value;
+    document.removeEventListener('pointerdown', outside, true);
+    if (menu) document.addEventListener('pointerdown', outside, true);
+    render();
+  }
+
   function setOpen(value) {
     open = value;
+    if (open) menu = false;
     render();
     if (open) ui.input.focus();
   }
@@ -166,7 +265,9 @@
     if (!ui) return;
     const shown = open || state.running;
     ui.card.hidden = !shown;
-    ui.fab.hidden = shown;
+    ui.bar.hidden = shown;
+    ui.row.hidden = !menu;
+    ui.fab.setAttribute('aria-expanded', String(menu));
     ui.fab.classList.toggle('busy', state.running);
     ui.asked.textContent = state.asked;
     ui.asked.hidden = !state.asked;
