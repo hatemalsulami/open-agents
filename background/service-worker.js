@@ -11,6 +11,7 @@ import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
+import { stringsFor } from '../ui/i18n.js';
 import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode, warmClaudeCode } from './harness.js';
@@ -68,6 +69,7 @@ function broadcastSessions() {
 function emitTo(session, event) {
   const entry = session.addEvent(event);
   send({ type: 'event', sessionId: session.id, event: entry });
+  widgetNotify(session, event);
   if (event.kind !== 'assistant_delta') saveSessionsSoon();
 }
 
@@ -169,6 +171,15 @@ async function pageForVoice(context) {
 // What a spoken command adds to the task. The person is watching and wants it
 // done now, so the agent is handed the page it would otherwise have to read,
 // and told to act in a single step.
+const WIDGET_BRIEF =
+  'This was typed into the OpenAgent box on the page by the user, who is watching the page and wants it done at once. ' +
+  'The page they are looking at is given below with a [ref] for everything that can be clicked or typed in: do NOT call read_page first. ' +
+  'Do it in as few tool calls as you can: use batch for several steps on this page, navigate when they name another site, and carry on across pages until the whole job is done. ' +
+  'What you type into the page is the user\'s own words in their language: never translate a search or a message. ' +
+  'The small OpenAgent box in the corner of the page is where they typed; it is not part of the site. ' +
+  'Then answer in one or two short sentences, in the language they wrote in, saying what you did or what you found. No markdown. ' +
+  'Still ask before anything that posts, buys, sends or deletes.';
+
 const VOICE_BRIEF =
   'This was SPOKEN by the user, who is watching the page and wants it done at once. ' +
   'The page they are looking at is given below with a [ref] for everything that can be clicked or typed in: do NOT call read_page first. ' +
@@ -179,12 +190,14 @@ const VOICE_BRIEF =
   'Still ask before anything that posts, buys, sends or deletes.';
 
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text, userTabId, { voice = false, quick = false } = {}) {
+async function runHarnessTask(session, text, userTabId, { voice = false, quick = false, widget = false } = {}) {
+  // Spoken, or typed into the box on the page: about the page in front of the person, and wanted at once.
+  const instant = voice || widget;
   setStatus(session, 'running');
   // The agent keeps its tab from one message to the next, and never shares it.
   session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
   // A spoken command is about the page in front of the person, whichever tab the agent used last.
-  if (voice && userTabId != null) session.connectorContext.tabId = null;
+  if (instant && userTabId != null) session.connectorContext.tabId = null;
   // Telling the agent where it is saves it a wasted step, and tells it what
   // "this page" means when it was given a tab of its own.
   const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
@@ -195,10 +208,10 @@ async function runHarnessTask(session, text, userTabId, { voice = false, quick =
         'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
       : '') +
     ']' +
-    (voice ? `\n\n[${VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
+    (instant ? `\n\n[${widget ? WIDGET_BRIEF : VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
   const run = runWithClaudeCode({
-    fast: voice,
-    quick: quick && !voice,
+    fast: instant,
+    quick: quick && !instant,
     prompt: situated,
     resume: session.harnessConversation,
     context: session.connectorContext,
@@ -289,7 +302,7 @@ async function runTask(session, text, options = {}) {
   }
 }
 
-async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false } = {}) {
+async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false, widget = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -302,7 +315,7 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick });
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick, widget });
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -512,6 +525,96 @@ function notify(title, message) {
 // ------------------------------------------------------------------ routines
 
 chrome.tabs.onRemoved.addListener((tabId) => cdp.detach(tabId));
+
+// ---------------------------------------------------------------- the button on every site
+// content/widget.js draws it; this runs what is typed there and sends back
+// only that request's progress. A page never sees another conversation.
+const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel'].map((key) => `widget.${key}`);
+const WIDGET_STEPS = { navigate: 'open', open_tab: 'open', switch_tab: 'open', open_app: 'open', click: 'click', type_text: 'type', press_key: 'type', read_page: 'read', get_page_text: 'read', find: 'read', screenshot: 'read', query_dom: 'read', batch: 'act' };
+const idleWidget = () => ({ running: false, step: '', say: '', error: '', asked: '' });
+/** tabId → { sessionId, port, state, strings } */
+const widgetTabs = new Map();
+const widgetOf = (tabId) => widgetTabs.get(tabId) ?? widgetTabs.set(tabId, { sessionId: null, port: null, state: idleWidget(), strings: {} }).get(tabId);
+const widgetPost = (entry) => {
+  try {
+    entry.port?.postMessage({ type: 'state', state: entry.state });
+  } catch {
+    entry.port = null;
+  }
+};
+
+function widgetNotify(session, event) {
+  for (const entry of widgetTabs.values()) {
+    if (entry.sessionId !== session.id) continue;
+    const state = entry.state;
+    const say = (key) => entry.strings[`widget.${key}`] || '';
+    if (event.kind === 'tool' && event.state === 'running') {
+      const name = String(event.name || '').replace(/^mcp__openagent__/, '');
+      state.step = say(WIDGET_STEPS[name] ? `step.${WIDGET_STEPS[name]}` : 'working');
+    } else if (event.kind === 'assistant' && event.text) {
+      state.say = event.text;
+    } else if (event.kind === 'approval_request') {
+      state.step = say('needsPanel');
+    } else if (event.kind === 'error') {
+      Object.assign(state, { running: false, error: event.text || '' });
+    } else if (event.kind === 'done') {
+      state.running = false;
+      if (event.stopped && !state.say) state.say = say('stopped');
+    } else {
+      continue;
+    }
+    widgetPost(entry);
+  }
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => widgetTabs.delete(tabId));
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const tabId = sender.tab?.id;
+  if (tabId == null || sender.frameId !== 0) return;
+  if (msg?.type === 'oa-widget-init') {
+    loadConfig().then((config) => {
+      const entry = widgetOf(tabId);
+      const { dir, strings } = stringsFor(config.resolvedLanguage, WIDGET_KEYS);
+      entry.strings = strings;
+      sendResponse({ dir, strings, state: entry.state });
+    }).catch(() => sendResponse(null));
+    return true;
+  }
+  if (msg?.type === 'oa-widget-panel') {
+    // The click on the page is what allows the panel to open.
+    chrome.sidePanel.open({ tabId }).catch(() => {});
+    const session = sessions.get(widgetTabs.get(tabId)?.sessionId);
+    if (session) setTimeout(() => send({ type: 'session_snapshot', session: session.snapshot(), focus: true }), 900);
+  }
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'widget') return;
+  const tabId = port.sender?.tab?.id;
+  if (tabId == null || port.sender.frameId !== 0) return port.disconnect();
+  const entry = widgetOf(tabId);
+  entry.port = port;
+  port.onDisconnect.addListener(() => {
+    if (entry.port === port) entry.port = null;
+  });
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type === 'stop') return sessions.get(entry.sessionId)?.run?.stop();
+    // A page that just loaded while its request is still running asks where it has got to.
+    if (msg?.type === 'sync') return widgetPost(entry);
+    if (msg?.type !== 'ask' || typeof msg.text !== 'string' || !msg.text.trim()) return;
+    await sessionsRestored;
+    let session = sessions.get(entry.sessionId);
+    if (!session || session.run) {
+      // One conversation per tab; a new one if that one is busy elsewhere.
+      session = createSession('New agent');
+      entry.sessionId = session.id;
+    }
+    entry.state = { ...idleWidget(), running: true, step: entry.strings['widget.starting'] || '', asked: msg.text.trim().slice(0, 400) };
+    widgetPost(entry);
+    runTask(session, msg.text.trim(), { tabId, widget: true });
+  });
+});
 
 chrome.runtime.onInstalled.addListener(() => rescheduleAll());
 chrome.runtime.onStartup.addListener(() => rescheduleAll());

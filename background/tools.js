@@ -881,6 +881,19 @@ const ACTING_TOOLS = new Set(['navigate', 'click', 'type_text', 'select_option',
 const recordingOwner = (ctx) => String(ctx.owner?.id ?? 'shared');
 
 /** A picture of a tab, no wider than 1280 px, as a data: address. */
+/** OpenAgent's own button on the page stays out of pictures the agent takes. */
+const widgetHidden = (tabId, hidden) =>
+  chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: (hide) => {
+        for (const node of document.querySelectorAll('openagent-widget')) node.style.visibility = hide ? 'hidden' : '';
+        return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      },
+      args: [hidden],
+    })
+    .catch(() => {});
+
 export async function pictureOfTab(tabId, maxWidth = 1280) {
   const tab = await getTab(tabId);
   // captureVisibleTab only sees the active tab, so focus is borrowed and handed back.
@@ -899,6 +912,8 @@ export async function pictureOfTab(tabId, maxWidth = 1280) {
             const node = document.getElementById(id);
             if (node) node.style.visibility = hide ? 'hidden' : '';
           }
+          // So does OpenAgent's own button on the page.
+          for (const node of document.querySelectorAll('openagent-widget')) node.style.visibility = hide ? 'hidden' : '';
           return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         },
         args: [hidden],
@@ -1143,9 +1158,11 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         await sleep(350);
       }
       try {
+        await widgetHidden(ctx.tabId, true);
         const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 60 });
         return { text: `Screenshot of ${tab.url}`, imageDataUrl: dataUrl };
       } finally {
+        await widgetHidden(ctx.tabId, false);
         if (previouslyActive && previouslyActive.id !== ctx.tabId) {
           await chrome.tabs.update(previouslyActive.id, { active: true }).catch(() => {});
         }

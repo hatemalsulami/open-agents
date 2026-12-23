@@ -52,15 +52,13 @@ Leave it running, then in **Settings** turn on **Let Claude Code and Gemini CLI 
 
 Claude Code is started with the browser tools only: no shell, no file access, and none of your own Claude Code plugins or hooks. After a `git pull`, the connector restarts itself and the extension reloads itself.
 
-To use the browser tools from inside Claude Code or Gemini CLI instead:
+To use the browser tools from another agent app instead (Claude Code, Claude Desktop, Gemini CLI, Cursor, or anything that speaks MCP), open **Settings → Connect your AI apps**. Each app has its exact line or config with your paths filled in and a copy button, and shows **Connected ✓** once it has called in. For Claude Code that line is:
 
 ```bash
-claude mcp add openagent -- node "$(pwd)/connector/server.mjs"
+claude mcp add --scope user openagent -- node "$(pwd)/connector/server.mjs"
 ```
 
-```bash
-gemini mcp add openagent node "$(pwd)/connector/server.mjs"
-```
+Only Claude Code is verified. The Claude Desktop, Gemini CLI and Cursor rows are untested.
 
 Settings you can pass when starting the connector:
 
@@ -82,6 +80,8 @@ Settings you can pass when starting the connector:
 **Apps.** An app is `{id, name, permissions, html}`. It runs in a sandboxed frame with no network; the only door is a broker that gives it the sources it declared. Beyond reading, an app can ask for three things, each shown to you before it first runs: sorting by your AI, acting on a site through one of your saved jobs (after you approve the exact words), and a refresh schedule. The agent checks its own work before answering: script errors, empty pages, empty columns, sideways scroll.
 
 **Boosts.** A boost is `{site, hide, css, script}`. One that only hides and restyles is CSS. One with a script runs on the real site as you, so it does nothing until you press **Allow**, where you can read its code. The agent inspects the real element, tries a change in your open tab without saving, and saves only when the trial comes back clean.
+
+**A button on every site.** A small OpenAgent button sits in the corner of every page. Press it, say what you want done there, and watch it happen; it follows the job across pages. It uses the quick model, so it is fast and best for short jobs. Switch it off in Settings, or hide it per site.
 
 **An app as your new tab.** Any app's card has **Use as my new tab**; the agent can set it too. With no app chosen, new tabs stay the browser's own page. The first time, Chrome asks whether to keep the change: press **Keep it** ("Change back" switches the whole extension off).
 

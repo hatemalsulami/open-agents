@@ -25,6 +25,7 @@ function showView(name) {
   if (name === 'settings') {
     setupForm.load();
     renderConnector();
+    renderWidget();
     agent.log.refresh();
   }
 }
@@ -113,6 +114,7 @@ async function applyStoredLanguage() {
   apps.refresh();
   feed.refresh();
   renderConnector();
+  renderWidget();
 }
 
 for (const button of document.querySelectorAll('#language [data-lang]')) {
@@ -133,6 +135,25 @@ chrome.storage.onChanged.addListener((changes) => {
   } else {
     agent.refresh();
   }
+});
+
+// -------------------------------------------------------------- the button on every site
+
+async function renderWidget() {
+  const { widget } = await chrome.storage.local.get('widget');
+  $('widget-enabled').checked = widget?.enabled !== false;
+  const hidden = (widget?.hiddenSites || []).length;
+  $('widget-hidden').hidden = hidden === 0;
+  $('widget-hidden-count').textContent = t('widget.hidden', hidden);
+}
+const setWidget = async (change) => {
+  const { widget } = await chrome.storage.local.get('widget');
+  await chrome.storage.local.set({ widget: { ...(widget || {}), ...change } });
+};
+$('widget-enabled').addEventListener('change', (event) => setWidget({ enabled: event.target.checked }));
+$('widget-show-all').addEventListener('click', () => setWidget({ hiddenSites: [] }));
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.widget) renderWidget();
 });
 
 // -------------------------------------------------------------- connector

@@ -241,6 +241,27 @@ const STRINGS = {
     'log.notePlaceholder': 'What was wrong, or what you wanted instead',
     'log.saved': 'Saved',
     'settings.language': 'Language',
+    'widget.title': 'On every site',
+    'widget.enable': 'Show the OpenAgent button on every site',
+    'widget.why': 'Press it on any page and say what you want done there. It uses the quick model, so it is fast but best for short jobs; open the panel for big ones.',
+    'widget.hidden': 'Hidden on $1 site(s).',
+    'widget.showAll': 'Show it everywhere again',
+    'widget.open': 'Ask OpenAgent',
+    'widget.close': 'Close',
+    'widget.placeholder': 'What should I do on this page?',
+    'widget.send': 'Do it',
+    'widget.stop': 'Stop',
+    'widget.panel': 'Open the panel',
+    'widget.hideHere': 'Hide on this site',
+    'widget.starting': 'Starting…',
+    'widget.working': 'Working…',
+    'widget.step.open': 'Opening a page…',
+    'widget.step.click': 'Clicking…',
+    'widget.step.type': 'Typing…',
+    'widget.step.read': 'Reading the page…',
+    'widget.step.act': 'Doing it…',
+    'widget.stopped': 'Stopped.',
+    'widget.needsPanel': 'Waiting for your yes. Open the panel to answer.',
     'settings.more': 'More',
     'settings.classic': 'Open the classic panel',
     'settings.classicHint': 'Task board, scheduled routines and the knowledge base.',
@@ -738,6 +759,27 @@ const STRINGS = {
     'log.notePlaceholder': 'وش كان غلط، أو وش كنت تبغى بداله',
     'log.saved': 'انحفظ',
     'settings.language': 'اللغة',
+    'widget.title': 'في كل موقع',
+    'widget.enable': 'أظهر زر OpenAgent في كل موقع',
+    'widget.why': 'اضغطه في أي صفحة وقل وش تبي يصير فيها. يستخدم النموذج السريع، فهو سريع ومناسب للمهام القصيرة؛ للمهام الكبيرة افتح اللوحة.',
+    'widget.hidden': 'مخفي في $1 موقع.',
+    'widget.showAll': 'أظهره في كل المواقع من جديد',
+    'widget.open': 'اسأل OpenAgent',
+    'widget.close': 'إغلاق',
+    'widget.placeholder': 'وش أسوي لك في هذي الصفحة؟',
+    'widget.send': 'سوّها',
+    'widget.stop': 'وقّف',
+    'widget.panel': 'افتح اللوحة',
+    'widget.hideHere': 'أخفِه في هذا الموقع',
+    'widget.starting': 'نبدأ…',
+    'widget.working': 'شغّال…',
+    'widget.step.open': 'يفتح صفحة…',
+    'widget.step.click': 'يضغط…',
+    'widget.step.type': 'يكتب…',
+    'widget.step.read': 'يقرأ الصفحة…',
+    'widget.step.act': 'ينفّذ…',
+    'widget.stopped': 'توقّف.',
+    'widget.needsPanel': 'ينتظر موافقتك. افتح اللوحة عشان ترد.',
     'settings.more': 'المزيد',
     'settings.classic': 'افتح الواجهة القديمة',
     'settings.classicHint': 'لوحة المهام والروتينات المجدولة وقاعدة المعرفة.',
@@ -1006,6 +1048,15 @@ export function resolveLanguage(setting) {
   if (setting && setting !== 'auto') return STRINGS[setting] ? setting : 'en';
   const browser = (navigator.language || 'en').toLowerCase();
   return browser.startsWith('ar') ? 'ar' : 'en';
+}
+
+/** Strings for a place that cannot load this module, such as a page on a site. */
+export function stringsFor(setting, keys) {
+  const language = resolveLanguage(setting);
+  return {
+    dir: RTL_LANGUAGES.has(language) ? 'rtl' : 'ltr',
+    strings: Object.fromEntries(keys.map((key) => [key, STRINGS[language]?.[key] ?? STRINGS.en[key] ?? key])),
+  };
 }
 
 export function getLanguage() {

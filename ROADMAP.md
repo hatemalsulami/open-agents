@@ -345,6 +345,26 @@ author's Chrome. Known: Chrome asks once to keep the change, and "Change
 back" there disables the extension; the address bar keeps the focus, so an
 app's own search box needs a click.
 
+**Connect section.** Settings lists Claude Code, Claude Desktop, Gemini CLI
+and Cursor, each with its exact line or config (this computer's real paths,
+reported by the connector), a copy button, and "Connected ✓" once that app has
+really called in (the connector records the name each app introduces itself
+with). 16 checks pass in Chromium, including real Claude Code turning its own
+row on. Claude Desktop, Gemini CLI and Cursor are untried: their config
+locations and the names they give are from memory, not verified.
+
+**The button on every site.** A content script (`content/widget.js`) puts a
+small button on every page, in a closed shadow root. Press it, type what you
+want, and it is done on that page; the box follows the request across page
+changes and shows the answer. It reuses the spoken-command path: the page is
+given up front and the request runs on the quick model. The link to the worker
+is held only while a request runs. Settings has a switch and "hide on this
+site". 24 checks pass with a stand-in agent; real Claude Code did three
+requests on a stand-in shop in 1.6-5.4 s to act. Not tried on real sites.
+Known: the quick model is weak on long jobs; no voice in the box; "Open the
+panel" is unproven (headless has no side panel); a request that needs a yes
+can only be answered in the panel.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log
