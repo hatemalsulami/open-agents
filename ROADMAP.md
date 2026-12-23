@@ -377,6 +377,25 @@ background tabs of the same window, so an agent that takes a picture briefly
 brings its tab to the front; no list from the on-page button yet; the built-in
 (API key) agent was not tried with it.
 
+### Work in flight (parallel sessions)
+
+Four pieces are being built at once, each by its own session on its own
+branch, cut from `claude/beautiful-goodall-1anp17`. The lead session merges
+each branch back there once its checks pass; the author then merges on the
+Mac as before. This table is the tracker: the lead keeps it current.
+
+| # | Piece | Branch | State |
+|---|---|---|---|
+| A | Inline players in apps: an app shows a site's official player inside a card | `claude/oa-inline-players` | started |
+| B | Actions without asking: the agent records an action as a saved job itself, acts before it asks, and a starter set (like, save) | `claude/oa-actions` | started |
+| C | Pick by clicking: point at a part of a site and say hide, restyle or move | `claude/oa-pick` | started |
+| D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | started |
+
+States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
+
+Shared test kit: `tests/browser/fake-claude.mjs` stands in for Claude Code;
+`tests/browser/tasks.mjs` is the pattern for a browser check.
+
 **Start the next session here.**
 1. The author runs the builder once on real sites (Apps → Create, one
    sentence), marks the reply Good or Not good, and exports the build log
