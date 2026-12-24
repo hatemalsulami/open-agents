@@ -1205,11 +1205,13 @@ function appMismatches(app) {
   if (!app.permissions.model && sorts) notes.push('The page calls oa.sort, oa.brief or oa.group but permissions has no "model": true, so every call is refused.');
   if (app.permissions.jobs?.length && !acts) notes.push('The app asks to run saved jobs but its page never calls oa.act, so nothing it does reaches the site. Call oa.act(id, values) from the button, or drop "jobs".');
   if (!app.permissions.jobs?.length && acts) notes.push('The page calls oa.act but permissions.jobs is empty, so every call is refused.');
-  if (!/\boa\.brief\s*\(/.test(html) && /(summar(y|ize|ise)|digest|tl;?dr)\w*\s*(=|\()/i.test(html)) {
-    notes.push('The page writes its own summary. Use oa.brief(items, what the user wants) with "model": true in permissions instead: it reads the items and returns {headline, points}.');
+  // What the page says it shows, against what it calls.
+  const words = html.replace(/<style[\s\S]*?<\/style>/gi, ' ');
+  if (!/\boa\.brief\s*\(/.test(html) && /\b(brief|summar(y|ies|ize|ise)|catch(es|ing)?[- ]?(me )?up|digest|tl;?dr|what'?s (new|going on))\b|ملخص|موجز|وش صاير/i.test(words)) {
+    notes.push('The page offers a brief or summary but never calls oa.brief, so what it shows is a count or a rule of your own, not a brief. Call const b = await oa.brief(items, "what the user wants to know") with "model": true in permissions, and draw b.headline and b.points (each point has .text and .items). Save again with save_app, since permissions change.');
   }
-  if (!/\boa\.group\s*\(/.test(html) && /(dedup|duplicate|similar(ity)?|sameStory|cluster)\w*\s*(=|\()/i.test(html)) {
-    notes.push('The page finds items about the same thing with its own rule. Use oa.group(items, "the same story") with "model": true in permissions instead.');
+  if (!/\boa\.group\s*\(/.test(html) && /\b(same (question|story|topic|thing|issue|customer)|similar (items|posts|questions|stories)|duplicates?|dedup\w*|related (items|posts|questions))\b|نفس (السؤال|الموضوع|الخبر)/i.test(words)) {
+    notes.push('The page says it puts items about the same thing together but never calls oa.group. Call const groups = await oa.group(items, "they are about the same question") with "model": true in permissions, and draw one card per group (.title, .items). Grouping by source is not this.');
   }
   if (!sorts && /(classif|triage|isNoise|isUrgent|needs(Me|You|Reply|Action)|priorit)\w*\s*(=|\()/i.test(html)) {
     notes.push('The page decides what matters with its own rule (keywords, question marks or senders). That is wrong in Arabic and in every case the rule did not foresee. Delete the rule and use oa.sort(texts, question, labels) with "model": true in permissions; save the app again with save_app, since permissions change.');
