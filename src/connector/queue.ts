@@ -8,6 +8,8 @@ export interface PendingCall {
   id: number;
   name: string;
   input: Record<string, unknown>;
+  /** The agent run the call belongs to, when the service started that run. */
+  run?: string;
 }
 
 export interface QueueOptions {
@@ -19,6 +21,10 @@ export interface QueueOptions {
   presenceMs?: number;
   now?: () => number;
 }
+
+export const OTHER_BROWSER =
+  'Another browser on this computer is already connected to the OpenAgent connector. Only one browser can be ' +
+  'driven at a time: turn the switch off in that browser (OpenAgent → Settings), or use that browser.';
 
 export const NOT_CONNECTED =
   'OpenAgent is not connected to this bridge. In Chrome, open the OpenAgent side panel → Settings and turn on ' +
@@ -32,6 +38,8 @@ export function createQueue(options: QueueOptions = {}) {
 
   let nextId = 1;
   let lastPollAt = 0;
+  /** The browser being driven. Others are turned away while it keeps asking for work. */
+  let owner: string | undefined;
   let tools: ToolDefinition[] = [];
   let onToolsChanged: (() => void) | undefined;
   const waiting: PendingCall[] = [];
@@ -43,8 +51,37 @@ export function createQueue(options: QueueOptions = {}) {
   return {
     connected,
     tools: () => (connected() ? tools : []),
+
+    /**
+     * Decides whether a browser may use the connector. The first browser to
+     * ask is the one driven; another is refused until the first has stopped
+     * asking for work for `presenceMs`, and then takes its place.
+     */
+    admit(browser: string): boolean {
+      if (owner === browser) return true;
+      if (owner !== undefined && connected()) return false;
+      owner = browser;
+      // The newcomer's tools are not known yet, and work meant for the old
+      // browser must not be handed to it.
+      tools = [];
+      waiting.length = 0;
+      poller?.(null);
+      poller = undefined;
+      return true;
+    },
     onToolsChanged(listener: () => void) {
       onToolsChanged = listener;
+    },
+
+    /** The driven browser says it is leaving (its switch was turned off), so another can take over at once. */
+    release(browser: string): void {
+      if (owner !== browser) return;
+      owner = undefined;
+      lastPollAt = 0;
+      tools = [];
+      poller?.(null);
+      poller = undefined;
+      onToolsChanged?.();
     },
 
     /** The extension announces what it can do. */
@@ -85,9 +122,9 @@ export function createQueue(options: QueueOptions = {}) {
     },
 
     /** The protocol side asks for a tool to be run in the browser. */
-    call(name: string, input: Record<string, unknown>): Promise<ToolOutcome> {
+    call(name: string, input: Record<string, unknown>, run?: string): Promise<ToolOutcome> {
       if (!connected()) return Promise.resolve({ ok: false, text: NOT_CONNECTED });
-      const call: PendingCall = { id: nextId++, name, input };
+      const call: PendingCall = { id: nextId++, name, input, ...(run ? { run } : {}) };
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           answers.delete(call.id);

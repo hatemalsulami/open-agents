@@ -4,19 +4,40 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenAgent</title>
+  <link rel="stylesheet" href="../ui/fonts.css" />
   <link rel="stylesheet" href="panel.css" />
 </head>
 <body>
   <header class="bar">
     <nav class="tabs" aria-label="OpenAgent">
-      <button class="tab" data-view="feed" data-i18n="nav.feed" aria-current="page"></button>
+      <button class="tab" data-view="apps" data-i18n="nav.apps" aria-current="page"></button>
+      <button class="tab" data-view="feed" data-i18n="nav.feed"></button>
       <button class="tab" data-view="agent" data-i18n="nav.agent"></button>
+      <button class="tab" data-view="tasks" data-i18n="nav.tasks"></button>
     </nav>
+    <button id="open-home" class="icon-button" data-icon="board" data-i18n-title="launch.openHome"></button>
     <button class="icon-button" data-view="settings" data-icon="sliders" data-i18n-title="nav.settings"></button>
   </header>
 
+  <!-- Apps: pages built on top of your sites, each opening as its own tab -->
+  <main id="view-apps" class="view">
+    <div class="page-head">
+      <div>
+        <h1 data-i18n="apps.title"></h1>
+        <p class="lede" data-i18n="apps.intro"></p>
+      </div>
+    </div>
+    <!-- One box for everything: a new page, a change to a site, a task. The agent works out which. -->
+    <form id="apps-ask" class="ask-box">
+      <textarea id="apps-want" rows="2" data-i18n-placeholder="ask.placeholder"></textarea>
+      <button id="apps-go" class="button" type="submit" data-icon="sparkle"><span data-i18n="ask.go"></span></button>
+    </form>
+    <div id="apps-starters" class="ideas"></div>
+    <div id="apps-list"></div>
+  </main>
+
   <!-- Feed: what your sites have for you, read without a model -->
-  <main id="view-feed" class="view">
+  <main id="view-feed" class="view" hidden>
     <div class="page-head">
       <div>
         <h1 data-i18n="feed.title"></h1>
@@ -25,6 +46,29 @@
       <button id="feed-refresh" class="button" data-icon="refresh"><span data-i18n="feed.refreshAll"></span></button>
     </div>
     <div id="feed-list"></div>
+  </main>
+
+  <!-- Tasks: several jobs at once, each in a tab of its own, on one board -->
+  <main id="view-tasks" class="view" hidden>
+    <div class="page-head">
+      <div>
+        <h1 data-i18n="tasks.title"></h1>
+        <p class="lede" data-i18n="tasks.intro"></p>
+      </div>
+    </div>
+    <form id="tasks-form" class="tasks-form">
+      <textarea id="tasks-input" rows="4" data-i18n-placeholder="tasks.placeholder"></textarea>
+      <div class="tasks-row">
+        <label class="switch"><input type="checkbox" id="tasks-quick" /><span data-i18n="agent.quick"></span></label>
+        <button class="button" data-i18n="tasks.start"></button>
+      </div>
+    </form>
+    <p id="tasks-tally" class="note" role="status"></p>
+    <div id="tasks-actions" class="tasks-row" hidden>
+      <button id="tasks-stop-all" class="button quiet small" data-i18n="tasks.stopAll"></button>
+      <button id="tasks-clear" class="button quiet small" data-i18n="tasks.clear"></button>
+    </div>
+    <ul id="tasks-list" class="tasks-list"></ul>
   </main>
 
   <!-- Agent: tell it what to do in this browser -->
@@ -53,11 +97,13 @@
         <div id="mention-picker" class="hidden"></div>
         <div class="composer">
           <textarea id="input" rows="1" data-i18n-placeholder="agent.placeholder"></textarea>
+          <button id="mic" class="button quiet mic" data-icon="mic" data-i18n-title="voice.speakToAct" aria-pressed="false"></button>
           <button id="send" class="button send" data-icon="send" data-i18n-title="composer.send"></button>
         </div>
       </div>
       <div class="dock-meta">
         <button id="model" class="link"></button>
+        <button id="quick" class="link switch" aria-pressed="false" data-i18n="agent.quick" data-i18n-title="agent.quickHint" hidden></button>
         <button id="new-chat" class="link" data-i18n="agent.newChat"></button>
       </div>
     </footer>
@@ -81,10 +127,20 @@
       </label>
       <p id="connector-status" class="note" role="status"></p>
       <div id="connector-setup" hidden>
-        <p class="note" data-i18n="connector.setup"></p>
-        <pre class="command" dir="ltr">claude mcp add openagent -- node "$(pwd)/connector/server.mjs"</pre>
-        <pre class="command" dir="ltr">gemini mcp add openagent node "$(pwd)/connector/server.mjs"</pre>
+        <p class="note" data-i18n="connect.how"></p>
+        <p id="connect-inexact" class="note" data-i18n="connect.inexact" hidden></p>
+        <ul id="connect-rows" class="connect-rows"></ul>
       </div>
+    </section>
+
+    <section class="group">
+      <h2 data-i18n="widget.title"></h2>
+      <label class="switch">
+        <input type="checkbox" id="widget-enabled" />
+        <span data-i18n="widget.enable"></span>
+      </label>
+      <p class="note" data-i18n="widget.why"></p>
+      <p id="widget-hidden" class="note" hidden><span id="widget-hidden-count"></span> <button id="widget-show-all" class="link-button" data-i18n="widget.showAll"></button></p>
     </section>
 
     <section class="group">
@@ -92,6 +148,16 @@
       <div class="segmented" id="language">
         <button data-lang="ar">العربية</button>
         <button data-lang="en">English</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2 data-i18n="log.title"></h2>
+      <p class="hint" data-i18n="log.why"></p>
+      <p id="log-count" class="hint"></p>
+      <div class="log-actions">
+        <button id="log-export" class="button small" data-i18n="log.export"></button>
+        <button id="log-clear" class="button quiet small" data-i18n="log.clear"></button>
       </div>
     </section>
 

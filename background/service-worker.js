@@ -2,28 +2,36 @@
 // routines, and talks to the side panel over a long-lived port.
 
 import { createProvider, DEFAULT_CONFIG, configProblem, PROVIDER_INFO } from '../providers/index.js';
-import { localBridge } from './local-host.js';
+import { localBridge, voiceRequest } from './local-host.js';
 import { createScope, describeScopeForModel } from './scope.js';
 import { AgentRun } from './agent.js';
-import { clearPageActivity } from './tools.js';
+import { clearPageActivity, executeTool, pictureOfTab, runJob } from './tools.js';
+import * as jobs from '../dist/jobs/index.js';
 import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
 import { Session, SESSION_COLORS } from './session.js';
-import { startConnector } from './connector.js';
-import { runWithClaudeCode } from './harness.js';
+import { stringsFor } from '../ui/i18n.js';
+import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
+import { createConnectorGate } from './connector-approval.js';
+import { runWithClaudeCode, warmClaudeCode } from './harness.js';
+import { connectorRequest } from './connector.js';
+import { BOOST_KEYS, appIdFromAlarm, applyBoostScripts, isApproved as appIsApproved, listApps as listSavedApps, getApp as getSavedApp, nextRefresh, refreshAlarmName, refreshAppSources, REFRESH_ALARM, syncActiveBoosts } from '../dist/apps/index.js';
+import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
+import { addRun, annotateRun, clearRuns, eventsToKeep, exportLog, listRuns, summarizeRun } from '../dist/log/index.js';
 import {
   getRoutines, saveRoutine, deleteRoutine, recordRun,
   scheduleRoutine, rescheduleAll, routineIdFromAlarm,
 } from './routines.js';
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-startConnector();
+startConnector({ canReload: () => ![...sessions.values()].some((s) => s.status === 'running') });
 
 /** @type {Map<string, Session>} */
 const sessions = new Map();
 let sessionsCreated = 0;
-let panelPort = null;
+// Every place the panel is open: the side panel, a builder tab, the classic panel.
+const panelPorts = new Set();
 
 async function loadConfig() {
   const { config } = await chrome.storage.local.get('config');
@@ -39,9 +47,15 @@ async function loadConfig() {
 
 function send(message) {
   try {
-    panelPort?.postMessage(message);
+    for (const port of panelPorts) {
+      try {
+        port.postMessage(message);
+      } catch {
+        panelPorts.delete(port); // that panel closed; agents keep running
+      }
+    }
   } catch {
-    // panel closed; agents keep running
+    // agents keep running
   }
 }
 
@@ -55,20 +69,162 @@ function broadcastSessions() {
 function emitTo(session, event) {
   const entry = session.addEvent(event);
   send({ type: 'event', sessionId: session.id, event: entry });
+  widgetNotify(session, event);
+  if (event.kind !== 'assistant_delta') saveSessionsSoon();
 }
 
 function setStatus(session, status) {
   session.status = status;
   broadcastSessions();
+  saveSessionsSoon();
+}
+
+// ------------------------------------------------- conversations that last
+
+// Conversations live in this worker's memory, which is wiped whenever the
+// extension is reloaded or updated, or Chrome puts the worker to sleep. They
+// are written to the extension's storage as they change and read back at
+// start, so a restart costs nothing but whatever was running at the time.
+const SESSIONS_KEY = 'sessions.saved';
+const SESSIONS_MAX = 20;
+const logStore = createBoostStore();
+let saveTimer = null;
+
+function saveSessionsSoon() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    const stored = [...sessions.values()].slice(-SESSIONS_MAX).map((session) => session.toStored(eventsToKeep));
+    chrome.storage.local.set({ [SESSIONS_KEY]: stored }).catch((error) => record('save-sessions-error', { message: error?.message }));
+  }, 800);
+}
+
+const sessionsRestored = (async () => {
+  const { [SESSIONS_KEY]: stored, config } = await chrome.storage.local.get([SESSIONS_KEY, 'config']);
+  if (!Array.isArray(stored)) return;
+  const arabic = (config?.resolvedLanguage || config?.language) === 'ar';
+  for (const entry of stored) {
+    if (!entry?.id || sessions.has(entry.id)) continue;
+    const session = Session.fromStored(entry, sessionsCreated++);
+    if (session.wasInterrupted) {
+      session.addEvent({
+        kind: 'system',
+        text: arabic
+          ? 'الإضافة أعادت التشغيل وهذا الوكيل كان يشتغل، فتوقف. أرسل رسالة عشان يكمل.'
+          : 'The extension restarted while this agent was working, so it stopped. Send a message to continue.',
+      });
+    }
+    sessions.set(session.id, session);
+  }
+})().catch((error) => record('restore-sessions-error', { message: error?.message }));
+
+// ------------------------------------------- approval for connector calls
+
+// A call that arrives through the connector belongs to the session whose
+// Claude Code task made it, or to an agent app the user is typing in directly
+// (a terminal), which gets a session of its own.
+let terminalSession = null;
+
+function sessionForConnectorCall(owner) {
+  if (owner && sessions.has(owner.id)) return owner;
+  if (!terminalSession || !sessions.has(terminalSession.id)) {
+    terminalSession = createSession('Claude Code');
+    terminalSession.autoTitled = true;
+  }
+  send({ type: 'session_snapshot', session: terminalSession.snapshot(), focus: true });
+  return terminalSession;
+}
+
+setApprovalGate(
+  createConnectorGate({
+    approvalMode: async () => (await chrome.storage.local.get('config')).config?.approvalMode ?? DEFAULT_CONFIG.approvalMode,
+    panelOpen: () => panelPorts.size > 0,
+    ask: ({ owner, ...call }) => {
+      const session = sessionForConnectorCall(owner);
+      emitTo(session, { kind: 'approval_request', call });
+      setStatus(session, 'waiting');
+      return {
+        answer: new Promise((resolve) => {
+          session.approvalResolver = resolve;
+        }),
+        close: () => {
+          session.approvalResolver = null;
+          emitTo(session, { kind: 'approval_closed' });
+          if (session.status === 'waiting') setStatus(session, session.run ? 'running' : 'idle');
+        },
+      };
+    },
+  })
+);
+
+/** The page as the agent would read it, cut short so a spoken command is answered quickly. */
+async function pageForVoice(context) {
+  try {
+    const { text } = await executeTool('read_page', {}, { ...context, limits: { pageChars: 7000 } });
+    return `[The page now]\n${text}`;
+  } catch (error) {
+    return `[The page could not be read: ${error?.message || error}. Navigate somewhere, or read it yourself.]`;
+  }
 }
 
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text) {
+// What a spoken command adds to the task. The person is watching and wants it
+// done now, so the agent is handed the page it would otherwise have to read,
+// and told to act in a single step.
+const WIDGET_BRIEF =
+  'This was typed into the OpenAgent box on the page by the user, who is watching the page and wants it done at once. ' +
+  'The page they are looking at is given below with a [ref] for everything that can be clicked or typed in: do NOT call read_page first. ' +
+  'Do it in as few tool calls as you can: use batch for several steps on this page, navigate when they name another site, and carry on across pages until the whole job is done. ' +
+  'What you type into the page is the user\'s own words in their language: never translate a search or a message. ' +
+  'The small OpenAgent box in the corner of the page is where they typed; it is not part of the site. ' +
+  'Then answer in one or two short sentences, in the language they wrote in, saying what you did or what you found. No markdown. ' +
+  'Still ask before anything that posts, buys, sends or deletes.';
+
+const VOICE_BRIEF =
+  'This was SPOKEN by the user, who is watching the page and wants it done at once. ' +
+  'The page they are looking at is given below with a [ref] for everything that can be clicked or typed in: do NOT call read_page first. ' +
+  'Do what they asked in ONE tool call: use batch for several steps, e.g. {"actions":[{"tool":"type_text","input":{"ref":"ref7","text":"…","press_enter":true}}]}, or navigate when they name a site. ' +
+  'Speech recognition makes mistakes: read the words for what was most likely meant. ' +
+  'What you type into the page is the user\'s own words in the language they spoke: never translate a search or a message. ' +
+  'Then answer in ONE short sentence, in the language they spoke, saying what you did. No lists, no markdown, no questions unless you truly cannot tell what they want. ' +
+  'Still ask before anything that posts, buys, sends or deletes.';
+
+/** Hands the task to Claude Code on this computer and relays its steps. */
+async function runHarnessTask(session, text, userTabId, { voice = false, quick = false, widget = false, ownTab = false } = {}) {
+  // Spoken, or typed into the box on the page: about the page in front of the person, and wanted at once.
+  const instant = voice || widget;
   setStatus(session, 'running');
+  // The agent keeps its tab from one message to the next, and never shares it.
+  session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
+  // A spoken command is about the page in front of the person, whichever tab the agent used last.
+  if (instant && userTabId != null) session.connectorContext.tabId = null;
+  // One task of a list works in a tab of its own, never the one the person is using.
+  if (ownTab) session.connectorContext.ownTab = true;
+  // Telling the agent where it is saves it a wasted step, and tells it what
+  // "this page" means when it was given a tab of its own.
+  const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
+  const situated =
+    `${text}\n\n[Browser context: ${await describeStartingTab(tabId)}` +
+    (keptOutOf?.url && keptOutOf.url !== 'about:blank'
+      ? `. The user is looking at "${(keptOutOf.title || '').slice(0, 80)}" at ${keptOutOf.url}, where another agent is already working, ` +
+        'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
+      : '') +
+    ']' +
+    (instant ? `\n\n[${widget ? WIDGET_BRIEF : VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
   const run = runWithClaudeCode({
-    prompt: text,
+    fast: instant,
+    quick: quick && !instant,
+    prompt: situated,
     resume: session.harnessConversation,
+    context: session.connectorContext,
     onEvent: (event) => {
+      if (event.kind === 'usage') {
+        session.usage = {
+          input: session.usage.input + event.usage.input + event.usage.cached,
+          output: session.usage.output + event.usage.output,
+          calls: session.usage.calls + (event.usage.turns || 1),
+        };
+      }
       trackActivity(session, event);
       emitTo(session, event);
     },
@@ -89,6 +245,7 @@ function createSession(title) {
   const session = new Session({ title, colorIndex: sessionsCreated++ });
   sessions.set(session.id, session);
   broadcastSessions();
+  saveSessionsSoon();
   return session;
 }
 
@@ -116,7 +273,38 @@ async function addTabToGroup(session, tabId) {
 
 // -------------------------------------------------------------------- runner
 
-async function runTask(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false } = {}) {
+/**
+ * Runs one request and writes its record in the build log: what was asked,
+ * what the agent did, how long each step took and how it ended.
+ */
+async function runTask(session, text, options = {}) {
+  if (session.run) return runTaskUnlogged(session, text, options);
+  const from = session.events.length;
+  const startedAt = Date.now();
+  try {
+    return await runTaskUnlogged(session, text, options);
+  } finally {
+    try {
+      const config = await loadConfig();
+      const run = summarizeRun(session.events.slice(from), {
+        id: `r${startedAt.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        sessionId: session.id,
+        provider: config.provider || '',
+        voice: options.voice === true,
+        quick: options.quick === true,
+        startedAt,
+        endedAt: Date.now(),
+      });
+      await addRun(logStore, run);
+      // The panel offers a verdict and a note on the run it has just seen.
+      emitTo(session, { kind: 'run_logged', runId: run.id, durationMs: run.durationMs });
+    } catch (error) {
+      record('build-log-error', { message: error?.message });
+    }
+  }
+}
+
+async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false, widget = false, ownTab = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -129,7 +317,7 @@ async function runTask(session, text, { tabId, notifyOnDone = false, mentions = 
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text);
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick, widget, ownTab });
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -340,6 +528,224 @@ function notify(title, message) {
 
 chrome.tabs.onRemoved.addListener((tabId) => cdp.detach(tabId));
 
+// ---------------------------------------------------------------- the task list
+// Several tasks given at once: each is a conversation of its own in a tab of
+// its own, a few at a time, the rest waiting their turn.
+const TASK_LIMIT = 3;
+const taskQueue = [];
+const tasksRunning = new Set();
+
+function pumpTasks() {
+  while (tasksRunning.size < TASK_LIMIT && taskQueue.length) {
+    const next = taskQueue.shift();
+    const session = sessions.get(next.sessionId);
+    if (!session || session.task?.state !== 'queued') continue;
+    session.task.state = 'started';
+    tasksRunning.add(session.id);
+    runTask(session, next.text, { ownTab: true, quick: next.quick })
+      .catch((error) => emitTo(session, { kind: 'error', text: String(error?.message || error) }))
+      .finally(() => {
+        tasksRunning.delete(session.id);
+        const last = [...session.events].reverse().find((event) => event.kind === 'done' || event.kind === 'error');
+        if (session.task) session.task.state = last?.kind === 'done' && last.stopped ? 'stopped' : 'finished';
+        saveSessionsSoon();
+        pumpTasks();
+      });
+  }
+  broadcastSessions();
+}
+
+function startTasks(texts, quick) {
+  const list = `l${Date.now().toString(36)}`;
+  for (const text of texts.slice(0, 20)) {
+    const clean = String(text || '').trim();
+    if (!clean) continue;
+    const session = createSession('New agent');
+    session.maybeAutoTitle(clean);
+    session.task = { list, text: clean.slice(0, 300), state: 'queued' };
+    taskQueue.push({ sessionId: session.id, text: clean, quick });
+  }
+  pumpTasks();
+}
+
+/** Stops one task, or all of them: a waiting one is skipped, a working one is stopped. */
+function stopTasks(sessionId) {
+  for (const session of sessions.values()) {
+    if (!session.task || (sessionId && session.id !== sessionId)) continue;
+    if (session.task.state === 'queued') session.task.state = 'stopped';
+    else if (session.task.state === 'started') {
+      session.run?.stop();
+      session.approvalResolver?.(false);
+    }
+  }
+  saveSessionsSoon();
+  broadcastSessions();
+}
+
+/** Takes finished tasks off the board. Their conversations stay. */
+function clearTasks() {
+  for (const session of sessions.values()) {
+    if (session.task && session.task.state !== 'queued' && session.task.state !== 'started') session.task = null;
+  }
+  saveSessionsSoon();
+  broadcastSessions();
+}
+
+// ---------------------------------------------------------------- the button on every site
+// content/widget.js draws it; this runs what is typed there and sends back
+// only that request's progress. A page never sees another conversation.
+const WIDGET_KEYS = ['open', 'close', 'placeholder', 'send', 'stop', 'panel', 'hideHere', 'starting', 'working', 'step.open', 'step.click', 'step.type', 'step.read', 'step.act', 'stopped', 'needsPanel', 'fabTitle', 'act.ask', 'act.pick', 'act.summarize', 'act.micOff', 'act.micOn', 'act.summarizePrompt', 'voice.listening', 'voice.muted', 'voice.lang', 'voice.mic', 'voice.did.scroll', 'voice.did.back', 'voice.did.forward', 'voice.did.reload', 'voice.nothing', 'voice.needsMic', 'voice.failed', 'voice.offline'].map((key) => `widget.${key}`);
+const WIDGET_STEPS = { navigate: 'open', open_tab: 'open', switch_tab: 'open', open_app: 'open', click: 'click', type_text: 'type', press_key: 'type', read_page: 'read', get_page_text: 'read', find: 'read', screenshot: 'read', query_dom: 'read', batch: 'act' };
+const idleWidget = () => ({ running: false, step: '', say: '', error: '', asked: '' });
+/** tabId → { sessionId, port, state, strings } */
+const widgetTabs = new Map();
+const widgetOf = (tabId) => widgetTabs.get(tabId) ?? widgetTabs.set(tabId, { sessionId: null, port: null, state: idleWidget(), strings: {} }).get(tabId);
+const widgetPost = (entry) => {
+  try {
+    entry.port?.postMessage({ type: 'state', state: entry.state });
+  } catch {
+    entry.port = null;
+  }
+};
+
+function widgetNotify(session, event) {
+  for (const entry of widgetTabs.values()) {
+    if (entry.sessionId !== session.id) continue;
+    const state = entry.state;
+    const say = (key) => entry.strings[`widget.${key}`] || '';
+    if (event.kind === 'tool' && event.state === 'running') {
+      const name = String(event.name || '').replace(/^mcp__openagent__/, '');
+      state.step = say(WIDGET_STEPS[name] ? `step.${WIDGET_STEPS[name]}` : 'working');
+    } else if (event.kind === 'assistant' && event.text) {
+      state.say = event.text;
+    } else if (event.kind === 'approval_request') {
+      state.step = say('needsPanel');
+    } else if (event.kind === 'error') {
+      Object.assign(state, { running: false, error: event.text || '' });
+    } else if (event.kind === 'done') {
+      state.running = false;
+      if (event.stopped && !state.say) state.say = say('stopped');
+    } else {
+      continue;
+    }
+    widgetPost(entry);
+  }
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => widgetTabs.delete(tabId));
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const tabId = sender.tab?.id;
+  if (tabId == null || sender.frameId !== 0) return;
+  if (msg?.type === 'oa-widget-init') {
+    loadConfig().then((config) => {
+      const entry = widgetOf(tabId);
+      const { dir, strings } = stringsFor(config.resolvedLanguage, WIDGET_KEYS);
+      entry.strings = strings;
+      sendResponse({ dir, strings, state: entry.state, lang: config.resolvedLanguage === 'ar' ? 'ar' : 'en' });
+    }).catch(() => sendResponse(null));
+    return true;
+  }
+  // Listening for the button: the hidden page hears, this tab is told what it heard.
+  if (msg?.type === 'oa-voice-start') {
+    loadConfig().then((config) => {
+      const lang = msg.lang === 'ar' || msg.lang === 'en' ? msg.lang : config.resolvedLanguage;
+      voiceRequest({ type: 'start', tabId, lang: lang === 'ar' ? 'ar-SA' : 'en-US' });
+      // Claude Code is started while the person is still speaking, so their sentence does not wait for it.
+      if (PROVIDER_INFO[config.provider]?.isHarness) warmClaudeCode({ resume: sessions.get(widgetTabs.get(tabId)?.sessionId)?.harnessConversation, fast: true });
+    }).catch(() => {});
+  } else if (msg?.type === 'oa-voice-done' || msg?.type === 'oa-voice-stop') {
+    voiceRequest({ type: msg.type === 'oa-voice-done' ? 'done' : 'stop', tabId }).catch(() => {});
+  }
+  if (msg?.type === 'oa-widget-panel') {
+    // The click on the page is what allows the panel to open.
+    chrome.sidePanel.open({ tabId }).catch(() => {});
+    const session = sessions.get(widgetTabs.get(tabId)?.sessionId);
+    if (session) setTimeout(() => send({ type: 'session_snapshot', session: session.snapshot(), focus: true }), 900);
+  }
+});
+
+// What the hidden page heard goes to the tab that asked.
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.__oaVoice !== true || msg.target !== 'background') return false;
+  const { tabId, kind, text, code, listening } = msg;
+  chrome.tabs.sendMessage(tabId, { type: 'oa-voice', kind, text, code, listening }, { frameId: 0 }).catch(() => {});
+  // The microphone can only be allowed on a page of the extension's own.
+  if (kind === 'error' && (code === 'not-allowed' || code === 'service-not-allowed')) {
+    const url = chrome.runtime.getURL('panel/mic.html');
+    // Opened once: it does not take the person away from the page again on every try.
+    chrome.tabs.query({ url }).then(([open]) => open || chrome.tabs.create({ url })).catch(() => {});
+  }
+  return false;
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.runtime.getContexts?.({ contextTypes: ['OFFSCREEN_DOCUMENT'] }).then((found) => found.length && voiceRequest({ type: 'stop', tabId })).catch(() => {});
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'widget') return;
+  const tabId = port.sender?.tab?.id;
+  if (tabId == null || port.sender.frameId !== 0) return port.disconnect();
+  const entry = widgetOf(tabId);
+  entry.port = port;
+  port.onDisconnect.addListener(() => {
+    if (entry.port === port) entry.port = null;
+  });
+  port.onMessage.addListener(async (msg) => {
+    if (msg?.type === 'stop') return sessions.get(entry.sessionId)?.run?.stop();
+    // A page that just loaded while its request is still running asks where it has got to.
+    if (msg?.type === 'sync') return widgetPost(entry);
+    if (msg?.type !== 'ask' || typeof msg.text !== 'string' || !msg.text.trim()) return;
+    await sessionsRestored;
+    let session = sessions.get(entry.sessionId);
+    if (!session || session.run) {
+      // One conversation per tab; a new one if that one is busy elsewhere.
+      session = createSession('New agent');
+      entry.sessionId = session.id;
+    }
+    entry.state = { ...idleWidget(), running: true, step: entry.strings['widget.starting'] || '', asked: msg.text.trim().slice(0, 400) };
+    widgetPost(entry);
+    // A request about a picked part is a change to the site: it goes to the normal agent with the part's details, not the quick path.
+    const pick = readPickDetails(msg.pick);
+    if (pick) return runTask(session, pickPrompt(pick, msg.text), { tabId });
+    runTask(session, msg.text.trim() + (msg.voice === true ? '\n\n[This was spoken, and your answer will be read out loud: answer in ONE short, natural sentence, no lists, no addresses.]' : ''), { tabId, widget: true });
+  });
+});
+
+// Pick by clicking (content/picker.js): point at a part of the site. Hiding it
+// needs no model: the selector goes into one boost per site, "My changes to
+// <site>". Anything else is sent to the agent above, with the part's details.
+import { hideOnSite, pickEngine, pickPrompt, pickSite, readPickDetails, unhideOnSite } from '../dist/pick/index.js';
+const PICK_KINDS = ['link', 'button', 'image', 'video', 'heading', 'field', 'list', 'item', 'nav', 'table', 'row', 'form', 'header', 'footer', 'text', 'part'];
+WIDGET_KEYS.push(...['start', 'hint', 'cancel', 'picked', 'one', 'all', 'hide', 'again', 'what', 'change', 'hidden', 'undo', 'restored', 'failed', 'noSelector', ...PICK_KINDS.map((kind) => `kind.${kind}`)].map((key) => `widget.pick.${key}`));
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const tabId = sender.tab?.id;
+  if (tabId == null || sender.frameId !== 0 || typeof msg?.type !== 'string' || !msg.type.startsWith('oa-pick-')) return undefined;
+  (async () => {
+    // The page gets the selector engine as it is tested (src/pick/engine.ts), in the extension's own world.
+    if (msg.type === 'oa-pick-start') {
+      await chrome.scripting.executeScript({ target: { tabId }, func: pickEngine, args: [true] });
+      return { ok: true };
+    }
+    const selector = typeof msg.selector === 'string' ? msg.selector.trim() : '';
+    const site = pickSite(new URL(sender.url || sender.tab.url).hostname);
+    if (!selector || !site) return { ok: false, error: 'Nothing was picked.' };
+    const store = createBoostStore();
+    if (msg.type === 'oa-pick-hide') {
+      const { strings } = stringsFor((await loadConfig()).resolvedLanguage, ['widget.pick.boostName', 'widget.pick.boostAbout']);
+      const result = await hideOnSite(store, { site, selector, name: strings['widget.pick.boostName'].replace('$1', site), description: strings['widget.pick.boostAbout'] });
+      return result.ok ? result : { ok: false, error: result.errors.join(' ') };
+    }
+    if (msg.type === 'oa-pick-undo') {
+      const result = await unhideOnSite(store, { site, selector });
+      return result.ok ? result : { ok: false, error: result.errors.join(' ') };
+    }
+    return { ok: false, error: 'Unknown request.' };
+  })().then(sendResponse, (error) => sendResponse({ ok: false, error: error?.message || String(error) }));
+  return true;
+});
+
 chrome.runtime.onInstalled.addListener(() => rescheduleAll());
 chrome.runtime.onStartup.addListener(() => rescheduleAll());
 
@@ -399,13 +805,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'panel') return;
-  panelPort = port;
+  panelPorts.add(port);
 
   port.onMessage.addListener(async (msg) => {
     const session = msg.sessionId ? sessions.get(msg.sessionId) : null;
 
     switch (msg.type) {
       case 'hello': {
+        await sessionsRestored;
         if (sessions.size === 0) createSession('New agent');
         broadcastSessions();
         send({ type: 'routines', routines: await getRoutines() });
@@ -427,6 +834,7 @@ chrome.runtime.onConnect.addListener((port) => {
         if (!session) break;
         session.run?.stop();
         session.approvalResolver?.(false);
+        if (session.connectorContext) dropRunContext(session.connectorContext);
         if (msg.closeTabs && session.groupId != null) {
           const tabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
           await chrome.tabs.remove(tabs.map((t) => t.id)).catch(() => {});
@@ -434,6 +842,7 @@ chrome.runtime.onConnect.addListener((port) => {
         sessions.delete(session.id);
         if (sessions.size === 0) createSession('New agent');
         broadcastSessions();
+        saveSessionsSoon();
         break;
       }
 
@@ -442,6 +851,7 @@ chrome.runtime.onConnect.addListener((port) => {
         session.title = (msg.title || '').trim() || session.title;
         session.autoTitled = true;
         broadcastSessions();
+        saveSessionsSoon();
         break;
       }
 
@@ -451,10 +861,35 @@ chrome.runtime.onConnect.addListener((port) => {
             tabId: msg.tabId,
             mentions: msg.mentions || [],
             restrictOrigins: !!msg.restrictOrigins,
+            voice: msg.voice === true,
+            quick: msg.quick === true,
           });
         } else {
           send({ type: 'session_lost', text: msg.text });
         }
+        break;
+      }
+
+      // The person pressed the mic: have the agent ready by the time they have spoken.
+      case 'warm': {
+        if (!session || session.run) break;
+        loadConfig().then((config) => {
+          if (PROVIDER_INFO[config.provider]?.isHarness) warmClaudeCode({ resume: session.harnessConversation, fast: true });
+        }).catch(() => {});
+        break;
+      }
+
+      case 'tasks_start': {
+        await sessionsRestored;
+        if (Array.isArray(msg.texts)) startTasks(msg.texts, msg.quick === true);
+        break;
+      }
+      case 'tasks_stop': {
+        stopTasks(typeof msg.sessionId === 'string' ? msg.sessionId : null);
+        break;
+      }
+      case 'tasks_clear': {
+        clearTasks();
         break;
       }
 
@@ -470,6 +905,26 @@ chrome.runtime.onConnect.addListener((port) => {
         session.approvalResolver = null;
         break;
       }
+
+      case 'log_get':
+        send({ type: 'log_info', runs: (await listRuns(logStore)).length });
+        break;
+
+      case 'log_export':
+        send({
+          type: 'log_data',
+          payload: await exportLog(logStore, { extensionVersion: chrome.runtime.getManifest().version, provider: (await loadConfig()).provider || '' }),
+        });
+        break;
+
+      case 'log_clear':
+        await clearRuns(logStore);
+        send({ type: 'log_info', runs: 0 });
+        break;
+
+      case 'log_note':
+        await annotateRun(logStore, String(msg.runId || ''), { rating: msg.rating, note: msg.note });
+        break;
 
       case 'export': {
         if (session) send({ type: 'export_data', payload: session.exportPayload() });
@@ -580,8 +1035,9 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onDisconnect.addListener(() => {
-    if (panelPort === port) panelPort = null;
-    // Pending approvals can never be answered once the panel is gone.
+    panelPorts.delete(port);
+    if (panelPorts.size) return;
+    // Pending approvals can never be answered once the last panel is gone.
     for (const session of sessions.values()) {
       if (session.approvalResolver) {
         session.approvalResolver(false);
@@ -670,4 +1126,121 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     runTask(session, prompt, { tabId: sender.tab?.id });
     sendResponse({ ok: true });
   }
+});
+
+// Boosts are applied by a page script that reads one prepared list; make sure it is there.
+syncActiveBoosts(createBoostStore()).catch(() => undefined);
+// A boost's script runs only while the boost is on and allowed. Whatever
+// changes that (the panel, an agent's tool) is seen here, in one place.
+applyBoostScripts().catch(() => undefined);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && BOOST_KEYS.some((key) => key in changes)) applyBoostScripts().catch(() => undefined);
+});
+
+// ------------------------------------------------------- apps: sorting by the model
+// An app that may sort what it read sends one message here; it goes to the
+// person's own Claude Code through the connector, which gives it no tools.
+// Only an app's own page (an extension page) can ask.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'oa-app-ask' || typeof msg.prompt !== 'string') return undefined;
+  if (!sender.url?.startsWith(chrome.runtime.getURL('apps/host.html'))) return undefined;
+  (async () => {
+    const reply = await connectorRequest('/agent/ask', { prompt: msg.prompt }, 100000);
+    if (typeof reply?.text === 'string') return { ok: true, text: reply.text };
+    return { ok: false, text: reply?.error === 'not-a-service' ? 'Sorting needs the connector running: npm run connector' : String(reply?.error || 'The AI could not be reached.') };
+  })().then(sendResponse, () => sendResponse({ ok: false, text: 'Sorting needs the connector running: npm run connector' }));
+  return true;
+});
+
+// ------------------------------------------------------- apps: fresh data on a schedule
+// An approved app that names a schedule has its sources read again in the
+// background, one alarm per app. It only happens while the browser is open.
+async function syncAppRefresh() {
+  const store = createBoostStore();
+  const wanted = new Map();
+  for (const summary of await listSavedApps(store)) {
+    if (!summary.refresh || !summary.approved) continue;
+    wanted.set(refreshAlarmName(summary.id), summary.refresh);
+  }
+  for (const alarm of await chrome.alarms.getAll()) {
+    if (alarm.name.startsWith(REFRESH_ALARM) && !wanted.has(alarm.name)) await chrome.alarms.clear(alarm.name);
+  }
+  for (const [name, plan] of wanted) {
+    const existing = await chrome.alarms.get(name);
+    const period = plan.everyMinutes;
+    // Left alone when it is already set the same way, so a restart does not push it back.
+    if (existing && (existing.periodInMinutes ?? 0) === (period ?? 0) && (period || Math.abs(existing.scheduledTime - nextRefresh(plan, new Date())) < 60000)) continue;
+    await chrome.alarms.create(name, period ? { delayInMinutes: period, periodInMinutes: period } : { when: nextRefresh(plan, new Date()) });
+  }
+}
+syncAppRefresh().catch(() => undefined);
+chrome.runtime.onStartup.addListener(() => syncAppRefresh().catch(() => undefined));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && ('apps.user' in changes || 'apps.approved' in changes)) syncAppRefresh().catch(() => undefined);
+});
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  const appId = appIdFromAlarm(alarm.name);
+  if (!appId) return;
+  const outcome = await refreshAppSources(appId).catch(() => null);
+  await chrome.storage.local.set({ [`apps.refreshed.${appId}`]: { at: new Date().toISOString(), ...(outcome || { read: 0, failed: 0 }) } });
+  // A once-a-day alarm is set again for tomorrow.
+  const app = await getSavedApp(createBoostStore(), appId);
+  if (app?.refresh?.at && (await appIsApproved(createBoostStore(), app))) {
+    await chrome.alarms.create(alarm.name, { when: nextRefresh(app.refresh, new Date()) });
+  }
+});
+
+// ---------------------------------------------------------------- app pictures
+// An app that has settled in a tab the person is looking at sends word; a small
+// picture of it is kept for the launcher. Nothing is taken from a hidden tab.
+const THUMBS_KEY = 'apps.thumbs';
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== 'oa-app-shot' || typeof msg.app !== 'string' || !sender.tab?.active || !sender.tab.id) return undefined;
+  (async () => {
+    const picture = await pictureOfTab(sender.tab.id, 640);
+    const { [THUMBS_KEY]: thumbs = {} } = await chrome.storage.local.get(THUMBS_KEY);
+    await chrome.storage.local.set({ [THUMBS_KEY]: { ...thumbs, [msg.app]: picture } });
+  })().catch(() => {});
+  return undefined;
+});
+
+// ---------------------------------------------------------------- saved jobs
+// Run from the Apps list: the steps are done in the tab the person is on (a
+// new one when that tab is not a site), by this worker, with no model.
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type !== 'oa-job-run' || typeof msg.id !== 'string') return undefined;
+  (async () => {
+    const job = await jobs.getJob(createBoostStore(), msg.id);
+    if (!job) return { ok: false, text: 'This job is no longer saved.' };
+    // An app asks with own: true, after the person said yes in the app's tab:
+    // the job then gets a tab of its own behind the app, closed once it worked.
+    const own = msg.own === true;
+    if (own && !_sender.url?.startsWith(chrome.runtime.getURL('apps/host.html'))) return { ok: false, text: 'Only an app can ask for that.' };
+    const [active] = own ? [] : await chrome.tabs.query({ active: true, lastFocusedWindow: true, windowType: 'normal' });
+    const usable = active?.id != null && /^(https?:|chrome:\/\/newtab|about:blank)/i.test(active.url || '');
+    const tab = usable ? active : await chrome.tabs.create({ url: 'about:blank', active: !own });
+    const context = createRunContext({ owner: { id: `job:${job.id}` } });
+    context.tabId = tab.id;
+    const { config } = await chrome.storage.local.get('config');
+    context.cdpMode = config?.cdpMode || 'off';
+    let outcome;
+    try {
+      outcome = await runJob(job, msg.values && typeof msg.values === 'object' ? msg.values : {}, context);
+      return outcome;
+    } finally {
+      dropRunContext(context);
+      clearPageActivity(tab.id).catch(() => {});
+      if (own) {
+        // Left open and brought forward when it failed, so the person can see where.
+        // A moment first: the last step is often a Send button whose request is still leaving.
+        if (outcome?.ok) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 2500);
+        else chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      }
+    }
+  })().then(sendResponse, (error) => sendResponse({ ok: false, text: String(error?.message || error) }));
+  return true;
+});
+
+chrome.commands?.onCommand.addListener((command) => {
+  if (command === 'open-home') chrome.tabs.create({ url: chrome.runtime.getURL('apps/home.html') });
 });

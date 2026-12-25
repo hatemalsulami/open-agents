@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenAgent</title>
+  <link rel="icon" href="../icons/icon32.png" />
+  <link rel="stylesheet" href="../ui/fonts.css" />
+  <link rel="stylesheet" href="recording.css" />
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-main">
+      <input id="title" class="title" type="text" data-i18n-title="rec.rename" />
+      <p id="meta" class="meta"></p>
+    </div>
+    <div class="bar-actions">
+      <button id="stop" class="button" data-i18n="rec.stop" hidden></button>
+      <button id="export" class="button" data-i18n="rec.export"></button>
+      <button id="pictures" class="button quiet" data-i18n="rec.pictures"></button>
+      <button id="remove" class="button quiet danger" data-i18n="rec.remove"></button>
+    </div>
+  </header>
+  <p id="live" class="live" data-i18n="rec.live" hidden></p>
+  <p id="empty" class="empty" hidden></p>
+  <ol id="screens" class="screens"></ol>
+  <script type="module" src="recording.js"></script>
+</body>
+</html>

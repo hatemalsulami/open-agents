@@ -2,11 +2,13 @@ import type { AdapterSpec } from '../types.js';
 
 // Reads the "Following" tab of the home timeline: accounts the user chose, in
 // order, without the recommendation feed. Verified against the live site on
-// 2026-12-19. X keeps only the posts near the viewport in the page, so one run
-// returns a screenful, not the whole timeline.
+// 2026-12-19. X keeps only the posts near the screen in the page, so posts are
+// collected while stepping down it and told apart by their link. X also shows
+// posts machine-translated, with a control before the text that brings the
+// original back; it is found by its place, not its label, which is translated.
 export const xFollowing: AdapterSpec = {
   id: 'x.following',
-  version: 1,
+  version: 3,
   title: 'X following',
   site: 'x.com',
   kind: 'read',
@@ -15,11 +17,15 @@ export const xFollowing: AdapterSpec = {
     waitFor: 'article[data-testid="tweet"]',
     timeoutMs: 15000,
     clickFirst: ['[role="tablist"] [role="presentation"]:nth-child(2) [role="tab"]'],
-    scrolls: 2,
+    scrolls: 12,
+    // Signed out, /home goes to the front page, which has the sign-in form.
+    signedOut: { url: '^https://(x|twitter)\\.com/($|\\?|login|i/flow/login)' },
   },
   extract: {
     items: 'article[data-testid="tweet"]',
     limit: 40,
+    key: 'url',
+    clickEach: 'div:has(+ [data-testid="tweetText"]) > button',
     fields: {
       author: { sel: '[data-testid="User-Name"]' },
       text: { sel: '[data-testid="tweetText"]' },
@@ -38,4 +44,6 @@ export const xFollowing: AdapterSpec = {
       postedAt: { type: 'string', required: false, pattern: '^\\d{4}-\\d{2}-\\d{2}T' },
     },
   },
+  // The site's own embeddable post.
+  view: { match: '/status/(\\d+)', to: 'https://platform.twitter.com/embed/Tweet.html?id=$1&dnt=true', shape: 'card' },
 };

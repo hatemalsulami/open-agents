@@ -1,0 +1,79 @@
+:root {
+  --paper: #f6f5fa; --ink: #1a1826; --muted: #676479; --line: #e0deea;
+  --accent: #5b47d6; --accent-ink: #ffffff;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #100f17; --ink: #eceaf5; --muted: #9a96ad; --line: #2a2738; --accent: #a394ff; --accent-ink: #15102e; }
+}
+html, body { block-size: 100%; margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#frame { display: block; inline-size: 100%; block-size: 100%; border: 0; }
+#frame[hidden], .notice[hidden], .button[hidden] { display: none; }
+.notice { max-inline-size: 520px; margin-inline: auto; padding: 48px 20px; }
+.notice h1 { font-size: 1.25rem; margin: 0 0 8px; }
+.notice p { margin: 0 0 12px; color: var(--muted); }
+.notice ul { margin: 0 0 20px; padding-inline-start: 20px; }
+.button {
+  font: inherit; font-weight: 600; cursor: pointer; min-block-size: 44px; padding: 8px 18px;
+  background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px;
+}
+
+body { display: flex; }
+#frame { flex: 1; min-inline-size: 0; }
+.notice { flex: 1; }
+.pane[hidden] { display: none; }
+.pane {
+  display: flex; flex-direction: column; inline-size: min(520px, 46vw); block-size: 100%;
+  border-inline-start: 1px solid var(--line); background: var(--paper);
+}
+.pane-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-block-end: 1px solid var(--line); }
+.pane-site { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8125rem; }
+.pane-button { font: inherit; color: inherit; cursor: pointer; background: none; border: 1px solid var(--line); border-radius: 8px; min-block-size: 36px; min-inline-size: 36px; padding: 4px 10px; }
+.pane-button:hover { border-color: var(--accent); }
+#pane-frame { flex: 1; border: 0; inline-size: 100%; }
+@media (max-width: 760px) {
+  .pane { position: fixed; inset: 0; inline-size: 100%; border: 0; }
+}
+
+/* A single item on its own: the site's player or post card, centred over the app. */
+.pane-backdrop { position: fixed; inset: 0; background: rgba(8, 7, 14, 0.62); z-index: 1; }
+.pane-backdrop[hidden] { display: none; }
+.pane:not([data-shape="side"]) {
+  position: fixed; z-index: 2; inset: 0; margin: auto; border: 1px solid var(--line); border-radius: 14px;
+  overflow: hidden; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+}
+.pane[data-shape="wide"] { inline-size: min(1040px, 94vw); block-size: min(calc(min(1040px, 94vw) * 9 / 16 + 50px), 92vh); }
+.pane[data-shape="tall"] { block-size: min(860px, 94vh); inline-size: min(calc((min(860px, 94vh) - 50px) * 9 / 16), 96vw); }
+.pane[data-shape="card"] { inline-size: min(580px, 96vw); block-size: min(820px, 92vh); }
+
+/* A site's own player inside the app. The layer covers the app's frame
+   exactly, so a box that scrolls out of the app is cut off with it. */
+.players { position: fixed; z-index: 0; overflow: hidden; pointer-events: none; }
+.player { position: absolute; overflow: hidden; pointer-events: auto; background: #000; }
+.player iframe { display: block; inline-size: 100%; block-size: 100%; border: 0; }
+.player-close {
+  position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 32px; block-size: 32px; padding: 0;
+  font: inherit; line-height: 1; cursor: pointer; color: #fff; background: rgba(8, 7, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; opacity: 0; transition: opacity .15s;
+}
+.player:hover .player-close, .player-close:focus-visible { opacity: 1; }
+@media (hover: none) { .player-close { opacity: 1; } }
+
+/* What an app asks for beyond reading, at the Allow step. */
+.notice .extras { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
+.notice .extras:empty { display: none; }
+.notice .extras li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+
+/* "May it do this?", asked before an app acts on a site. */
+.act[hidden] { display: none; }
+.act { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: rgba(8, 7, 14, 0.62); }
+.act-box { inline-size: min(520px, 100%); max-block-size: 90vh; overflow: auto; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+.act-box h2 { font-size: 1.125rem; margin: 0 0 4px; }
+.act-site { margin: 0 0 12px; color: var(--muted); font-size: .8125rem; text-align: start; }
+.act-box dl { margin: 0 0 12px; display: grid; gap: 10px; }
+.act-box dt { color: var(--muted); font-size: .8125rem; }
+.act-box dd { margin: 2px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-note { margin: 0 0 16px; color: var(--muted); font-size: .8125rem; }
+.act-row { display: flex; justify-content: flex-end; gap: 8px; }
+.act-row .pane-button { min-block-size: 44px; padding-inline: 16px; }

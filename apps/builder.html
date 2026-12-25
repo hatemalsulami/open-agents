@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenAgent</title>
+  <link rel="icon" href="../icons/icon32.png" />
+  <link rel="stylesheet" href="../ui/fonts.css" />
+  <link rel="stylesheet" href="../panel/panel.css" />
+  <link rel="stylesheet" href="builder.css" />
+</head>
+<body class="builder">
+  <!-- The conversation with the agent: the panel's own Agent view, so nothing is built twice. -->
+  <section class="talk" aria-labelledby="talk-title">
+    <header class="talk-head">
+      <a class="back" id="back" href="home.html" data-i18n="builder.back"></a>
+      <h1 id="talk-title" data-i18n="builder.title"></h1>
+    </header>
+    <iframe id="panel" title="OpenAgent"></iframe>
+  </section>
+
+  <!-- The app, as it stands right now. -->
+  <section class="stage" aria-labelledby="app-name">
+    <header class="stage-head">
+      <div class="stage-words">
+        <h2 id="app-name"></h2>
+        <p id="stage-line" class="hint" role="status" aria-live="polite"></p>
+      </div>
+      <ol id="steps" class="steps" aria-label="Progress">
+        <li data-step="read"><span data-i18n="builder.step.read"></span></li>
+        <li data-step="write"><span data-i18n="builder.step.write"></span></li>
+        <li data-step="check"><span data-i18n="builder.step.check"></span></li>
+        <li data-step="ready"><span data-i18n="builder.step.ready"></span></li>
+      </ol>
+      <button id="open-tab" class="button quiet small" hidden data-i18n="builder.openTab"></button>
+    </header>
+    <div id="empty" class="empty">
+      <div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h3 data-i18n="builder.emptyTitle"></h3>
+      <p class="hint" data-i18n="builder.emptyText"></p>
+      <p id="boost-note" class="notice" hidden></p>
+    </div>
+    <iframe id="preview" title="" hidden></iframe>
+  </section>
+  <script type="module" src="builder.js"></script>
+</body>
+</html>

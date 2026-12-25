@@ -124,6 +124,39 @@
     sweep.classList.remove('on');
   }
 
+  // A pointer the person can follow: it travels to the thing the agent is
+  // about to click or type in, so they see where it is acting. Only in a tab
+  // they can see; a hidden tab gains nothing and its timers are slowed.
+  let pointerNode = null;
+  let pointerAt = null;
+  let pointerIdle = null;
+  function movePointerTo(el) {
+    if (document.visibilityState !== 'visible') return Promise.resolve();
+    const rect = el.getBoundingClientRect();
+    const to = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    if (!pointerNode || !pointerNode.isConnected) {
+      pointerNode = document.createElement('div');
+      pointerNode.id = 'oa-pointer';
+      pointerNode.setAttribute('aria-hidden', 'true');
+      pointerNode.style.cssText =
+        'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:28px;height:28px;margin:-3px 0 0 -3px;' +
+        'transition:transform 260ms cubic-bezier(.2,.8,.2,1),opacity 300ms;will-change:transform;opacity:0;' +
+        'filter:drop-shadow(0 2px 6px rgba(0,0,0,.35));';
+      pointerNode.innerHTML =
+        '<svg width="28" height="28" viewBox="0 0 28 28"><path d="M4 3l7.5 20 3-8.2 8.2-3z" fill="#5b45e0" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
+      document.documentElement.appendChild(pointerNode);
+      pointerAt = pointerAt || { x: window.innerWidth / 2, y: window.innerHeight * 0.8 };
+      pointerNode.style.transform = `translate(${pointerAt.x}px, ${pointerAt.y}px)`;
+      void pointerNode.offsetWidth; // start the journey from here, not from the corner
+    }
+    pointerNode.style.opacity = '1';
+    pointerNode.style.transform = `translate(${to.x}px, ${to.y}px)`;
+    pointerAt = to;
+    clearTimeout(pointerIdle);
+    pointerIdle = setTimeout(() => { if (pointerNode) pointerNode.style.opacity = '0'; }, 2500);
+    return new Promise((resolve) => setTimeout(resolve, 280));
+  }
+
   function flashElement(el) {
     const rect = el.getBoundingClientRect();
     const spot = document.createElement('div');
@@ -151,6 +184,205 @@
     return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
   }
 
+  // ---- finding what repeats on a page
+  // A class worth putting in a selector: a readable name, not a generated hash
+  // or a utility class with punctuation in it.
+  const steadyClass = (name) =>
+    /^[A-Za-z][A-Za-z0-9_-]{1,40}$/.test(name) && !/\d{3,}/.test(name) && !/^(css|sc|jsx|svelte|emotion|styled)-/i.test(name) &&
+    !/^(is|has|js|active|selected|hover|focus|open|hidden|visible|first|last|odd|even)(-|$)/i.test(name) &&
+    !/^(flex|grid|block|inline|relative|absolute|w|h|p|m|px|py|pt|pb|mx|my|mt|mb|gap|text|font|bg|border|rounded|items|justify|col|row|sm|md|lg|xl)(-|$)/i.test(name);
+  const steadyClasses = (el) => [...el.classList].filter(steadyClass).slice(0, 2);
+  const cssName = (el) => el.tagName.toLowerCase() + steadyClasses(el).map((name) => `.${CSS.escape(name)}`).join('');
+  const ownText = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+
+  /** A selector for the group, checked against the page: the same elements, or close to it. */
+  function groupSelector(members) {
+    const wanted = new Set(members);
+    const fits = (selector) => {
+      let found;
+      try { found = [...document.querySelectorAll(selector)]; } catch { return false; }
+      const hits = found.filter((el) => wanted.has(el)).length;
+      return hits >= members.length * 0.9 && found.length <= members.length * 1.25;
+    };
+    const own = cssName(members[0]);
+    if (fits(own)) return own;
+    // The same tag is used elsewhere: say where these ones live.
+    for (let up = members[0].parentElement, depth = 0; up && up !== document.body && depth < 4; up = up.parentElement, depth += 1) {
+      const anchor = up.id && /^[A-Za-z][\w-]{1,40}$/.test(up.id) && !/\d{3,}/.test(up.id) ? `#${CSS.escape(up.id)}` : steadyClasses(up).length ? cssName(up) : '';
+      if (!anchor) continue;
+      for (const joiner of [' > ', ' ']) if (fits(anchor + joiner + own)) return anchor + joiner + own;
+    }
+    return null;
+  }
+
+  /** A selector that finds this part first inside its item, or null when none of the simple ones does. */
+  function partSelector(item, part) {
+    const name = cssName(part);
+    const first = (selector) => {
+      try { return item.querySelector(selector) === part; } catch { return false; }
+    };
+    if (first(name)) return name;
+    const parent = part.parentElement;
+    const tag = part.tagName.toLowerCase();
+    const nth = parent ? [...parent.children].filter((child) => child.tagName === part.tagName).indexOf(part) + 1 : 0;
+    const options = [];
+    if (parent && parent !== item) options.push(`${cssName(parent)} > ${name}`);
+    if (nth > 0) options.push(`${name}:nth-of-type(${nth})`);
+    if (parent && parent !== item && nth > 0) options.push(`${cssName(parent)} > ${tag}:nth-of-type(${nth})`);
+    const simple = options.find(first);
+    if (simple) return simple;
+    // Last resort: the way down from the item, step by step. It always finds
+    // this part, and holds as long as the items keep the same shape.
+    const steps = [];
+    for (let el = part; el && el !== item; el = el.parentElement) {
+      const up = el.parentElement;
+      if (!up) return null;
+      steps.unshift(`${el.tagName.toLowerCase()}:nth-of-type(${[...up.children].filter((child) => child.tagName === el.tagName).indexOf(el) + 1})`);
+      if (steps.length > 6) return null;
+    }
+    const path = `:scope > ${steps.join(' > ')}`;
+    return first(path) ? path : null;
+  }
+
+  /** The parts found in most of the items, each with a selector relative to the item and a name. */
+  function groupFields(members) {
+    const sample = members.slice(0, 12);
+    const seen = new Map(); // relative selector -> { hits, values, kind }
+    const note = (selector, attr, value, hint) => {
+      if (!value) return;
+      const key = `${selector}|${attr || ''}`;
+      const entry = seen.get(key) || { selector, attr, values: [], items: new Set(), hint };
+      seen.set(key, entry);
+      return entry;
+    };
+    sample.forEach((item, index) => {
+      const parts = item.matches('a[href]') ? [item, ...item.querySelectorAll('*')] : [...item.querySelectorAll('*')];
+      const taken = new Set();
+      for (const part of parts) {
+        if (part !== item && !isVisible(part) && part.tagName !== 'TIME') continue;
+        const selector = part === item ? '' : partSelector(item, part);
+        if (selector === null) continue; // a field reads the first match only, and this one cannot be told apart
+        const tag = part.tagName.toLowerCase();
+        const cls = part.className && typeof part.className === 'string' ? part.className : '';
+        const add = (attr, value, hint) => {
+          const key = `${selector}|${attr || ''}`;
+          if (taken.has(key)) return;
+          taken.add(key);
+          const entry = note(selector, attr, value, hint);
+          if (entry) {
+            entry.items.add(index);
+            entry.values.push(String(value));
+            // Which link this text sits in, so a headline is paired with its own address.
+            const link = part.closest('a[href]');
+            if (!attr && link && (link === item || item.contains(link))) entry.link = link === item ? '' : partSelector(item, link);
+          }
+        };
+        if (tag === 'a' && part.href && /^https?:/.test(part.href)) add('href', part.href, 'url');
+        if (tag === 'img' && (part.currentSrc || part.src) && /^https?:/.test(part.currentSrc || part.src)) add('src', part.currentSrc || part.src, 'image');
+        if (tag === 'time') add(part.dateTime ? 'datetime' : '', part.dateTime || ownText(part), 'time');
+        const leaf = ![...part.children].some((child) => ownText(child).length > 0) || /^(a|h[1-6]|p|time|strong|b|span|em|small|label|td|th)$/.test(tag);
+        const words = ownText(part);
+        if (part !== item && leaf && words && words.length <= 600 && tag !== 'time' && tag !== 'img') {
+          add('', words, /^h[1-6]$/.test(tag) || /title|headline|subject/i.test(cls) ? 'title'
+            : /author|byline|user|channel|sender|who|name/i.test(cls) ? 'author'
+            : /label|caption|kicker|category|tag/i.test(cls) ? 'label'
+            : /price|amount|value|count|total|number|figure/i.test(cls) ? 'value'
+            : /date|time|ago|when/i.test(cls) ? 'time' : 'text');
+        }
+      }
+    });
+    const enough = Math.max(2, Math.ceil(sample.length * 0.7));
+    const kept = [...seen.values()].filter((entry) => entry.items.size >= enough);
+    const varied = (entry) => new Set(entry.values).size > 1 || sample.length < 3;
+    const average = (entry) => entry.values.reduce((sum, value) => sum + value.length, 0) / entry.values.length;
+    const fields = {};
+    const use = (name, entry) => {
+      if (!entry || fields[name]) return false;
+      fields[name] = { ...(entry.selector ? { sel: entry.selector } : {}), ...(entry.attr ? { attr: entry.attr } : {}) };
+      entry.used = true;
+      return true;
+    };
+    const texts = kept.filter((entry) => !entry.attr && varied(entry));
+    const links = kept.filter((entry) => entry.attr === 'href' && varied(entry));
+    // The headline: a marked title, else the link with the most to say, else the longest varied text.
+    const linked = texts.filter((entry) => entry.link !== undefined && entry.link !== null && entry.hint !== 'label' && entry.hint !== 'author');
+    const headline = texts.filter((entry) => entry.hint === 'title').sort((a, b) => b.items.size - a.items.size)[0]
+      || linked.sort((a, b) => average(b) - average(a))[0];
+    use('title', headline);
+    use('url', links.find((link) => headline && headline.link !== undefined && link.selector === headline.link) || links.sort((a, b) => b.items.size - a.items.size)[0]);
+    use('image', kept.find((entry) => entry.attr === 'src'));
+    use('time', kept.find((entry) => entry.hint === 'time' && entry.attr === 'datetime') || kept.find((entry) => entry.hint === 'time' && varied(entry)));
+    for (const hint of ['author', 'value', 'label']) use(hint, texts.filter((entry) => entry.hint === hint && !entry.used).sort((a, b) => b.items.size - a.items.size)[0]);
+    // What is left that says something: body text, longest first, skipping parts that repeat a field already taken.
+    const takenValues = () => new Set(Object.values(fields).map((field) => JSON.stringify(field)));
+    let extra = 0;
+    for (const entry of texts.filter((entry) => !entry.used).sort((a, b) => average(b) - average(a))) {
+      if (extra >= 3 || Object.keys(fields).length >= 8) break;
+      const same = [...seen.values()].some((other) => other.used && !other.attr && other.values.join('|') === entry.values.join('|'));
+      if (same || takenValues().has(JSON.stringify({ sel: entry.selector }))) continue;
+      use(!fields.title ? 'title' : extra === 0 ? 'text' : `text${extra + 1}`, entry);
+      extra += 1;
+    }
+    return fields;
+  }
+
+  const readField = (item, field) => {
+    const part = field.sel ? item.querySelector(field.sel) : item;
+    if (!part) return null;
+    const attr = field.attr;
+    const value = !attr ? ownText(part) : attr === 'href' ? part.href : attr === 'src' ? part.currentSrc || part.src : part.getAttribute(attr);
+    return value ? String(value).slice(0, 160) : null;
+  };
+
+  function suggestSources() {
+    const groups = new Map();
+    for (const el of document.body.querySelectorAll('article, li, tr, section, div, a, [role="listitem"], [role="row"], [role="article"]')) {
+      if (el.closest('nav, header, footer, [role="navigation"], [role="banner"], [aria-hidden="true"], #__openagent')) continue;
+      const words = ownText(el);
+      if (words.length < 3 || words.length > 3000 || !isVisible(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      if ((tag === 'div' || tag === 'section' || tag === 'a') && !steadyClasses(el).length) continue;
+      // Grouped by what it is and where it sits, so two lists of the same tag stay apart.
+      const key = `${cssName(el)}@${el.parentElement ? cssName(el.parentElement) : ''}`;
+      (groups.get(key) || groups.set(key, []).get(key)).push(el);
+    }
+    const candidates = [];
+    for (const members of groups.values()) {
+      if (members.length < 3) continue;
+      const outer = members.filter((el) => !members.some((other) => other !== el && other.contains(el)));
+      if (outer.length < 3) continue;
+      const selector = groupSelector(outer);
+      if (!selector) continue;
+      let all;
+      try { all = [...document.querySelectorAll(selector)].filter(isVisible); } catch { continue; }
+      const fields = groupFields(all);
+      if (!Object.keys(fields).length) continue;
+      const averageWords = all.reduce((sum, el) => sum + Math.min(ownText(el).length, 300), 0) / all.length;
+      const linked = all.filter((el) => el.matches('a[href]') || el.querySelector('a[href]')).length / all.length;
+      const score = Math.min(all.length, 40) * (20 + averageWords) * (0.6 + linked) * (1 + Math.min(Object.keys(fields).length, 5) / 5);
+      candidates.push({ selector, members: all, fields, score });
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    // A list and the card inside each of its rows are one finding: keep the outer one.
+    const chosen = [];
+    for (const candidate of candidates) {
+      const inside = chosen.some((other) => candidate.members.every((el) => other.members.some((outer) => outer.contains(el))) || other.members.every((el) => candidate.members.some((outer) => outer.contains(el))));
+      if (!inside) chosen.push(candidate);
+      if (chosen.length >= 4) break;
+    }
+    return {
+      url: location.href,
+      title: document.title,
+      site: location.hostname.replace(/^www\./, ''),
+      candidates: chosen.map((candidate) => ({
+        items: candidate.selector,
+        count: candidate.members.length,
+        fields: candidate.fields,
+        sample: candidate.members.slice(0, 3).map((item) => Object.fromEntries(Object.entries(candidate.fields).map(([name, field]) => [name, readField(item, field)]))),
+      })),
+    };
+  }
+
   function truncate(text, max = 90) {
     text = (text || '').replace(/\s+/g, ' ').trim();
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
@@ -166,6 +398,8 @@
     const parts = [];
     const label =
       el.getAttribute('aria-label') ||
+      // A field is known by its <label>; without it a form reads as a row of nameless boxes.
+      truncate(el.labels?.[0]?.innerText) ||
       truncate(el.innerText) ||
       el.getAttribute('placeholder') ||
       el.getAttribute('alt') ||
@@ -385,6 +619,38 @@
     };
   }
 
+  function targetOf(el) {
+    const tag = el.tagName.toLowerCase();
+    const clean = (value, max = 80) => {
+      const text = String(value || '').replace(/\s+/g, ' ').trim();
+      return text ? text.slice(0, max) : undefined;
+    };
+    // An id a framework made up changes on every load, so it identifies nothing.
+    const id = el.id && !/\d{3,}|[:.]|^(ember|react|radix|mui|headlessui|__)/i.test(el.id) ? el.id : undefined;
+    let href;
+    if (tag === 'a') {
+      try {
+        const url = new URL(el.getAttribute('href') || '', location.href);
+        href = clean(url.pathname + url.search, 200);
+      } catch { /* no usable address */ }
+    }
+    const field = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const target = {
+      tag,
+      type: tag === 'input' ? (el.type || 'text') : undefined,
+      role: clean(el.getAttribute('role'), 30),
+      id,
+      name: clean(el.getAttribute('name')),
+      testid: clean(el.getAttribute('data-testid') || el.getAttribute('data-test') || el.getAttribute('data-qa')),
+      label: clean(el.getAttribute('aria-label') || el.labels?.[0]?.innerText),
+      placeholder: clean(el.getAttribute('placeholder')),
+      text: field ? undefined : clean(el.innerText, 60),
+      href,
+    };
+    for (const key of Object.keys(target)) if (target[key] === undefined) delete target[key];
+    return target;
+  }
+
   function resolveRef(ref) {
     const el = state.refs.get(ref);
     if (!el || !el.isConnected) {
@@ -446,7 +712,8 @@
         try { form.requestSubmit(); } catch { /* some forms have no submitter */ }
       }
     }
-    return `Typed into ${input.ref}${input.press_enter ? ' and pressed Enter' : ''}.`;
+    const field = truncate(el.labels?.[0]?.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || '', 60);
+    return `Typed into ${input.ref}${field ? ` "${field}"` : ''}${input.press_enter ? ' and pressed Enter' : ''}.`;
   }
 
   const KEY_CODES = {
@@ -475,6 +742,67 @@
     find: findElements,
     extract_links: extractLinks,
     read_section: readSection,
+    // What an element really is: its classes, attributes, computed look and
+    // HTML. Needed before restyling or rebuilding a part of a site.
+    inspect_element: (input) => {
+      let el = null;
+      if (input.ref) el = resolveRef(String(input.ref));
+      else {
+        const selector = String(input.selector || '').trim();
+        if (!selector) throw new Error('inspect_element needs a "selector" or a "ref".');
+        let all;
+        try { all = document.querySelectorAll(selector); } catch (e) { throw new Error(`Invalid CSS selector: "${selector}"`); }
+        if (!all.length) return `No element matches "${selector}".`;
+        el = all[Math.min(Math.max(Number(input.index) || 0, 0), all.length - 1)];
+        if (all.length > 1) var matched = all.length;
+      }
+      if (!el) throw new Error('That element is no longer on the page. Read the page again.');
+      const name = (node) => {
+        const cls = typeof node.className === 'string' && node.className.trim() ? '.' + node.className.trim().split(/\s+/).slice(0, 6).join('.') : '';
+        return node.tagName.toLowerCase() + (node.id ? '#' + node.id : '') + cls;
+      };
+      const attrs = (node) => [...node.attributes].filter((a) => a.name !== 'class' && a.name !== 'style' && a.name !== 'd').map((a) => `${a.name}="${truncate(a.value, 80)}"`).join(' ');
+      const style = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      const KEYS = ['display', 'position', 'flex-direction', 'justify-content', 'align-items', 'gap', 'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'line-height', 'padding', 'margin', 'border', 'border-radius', 'box-shadow', 'z-index', 'overflow', 'direction', 'top', 'right', 'bottom', 'left', 'inline-size', 'block-size'];
+      const looks = KEYS.map((key) => [key, style.getPropertyValue(key)]).filter(([key, value]) => value && value !== 'none' && value !== 'normal' && value !== 'auto' && value !== '0px' && !(key === 'position' && value === 'static'));
+      const path = [];
+      for (let node = el; node && node.nodeType === 1 && path.length < 6; node = node.parentElement) path.unshift(name(node));
+      const depth = Math.min(Math.max(Number(input.depth) || 2, 0), 4);
+      const lines = [];
+      const walk = (node, level) => {
+        const kids = [...node.children];
+        for (const kid of kids.slice(0, 14)) {
+          const own = [...kid.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ');
+          const cs = getComputedStyle(kid);
+          const shown = cs.display === 'none' ? ' (hidden)' : '';
+          const extra = kid.tagName === 'A' ? ` href="${truncate(kid.getAttribute('href') || '', 70)}"` : kid.tagName === 'IMG' ? ` src="${truncate(kid.getAttribute('src') || '', 70)}"` : '';
+          lines.push(`${'  '.repeat(level)}- ${name(kid)}${extra}${own ? ` "${truncate(own, 40)}"` : ''}${shown} [color ${cs.color}, bg ${cs.backgroundColor}]`);
+          if (level < depth) walk(kid, level + 1);
+        }
+        if (kids.length > 14) lines.push(`${'  '.repeat(level)}- … ${kids.length - 14} more`);
+      };
+      walk(el, 1);
+      const rootStyle = getComputedStyle(document.documentElement);
+      const tokens = [];
+      for (const sheet of document.styleSheets) {
+        let rules; try { rules = sheet.cssRules; } catch (e) { continue; }
+        for (const rule of rules) {
+          if (rule.selectorText !== ':root' && rule.selectorText !== 'html') continue;
+          for (const prop of rule.style) if (prop.startsWith('--') && tokens.length < 24 && /color|primary|brand|bg|text|accent/i.test(prop)) tokens.push(`${prop}: ${rootStyle.getPropertyValue(prop).trim()}`);
+        }
+      }
+      return [
+        `${name(el)}${matched ? `  (first of ${matched} matches; pass "index" for another)` : ''}`,
+        `path: ${path.join(' > ')}`,
+        attrs(el) ? `attributes: ${attrs(el)}` : '',
+        `box: ${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)} (page is ${document.documentElement.dir || getComputedStyle(document.body).direction}, window ${innerWidth}x${innerHeight})`,
+        `computed: ${looks.map(([key, value]) => `${key}: ${truncate(value, 60)}`).join('; ')}`,
+        lines.length ? `inside:\n${lines.join('\n')}` : '',
+        tokens.length ? `site colour tokens: ${tokens.join('; ')}` : '',
+        `html: ${truncate(el.outerHTML.replace(/\s+/g, ' ').replace(/ d="[^"]{60,}"/g, ' d="…"'), Math.min(Math.max(Number(input.html) || 1200, 200), 4000))}`,
+      ].filter(Boolean).join('\n');
+    },
     query_dom: (input) => {
       const selector = String(input.selector || '').trim();
       if (!selector) throw new Error('query_dom needs a "selector".');
@@ -509,18 +837,67 @@
       if (!results.length) return `Elements matching "${selector}" were found, but they are all invisible or empty.`;
       return `Results for "${selector}":\n${results.join('\n')}`;
     },
-    element_rect: elementRect,
+    element_rect: async (input) => {
+      const rect = elementRect(input); // scrolls it into view
+      await movePointerTo(resolveRef(input.ref));
+      return rect;
+    },
 
-    click: (input) => {
+    // What an element is, in terms that survive a reload: a saved job finds it again by these.
+    describe_target: (input) => {
+      const el = resolveRef(input.ref);
+      const target = targetOf(el);
+      // Several elements can read the same (a "Reply" button under every post): note which one this is.
+      const same = JSON.stringify(target);
+      const alike = [...document.querySelectorAll(INTERACTIVE_SELECTOR)].filter((other) => other.tagName === el.tagName && isVisible(other) && JSON.stringify(targetOf(other)) === same);
+      if (alike.length > 1) target.nth = alike.indexOf(el);
+      return target;
+    },
+    // The repeated things on this page (stories, posts, rows, tiles), each with
+    // the selectors that read them, so a source can be saved without probing.
+    suggest_source: () => {
+      showActivity('Looking for the repeated items on this page', { scanning: true });
+      return suggestSources();
+    },
+    // Every visible element of one kind, each with a ref, for a saved job to pick its element from.
+    target_candidates: (input) => {
+      const out = [];
+      // A written job may name its element by a selector, or leave the kind of element open.
+      let all;
+      try { all = document.querySelectorAll(input.selector || INTERACTIVE_SELECTOR); } catch { throw new Error(`"${input.selector}" is not a valid CSS selector.`); }
+      for (const el of all) {
+        if ((input.tag && el.tagName.toLowerCase() !== input.tag) || !isVisible(el)) continue;
+        const target = targetOf(el);
+        if (!input.loose && (target.type || '') !== (input.type || '')) continue;
+        let ref = null;
+        for (const [key, value] of state.refs) if (value === el) ref = key;
+        if (!ref) {
+          ref = `ref${++state.refCounter}`;
+          state.refs.set(ref, el);
+        }
+        out.push({ ref, target });
+        if (out.length >= 400) break;
+      }
+      return out;
+    },
+
+    click: async (input) => {
       const el = resolveRef(input.ref);
       const { kind, detail } = describeElement(el);
       showActivity(`Clicking ${truncate(detail || kind, 40)}`);
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      await movePointerTo(el);
       flashElement(el);
       dispatchClickSequence(el);
       return `Clicked [${input.ref}] ${kind} ${detail}`.trimEnd();
     },
 
-    type_text: typeText,
+    type_text: async (input) => {
+      const el = resolveRef(input.ref);
+      el.scrollIntoView({ block: 'center' });
+      await movePointerTo(el);
+      return typeText(input);
+    },
 
     select_option: (input) => {
       const el = resolveRef(input.ref);

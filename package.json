@@ -1,12 +1,31 @@
 {
   "name": "open-agents",
   "version": "1.0.0",
+  "description": "Build your own apps inside Chrome, on top of the sites you are signed in to.",
   "private": true,
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hatemalsulami/open-agents.git"
+  },
+  "keywords": [
+    "chrome-extension",
+    "ai-agent",
+    "browser-automation",
+    "mcp",
+    "claude-code",
+    "rtl",
+    "arabic"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "connector": "node connector/server.mjs --serve",
+    "connector:install": "npm run build && node connector/server.mjs --install",
+    "connector:uninstall": "node connector/server.mjs --uninstall",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },

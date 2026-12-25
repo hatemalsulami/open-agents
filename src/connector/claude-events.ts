@@ -7,6 +7,7 @@ export type PanelEvent =
   | { kind: 'tool'; id: string; name: string; input: unknown; state: 'running' | 'ok' | 'error'; summary?: string; detail?: string }
   | { kind: 'error'; text: string; needsSetup?: boolean }
   /** Not drawn: the id that lets the next message continue this conversation. */
+  | { kind: 'usage'; usage: { input: number; output: number; cached: number; costUsd: number; turns: number } }
   | { kind: 'conversation'; id: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -69,6 +70,19 @@ export function createClaudeMapper() {
     }
 
     if (line.type === 'result') {
+      // What the message cost, as Claude Code itself reports it.
+      const used = isRecord(line.usage) ? line.usage : {};
+      const amount = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+      events.push({
+        kind: 'usage',
+        usage: {
+          input: amount(used.input_tokens) + amount(used.cache_creation_input_tokens),
+          output: amount(used.output_tokens),
+          cached: amount(used.cache_read_input_tokens),
+          costUsd: amount(line.total_cost_usd),
+          turns: amount(line.num_turns),
+        },
+      });
       if (typeof line.session_id === 'string') events.push({ kind: 'conversation', id: line.session_id });
       if (line.is_error === true) {
         const text = typeof line.result === 'string' && line.result ? line.result : 'Claude Code stopped with an error.';

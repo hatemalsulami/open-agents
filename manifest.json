@@ -7,9 +7,11 @@
   "permissions": [
     "sidePanel",
     "storage",
+    "unlimitedStorage",
     "tabs",
     "tabGroups",
     "scripting",
+    "userScripts",
     "activeTab",
     "alarms",
     "notifications",
@@ -23,7 +25,11 @@
     "<all_urls>"
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'"
+  },
+  "sandbox": {
+    "pages": ["apps/sandbox.html"]
   },
   "background": {
     "service_worker": "background/service-worker.js",
@@ -32,8 +38,13 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content/customizer.js"],
+      "js": ["content/customizer.js", "content/boosts.js"],
       "run_at": "document_start"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/picker.js", "content/widget.js"],
+      "run_at": "document_idle"
     }
   ],
   "side_panel": {
@@ -49,6 +60,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "chrome_url_overrides": { "newtab": "apps/newtab.html" },
   "commands": {
     "_execute_action": {
       "suggested_key": {
@@ -56,6 +68,10 @@
         "mac": "Command+Shift+Space"
       },
       "description": "Open the OpenAgent side panel"
+    },
+    "open-home": {
+      "suggested_key": { "default": "Alt+Shift+H" },
+      "description": "Open your apps (OpenAgent home)"
     }
   }
 }

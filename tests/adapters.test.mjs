@@ -165,7 +165,7 @@ test('runAdapter reports each failure stage and records it', async () => {
 test('registry lists built-ins, lets a user adapter override one, and restores it on removal', async () => {
   const store = memoryStore();
   const before = await listAdapters(store);
-  assert.deepEqual(before.map((a) => a.id), ['x.following', 'youtube.subscriptions']);
+  assert.deepEqual(before.map((a) => a.id), ['instagram.feed', 'tiktok.following', 'x.following', 'youtube.subscriptions']);
   assert.ok(before.every((a) => a.origin === 'builtin'));
 
   const builtin = await getAdapter(store, 'youtube.subscriptions');
@@ -214,7 +214,7 @@ test('formatters produce compact text for the agent', async () => {
   assert.match(formatRun(failed), /save_adapter/);
 
   const list = formatList(await listAdapters(store), await readHealth(store));
-  assert.match(list, /youtube\.subscriptions v2 \[builtin\].*never run/);
+  assert.match(list, /youtube\.subscriptions v4 \[builtin\].*never run/);
 });
 
 test('runAdapter retries once, visibly, when the page did not render, then succeeds', async () => {
@@ -256,4 +256,119 @@ test('last results survive a failed run and record why it failed', async () => {
 
   await saveLastRun(store, ok);
   assert.equal((await readLastRuns(store))['example.posts'].failure, undefined);
+});
+
+// ---- signed out, filled-in fields, lists that only keep what is on screen
+
+test('a signed-out page fails at once, is not retried, and is not called broken', async () => {
+  const spec = { ...validSpec(), source: { ...validSpec().source, signedOut: { sel: '.sign-in' } } };
+  let opens = 0;
+  const driver = {
+    extract: async () => {
+      opens += 1;
+      return { url: 'https://www.example.com/login', ready: false, signedOut: true, itemCount: 0, items: [] };
+    },
+  };
+  const result = await runAdapter(spec, driver);
+  assert.equal(opens, 1);
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, 'signed-out');
+  assert.match(result.violations[0], /^Signed out of example\.com\./);
+  const text = formatRun(result);
+  assert.match(text, /do not repair/);
+  assert.doesNotMatch(text, /FAILED/);
+});
+
+test('a page that is neither ready nor signed out is still opened a second time, visibly', async () => {
+  const seen = [];
+  const driver = {
+    extract: async (_source, _extract, options) => {
+      seen.push(options?.visible === true);
+      return { url: 'https://www.example.com/feed', ready: false, itemCount: 0, items: [] };
+    },
+  };
+  const result = await runAdapter(validSpec(), driver);
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(result.stage, 'extract');
+});
+
+test('a missing field is built from another one, and a present one is left alone', async () => {
+  const { applyFallbacks, BUILTIN_ADAPTERS } = await import('../dist/adapters/index.js');
+  const youtube = BUILTIN_ADAPTERS.find((spec) => spec.id === 'youtube.subscriptions');
+  const filled = applyFallbacks(
+    [
+      { title: 'A', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3s', thumbnail: null },
+      { title: 'B', url: 'https://www.youtube.com/shorts/abcdefghijk', thumbnail: null },
+      { title: 'C', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', thumbnail: 'https://i.ytimg.com/real.jpg' },
+      { title: 'D', url: null, thumbnail: null },
+    ],
+    youtube.extract.fields,
+  );
+  assert.deepEqual(filled.map((item) => item.thumbnail), [
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',
+    'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg',
+    'https://i.ytimg.com/real.jpg',
+    null,
+  ]);
+});
+
+test('built-in adapters pass their own validation', async () => {
+  const { BUILTIN_ADAPTERS } = await import('../dist/adapters/index.js');
+  for (const spec of BUILTIN_ADAPTERS) {
+    const checked = validateSpec(structuredClone(spec));
+    assert.deepEqual(checked.ok ? [] : checked.errors, [], spec.id);
+    assert.deepEqual(checked.spec, spec, `${spec.id} survives validation unchanged`);
+  }
+});
+
+test('validateSpec refuses malformed signedOut, key, clickEach and fallback', () => {
+  const spec = validSpec();
+  spec.source.signedOut = { url: '(' };
+  spec.extract.key = 'nope';
+  spec.extract.clickEach = 5;
+  spec.extract.fields.note.fallback = { from: 'note', match: 'x', to: 'y' };
+  const result = validateSpec(spec);
+  assert.equal(result.ok, false);
+  assert.equal(result.errors.length, 4);
+});
+
+test('sources that finish at the same moment do not undo each other', async () => {
+  // A store slow enough that both saves read before either writes.
+  const data = new Map();
+  const slow = {
+    get: async (key) => (await new Promise((r) => setTimeout(r, 5)), structuredClone(data.get(key))),
+    set: async (key, value) => (await new Promise((r) => setTimeout(r, 5)), void data.set(key, structuredClone(value))),
+  };
+  const ok = (adapterId) => ({ ok: true, adapterId, version: 1, fetchedAt: '2026-12-20T00:00:00.000Z', items: [{ title: adapterId }] });
+  await Promise.all([saveLastRun(slow, ok('one.feed')), saveLastRun(slow, ok('two.feed'))]);
+  assert.deepEqual(Object.keys(await readLastRuns(slow)).sort(), ['one.feed', 'two.feed']);
+});
+
+test('each built-in source knows how to show one item alone', async () => {
+  const { BUILTIN_ADAPTERS, resolveView } = await import('../dist/adapters/index.js');
+  const rules = BUILTIN_ADAPTERS.map((spec) => spec.view);
+  const cases = [
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3s', 'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1', 'wide'],
+    ['https://www.youtube.com/shorts/abcdefghijk', 'https://www.youtube.com/embed/abcdefghijk?autoplay=1', 'wide'],
+    ['https://x.com/someone/status/1234567890', 'https://platform.twitter.com/embed/Tweet.html?id=1234567890&dnt=true', 'card'],
+    ['https://www.instagram.com/p/Cabc_12-x/', 'https://www.instagram.com/p/Cabc_12-x/embed/', 'card'],
+    ['https://www.instagram.com/someone/reel/Cxyz/', 'https://www.instagram.com/reel/Cxyz/embed/', 'card'],
+    ['https://www.tiktok.com/@someone/video/7412345678901234567', 'https://www.tiktok.com/player/v1/7412345678901234567?autoplay=1', 'tall'],
+  ];
+  for (const [address, url, shape] of cases) {
+    const found = resolveView(address, rules);
+    assert.equal(found?.url, url, address);
+    assert.equal(found?.shape, shape, address);
+  }
+  assert.equal(resolveView('https://example.com/article/1', rules), undefined);
+});
+
+test('a source may say how to show one item, and a wrong rule is refused', async () => {
+  const { BUILTIN_ADAPTERS } = await import('../dist/adapters/index.js');
+  const spec = structuredClone(BUILTIN_ADAPTERS[0]);
+  assert.equal(validateSpec(spec).spec.view.shape, 'wide');
+  spec.view = { match: '(', to: 'http://not-https.test/$1', shape: 'round' };
+  const refused = validateSpec(spec);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.errors.length, 3);
 });

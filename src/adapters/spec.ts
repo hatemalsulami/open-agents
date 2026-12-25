@@ -2,7 +2,7 @@
 // file) before it is stored or run. Everything an adapter may do is decided
 // here: read-only, https, and confined to its own site.
 
-import type { AdapterSpec, Contract, ExtractSpec, FieldRule, FieldSpec, Selector, SourceSpec } from './types.js';
+import type { AdapterSpec, Contract, DataSpec, ExtractSpec, FieldFallback, FieldRule, FieldSpec, Selector, SignedOutSpec, SourceSpec, ViewRule } from './types.js';
 
 export type SpecValidation = { ok: true; spec: AdapterSpec } | { ok: false; errors: string[] };
 
@@ -13,7 +13,7 @@ const MAX_FIELDS = 20;
 
 export const LIMITS = {
   timeoutMs: { default: 10_000, max: 30_000 },
-  scrolls: { default: 0, max: 10 },
+  scrolls: { default: 0, max: 20 },
   items: { default: 50, max: 200 },
 } as const;
 
@@ -39,6 +39,71 @@ function readInt(value: unknown, path: string, max: number, errors: string[]): n
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max) return value;
   errors.push(`${path} must be a whole number between 0 and ${max}.`);
   return undefined;
+}
+
+function readPattern(value: unknown, path: string, errors: string[]): string | undefined {
+  if (!isStr(value) || value.length > 300) {
+    errors.push(`${path} must be a regular expression of at most 300 characters.`);
+    return undefined;
+  }
+  try {
+    new RegExp(value);
+    return value;
+  } catch {
+    errors.push(`${path} is not a valid regular expression.`);
+    return undefined;
+  }
+}
+
+function readView(value: unknown, errors: string[]): ViewRule | undefined {
+  if (!isObj(value)) {
+    errors.push('view must be {"match": "regular expression", "to": "https://… with $1"}.');
+    return undefined;
+  }
+  const match = readPattern(value.match, 'view.match', errors);
+  const to = isStr(value.to) && /^https:\/\/[^\s]+$/.test(value.to) && value.to.length <= 300 ? value.to : '';
+  if (!to) errors.push('view.to must be an https address of at most 300 characters.');
+  const shape = value.shape === undefined ? undefined : value.shape;
+  if (shape !== undefined && shape !== 'wide' && shape !== 'tall' && shape !== 'card') {
+    errors.push('view.shape must be "wide", "tall" or "card".');
+  }
+  const referer = value.referer === undefined ? undefined : value.referer;
+  if (referer !== undefined && !(isStr(referer) && /^https:\/\/[^\s]+$/.test(referer) && referer.length <= 200)) {
+    errors.push('view.referer must be an https address.');
+  }
+  if (!match || !to) return undefined;
+  return {
+    match,
+    to,
+    ...(shape === 'wide' || shape === 'tall' || shape === 'card' ? { shape } : {}),
+    ...(isStr(referer) ? { referer } : {}),
+  };
+}
+
+function readSignedOut(value: unknown, errors: string[]): SignedOutSpec | undefined {
+  if (!isObj(value) || (value.url === undefined && value.sel === undefined)) {
+    errors.push('source.signedOut must give "url" (a regular expression), "sel" (a CSS selector), or both.');
+    return undefined;
+  }
+  const signs: SignedOutSpec = {};
+  if (value.url !== undefined) {
+    const url = readPattern(value.url, 'source.signedOut.url', errors);
+    if (url) signs.url = url;
+  }
+  if (value.sel !== undefined) {
+    const sel = readSelector(value.sel, 'source.signedOut.sel', errors);
+    if (sel) signs.sel = sel;
+  }
+  return signs;
+}
+
+function readFallback(value: unknown, path: string, errors: string[]): FieldFallback | undefined {
+  if (!isObj(value) || !isStr(value.from) || !isStr(value.to) || value.to.length > 300) {
+    errors.push(`${path} must be {"from": field name, "match": regular expression, "to": text of at most 300 characters}.`);
+    return undefined;
+  }
+  const match = readPattern(value.match, `${path}.match`, errors);
+  return match ? { from: value.from, match, to: value.to } : undefined;
 }
 
 function readSource(value: unknown, site: string, errors: string[]): SourceSpec | undefined {
@@ -72,6 +137,11 @@ function readSource(value: unknown, site: string, errors: string[]): SourceSpec 
   if (timeoutMs !== undefined) source.timeoutMs = timeoutMs;
   const scrolls = readInt(value.scrolls, 'source.scrolls', LIMITS.scrolls.max, errors);
   if (scrolls !== undefined) source.scrolls = scrolls;
+
+  if (value.signedOut !== undefined) {
+    const signedOut = readSignedOut(value.signedOut, errors);
+    if (signedOut) source.signedOut = signedOut;
+  }
 
   if (value.clickFirst !== undefined) {
     if (!Array.isArray(value.clickFirst) || value.clickFirst.length > 4) {
@@ -119,11 +189,28 @@ function readExtract(value: unknown, errors: string[]): ExtractSpec | undefined 
         if (isStr(raw.attr) && /^[a-zA-Z][a-zA-Z0-9_:-]*$/.test(raw.attr)) field.attr = raw.attr;
         else errors.push(`extract.fields.${name}.attr must be "text", "href", "src" or an attribute name.`);
       }
+      if (raw.fallback !== undefined) {
+        const fallback = readFallback(raw.fallback, `extract.fields.${name}.fallback`, errors);
+        if (fallback) field.fallback = fallback;
+      }
       fields[name] = field;
+    }
+    for (const [name, field] of Object.entries(fields)) {
+      if (field.fallback && (!(field.fallback.from in fields) || field.fallback.from === name)) {
+        errors.push(`extract.fields.${name}.fallback.from must name another field of this adapter.`);
+      }
     }
   }
 
   const extract: ExtractSpec = { items: items ?? '', fields };
+  if (value.key !== undefined) {
+    if (isStr(value.key) && value.key in fields) extract.key = value.key;
+    else errors.push('extract.key must name one of the fields in extract.fields.');
+  }
+  if (value.clickEach !== undefined) {
+    const clickEach = readSelector(value.clickEach, 'extract.clickEach', errors);
+    if (clickEach) extract.clickEach = clickEach;
+  }
   const limit = readInt(value.limit, 'extract.limit', LIMITS.items.max, errors);
   if (limit !== undefined) extract.limit = limit;
   return extract;
@@ -197,6 +284,40 @@ function readContract(value: unknown, fieldNames: string[], errors: string[]): C
   return contract;
 }
 
+const PATH_PATTERN = /^[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]+)*$/;
+const NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
+
+/** A source that reads the site's own data instead of the drawn page. */
+function readData(value: unknown, errors: string[]): DataSpec | undefined {
+  if (!isObj(value)) {
+    errors.push('data must be an object: {match, items, fields}.');
+    return undefined;
+  }
+  const match = readPattern(value.match, 'data.match', errors) ?? '';
+  const items = value.items === '' || value.items === undefined ? '' : isStr(value.items) && value.items.length <= 100 && PATH_PATTERN.test(value.items) ? value.items : null;
+  if (items === null) errors.push('data.items must be a dot path to the list inside the answer, such as "data" or "data.orders" ("" when the answer is the list).');
+  const fields: Record<string, string> = {};
+  if (!isObj(value.fields) || Object.keys(value.fields).length === 0 || Object.keys(value.fields).length > 30) {
+    errors.push('data.fields must map 1 to 30 field names to dot paths inside one item, such as {"customer": "customer.name"}.');
+  } else {
+    for (const [name, path] of Object.entries(value.fields)) {
+      if (!NAME_PATTERN.test(name)) errors.push(`data.fields.${name}: a field name is letters, digits and underscores.`);
+      else if (!isStr(path) || path.length > 100 || !PATH_PATTERN.test(path)) errors.push(`data.fields.${name} must be a dot path such as "customer.name".`);
+      else fields[name] = path;
+    }
+  }
+  const data: DataSpec = { match, items: items ?? '', fields };
+  if (value.more !== undefined) {
+    const more = value.more;
+    if (isObj(more) && isStr(more.param) && /^[A-Za-z0-9_\[\]]{1,30}$/.test(more.param) && typeof more.pages === 'number' && Number.isInteger(more.pages) && more.pages >= 2 && more.pages <= 10) {
+      data.more = { param: more.param, pages: more.pages };
+    } else {
+      errors.push('data.more must be {param, pages}: the page-number parameter in the request address, and 2 to 10 pages.');
+    }
+  }
+  return data;
+}
+
 /** Checks an untrusted value and returns a clean, normalized spec — or every reason it was refused. */
 export function validateSpec(input: unknown): SpecValidation {
   const errors: string[] = [];
@@ -218,9 +339,14 @@ export function validateSpec(input: unknown): SpecValidation {
   if (!version) errors.push('version must be a whole number of at least 1.');
 
   const source = readSource(input.source, site, errors);
-  const extract = readExtract(input.extract, errors);
+  // A data source has no selectors of its own: its fields are mirrored so
+  // that everything that lists an adapter's fields keeps working.
+  const data = input.data === undefined ? undefined : readData(input.data, errors);
+  const extract = data ? { items: 'html', fields: Object.fromEntries(Object.keys(data.fields).map((name) => [name, {}])) } : readExtract(input.extract, errors);
   const contract = readContract(input.contract, extract ? Object.keys(extract.fields) : [], errors);
 
+  const view = input.view === undefined ? undefined : readView(input.view, errors);
+
   if (errors.length > 0 || !source || !extract || !contract) return { ok: false, errors };
-  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, contract } };
+  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, ...(data ? { data } : {}), contract, ...(view ? { view } : {}) } };
 }

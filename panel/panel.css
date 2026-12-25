@@ -275,9 +275,22 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   line-height: 1.45;
 }
 .composer textarea:focus { outline: none; border-color: var(--accent); }
+.composer textarea.needs-more { border-color: var(--danger, #c0392b); }
+.app .notice { margin-block: 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--danger, #c0392b) 10%, transparent); font-size: 12px; line-height: 1.5; }
+.app details.code { margin-block: 6px; font-size: 12px; }
+.app details.code summary { cursor: pointer; color: var(--muted, #777); }
+.app details.code pre { margin-block: 6px 0; padding: 8px; max-block-size: 220px; overflow: auto; border-radius: 8px; background: rgba(127,127,127,.12); direction: ltr; text-align: start; white-space: pre-wrap; word-break: break-word; }
+.composer .mic.listening { color: #fff; background: var(--danger, #c0392b); border-color: transparent; animation: oa-listening 1.2s ease-in-out infinite; }
+@keyframes oa-listening { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger, #c0392b) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .composer .mic.listening { animation: none; } }
+.composer-hint { margin-block: 6px 0; font-size: 12px; color: var(--danger, #c0392b); }
 .button.send { inline-size: 38px; block-size: 38px; padding: 0; }
 [dir="rtl"] .button.send .icon { transform: scaleX(-1); }
-.dock-meta { display: flex; justify-content: space-between; gap: 12px; margin-block-start: 8px; }
+.dock-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-block-start: 8px; }
+.dock-meta > * { white-space: nowrap; flex: none; }
+.dock-meta #model { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.dock-meta .switch { margin-inline-end: auto; padding: 2px 10px; border: 1px solid var(--line, rgba(127,127,127,.35)); border-radius: 999px; text-decoration: none; min-block-size: 24px; }
+.dock-meta .switch[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: #fff; }
 #model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 
 /* mentions (markup comes from the shared controller) */
@@ -339,6 +352,33 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 #connector-status.on { color: var(--accent); }
 .command { margin-block-end: 8px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--step--1); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 
+.tasks-form textarea { inline-size: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; resize: vertical; }
+.tasks-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 8px; }
+.tasks-list { list-style: none; margin: 0; padding: 0; }
+.task { padding-block: 12px; border-block-start: 1px solid var(--line); }
+.task-head { display: flex; align-items: center; gap: 6px; font-size: var(--step--1); color: var(--muted); margin-block-end: 2px; }
+.task-head .dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--line); flex: none; }
+.task-head .dot.working { background: var(--accent); animation: blink 1s steps(2) infinite; }
+.task-head .dot.needsYou { background: var(--alert); }
+.task-head .dot.failed { background: var(--alert); }
+.task-head .dot.done { background: var(--ok, #0a7d4f); }
+.task.needsYou .task-state, .task.failed .task-state { color: var(--alert); font-weight: 600; }
+.task-doing { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-title { display: block; overflow-wrap: anywhere; }
+.task-said { margin-block: 4px 0; color: var(--muted); font-size: var(--step--1); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.task-buttons { display: flex; gap: 6px; margin-block-start: 8px; }
+.task-buttons:empty { display: none; }
+
+.link-button { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; font: inherit; }
+
+.connect-rows { list-style: none; margin: 0; padding: 0; }
+.connect-row { padding-block: 12px; border-block-start: 1px solid var(--line); }
+.connect-row:first-child { border-block-start: none; }
+.connect-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-block-end: 4px; }
+.connect-state { font-size: var(--step--1); color: var(--muted); }
+.connect-state.on { color: var(--ok, #0a7d4f); font-weight: 600; }
+.connect-row .command { margin-block: 6px; max-block-size: 9.5em; overflow: auto; }
+
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .segmented button { padding: 7px 16px; background: none; border: none; }
 .segmented button + button { border-inline-start: 1px solid var(--line); }
@@ -353,3 +393,77 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; }
 }
+
+/* ------------------------------------------------------------------ apps */
+.app { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-block-end: 12px; }
+.app-head { display: flex; align-items: baseline; gap: 8px; }
+.app h2 { font-size: var(--step-1); margin: 0; }
+.app .tag { font-size: var(--step--1); color: var(--accent); font-weight: 600; }
+.app p { margin: 4px 0 0; color: var(--muted); font-size: var(--step-0); }
+.app .reads { font-size: var(--step--1); }
+.app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 12px; }
+.app-actions .link { margin-inline-start: auto; }
+
+/* Under a finished run: how long it took, and the person's verdict on it. */
+.turn.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-block: 2px; color: var(--muted); font-size: 12px; }
+.verdict-time { margin-inline-end: 4px; }
+.verdict-button { border: 1px solid var(--line); background: transparent; color: inherit; border-radius: 999px; padding: 2px 10px; font: inherit; cursor: pointer; }
+.verdict-button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.verdict-note { flex: 1 1 100%; min-inline-size: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; background: transparent; color: var(--ink); }
+.log-actions { display: flex; gap: 8px; margin-block-start: 8px; }
+
+/* Recordings: walks the agent made, under the apps */
+.recordings { margin-block-start: 24px; padding-block-start: 16px; border-block-start: 1px solid var(--line); }
+.section-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; margin-block-end: 12px; }
+.section-head h2 { margin: 0; font-size: 1rem; }
+.section-head .hint { margin: 2px 0 0; }
+
+.import-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-block-start: 8px; }
+
+/* The launcher: apps as cards with a picture, in groups. One column in the panel, a grid on the home page. */
+.group { margin-block-end: 28px; }
+.cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.cards:empty::after { content: attr(data-empty); color: var(--muted); }
+.cards .app { margin-block-end: 0; display: flex; flex-direction: column; }
+.cards .app-actions { margin-block-start: auto; padding-block-start: 12px; }
+.app-art {
+  aspect-ratio: 16 / 9; margin-block-end: 12px; border-radius: 9px; overflow: hidden; cursor: pointer;
+  background: var(--wash); border: 1px solid var(--line);
+}
+.app-art img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: top; }
+.app-art.is-letter {
+  display: grid; place-items: center; border: 0; cursor: default;
+  background: linear-gradient(135deg, hsl(var(--hue) 62% 54%), hsl(calc(var(--hue) + 40) 58% 40%));
+}
+.app-art.is-letter span { color: #fff; font-size: 2rem; font-weight: 700; line-height: 1; }
+.app-art[role="button"] { cursor: pointer; transition: transform 160ms ease, box-shadow 160ms ease; }
+.app-art[role="button"]:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(20, 16, 50, 0.14); }
+@media (prefers-reduced-motion: reduce) { .app-art[role="button"] { transition: none; } }
+/* A boost is a switch, not a page: small mark beside its name. */
+.app.is-boost { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; align-content: start; }
+.app.is-boost > * { grid-column: 2; }
+.app.is-boost > .app-art { grid-column: 1; grid-row: 1 / span 3; inline-size: 40px; aspect-ratio: 1; margin: 0; border-radius: 10px; }
+.app.is-boost > .app-art span { font-size: 1.1rem; }
+.app.is-boost > .app-actions { grid-column: 1 / -1; }
+#open-home { margin-inline-start: auto; }
+.section-head .hint { color: var(--muted); }
+.app-head { flex-wrap: wrap; }
+
+/* Saved jobs */
+.job-form { display: grid; gap: 8px; margin-block-start: 8px; }
+.job-field { display: grid; gap: 2px; font-size: var(--step--1, 0.8125rem); color: var(--muted); }
+.job-field input { inline-size: 100%; min-block-size: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.job-steps { margin: 6px 0 0; padding-inline-start: 20px; font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+.job-said { margin-block: 8px 0; font-size: 0.8125rem; }
+
+/* Inside a builder tab the panel is only the conversation. */
+body.embed .bar, body.embed #sessions, body.embed #new-chat { display: none !important; }
+
+/* The one box at the top of Apps: say what you want to change or build. */
+.ask-box { display: flex; gap: 8px; align-items: flex-end; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface, transparent); margin-block-end: 10px; }
+.ask-box:focus-within { border-color: var(--accent); }
+.ask-box textarea { flex: 1; min-inline-size: 0; field-sizing: content; min-block-size: 44px; max-block-size: 160px; padding: 8px 10px; border: 0; background: none; color: inherit; font: inherit; resize: none; outline: none; }
+.ask-box .button { min-block-size: 44px; display: inline-flex; gap: 6px; align-items: center; }
+.ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 20px; }
+.idea { padding: 6px 12px; min-block-size: 32px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: 0.8125rem; cursor: pointer; }
+.idea:hover, .idea:focus-visible { color: var(--ink); background: var(--wash); }

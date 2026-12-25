@@ -1,0 +1,267 @@
+// A boost is the second kind of app: instead of being a page of its own, it
+// changes a site whenever the person visits it.
+//
+// A boost that only restyles and hides is CSS, and CSS that could send
+// anything anywhere is refused, so it is safe to pass on.
+//
+// A boost may also carry a script, to add a feature to the site. That script
+// runs on the real site, signed in as the person, and cannot be boxed in the
+// way an app's page is. So it never runs until the person has allowed that
+// exact script, and is asked again whenever the script changes.
+export const BOOST_LIMITS = { cssBytes: 20_000, scriptBytes: 30_000, hide: 80, selector: 300, name: 60, description: 240 };
+const USER_KEY = 'boosts.user';
+const ON_KEY = 'boosts.on';
+const ALLOWED_KEY = 'boosts.allowed';
+export const BOOST_KEYS = [USER_KEY, ON_KEY, ALLOWED_KEY];
+export const ACTIVE_BOOSTS_KEY = 'boosts.active';
+const MAX_USER_BOOSTS = 100;
+const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const SITE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
+/** Boosts that ship with the extension, as examples. They start switched off. */
+export const BUILTIN_BOOSTS = [
+    {
+        id: 'youtube-no-shorts',
+        name: 'YouTube without Shorts',
+        description: 'Takes the Shorts shelves, tab and videos off YouTube.',
+        site: 'youtube.com',
+        hide: [
+            'ytd-rich-shelf-renderer[is-shorts]',
+            'ytd-reel-shelf-renderer',
+            'grid-shelf-view-model:has(a[href^="/shorts/"])',
+            'ytd-rich-item-renderer:has(a[href^="/shorts/"])',
+            'ytd-video-renderer:has(a[href^="/shorts/"])',
+            'ytd-guide-entry-renderer:has(a[title="Shorts"])',
+            'ytd-mini-guide-entry-renderer:has(a[title="Shorts"])',
+        ],
+        css: '',
+        script: '',
+    },
+];
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+// CSS can fetch an address, and with attribute selectors that is enough to
+// carry what is on the page to someone else. None of that is needed to
+// restyle or hide, so none of it is allowed.
+const REACHES_OUT = /url\s*\(|@import|image-set\s*\(|expression\s*\(|\\[0-9a-f]/i;
+// A boost's script works on the page in front of the person. It has no reason
+// to talk to a server, read cookies or build code from text. This refuses the
+// plain ways of doing so; it is a bar, not a wall, which is why the person is
+// asked before any script runs.
+const SCRIPT_REACHES_OUT = /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts|\beval\s*\(|new\s+Function|document\s*\.\s*cookie|RTCPeerConnection/;
+export function validateBoost(input) {
+    if (!isRecord(input))
+        return { ok: false, errors: ['A boost must be a JSON object.'] };
+    const errors = [];
+    const id = typeof input.id === 'string' ? input.id : '';
+    if (!ID.test(id) || id.length > 60)
+        errors.push('"id" must be lowercase words joined by dashes, e.g. "youtube-no-shorts".');
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (!name || name.length > BOOST_LIMITS.name)
+        errors.push(`"name" is required (at most ${BOOST_LIMITS.name} characters).`);
+    const description = typeof input.description === 'string' ? input.description.trim() : '';
+    if (description.length > BOOST_LIMITS.description)
+        errors.push(`"description" may be at most ${BOOST_LIMITS.description} characters.`);
+    const site = typeof input.site === 'string' ? input.site.trim().toLowerCase().replace(/^www\./, '') : '';
+    if (!SITE.test(site) || site.length > 100)
+        errors.push('"site" must be a bare host such as "youtube.com".');
+    const rawHide = input.hide === undefined ? [] : input.hide;
+    const hide = Array.isArray(rawHide) ? rawHide.filter((value) => typeof value === 'string' && value.trim() !== '') : [];
+    if (!Array.isArray(rawHide) || hide.length !== rawHide.length)
+        errors.push('"hide" must be a list of CSS selectors.');
+    if (hide.length > BOOST_LIMITS.hide)
+        errors.push(`"hide" may list at most ${BOOST_LIMITS.hide} selectors.`);
+    if (hide.some((selector) => selector.length > BOOST_LIMITS.selector || /[{}]/.test(selector))) {
+        errors.push(`Each "hide" selector must be a plain selector of at most ${BOOST_LIMITS.selector} characters.`);
+    }
+    const css = input.css === undefined ? '' : typeof input.css === 'string' ? input.css : null;
+    if (css === null)
+        errors.push('"css" must be text.');
+    else if (new TextEncoder().encode(css).length > BOOST_LIMITS.cssBytes)
+        errors.push(`"css" may be at most ${BOOST_LIMITS.cssBytes} bytes.`);
+    if ([css ?? '', ...hide].some((text) => REACHES_OUT.test(text))) {
+        errors.push('A boost\'s CSS may not load anything: no url(), @import or escapes. Use colours, sizes, spacing and display only.');
+    }
+    const script = input.script === undefined ? '' : typeof input.script === 'string' ? input.script.trim() : null;
+    if (script === null)
+        errors.push('"script" must be text (JavaScript).');
+    else if (new TextEncoder().encode(script).length > BOOST_LIMITS.scriptBytes)
+        errors.push(`"script" may be at most ${BOOST_LIMITS.scriptBytes} bytes.`);
+    else if (SCRIPT_REACHES_OUT.test(script)) {
+        errors.push('A boost\'s script works on the page only: no fetch, XMLHttpRequest, WebSocket, sendBeacon, import(), eval, new Function or document.cookie.');
+    }
+    if (!hide.length && !(css ?? '').trim() && !(script ?? ''))
+        errors.push('A boost must hide something, carry some CSS, or carry a script.');
+    if (errors.length > 0)
+        return { ok: false, errors };
+    const kept = hide.map((selector) => selector.trim());
+    // Only what is in "hide" can be switched off; anything else is dropped.
+    const off = Array.isArray(input.off) ? kept.filter((selector) => input.off.includes(selector)) : [];
+    return { ok: true, boost: { id, name, description, site, hide: kept, ...(off.length ? { off } : {}), css: css ?? '', script: script ?? '' } };
+}
+/** The stylesheet a boost comes down to. */
+export function boostCss(boost) {
+    const hiding = boost.hide.filter((selector) => !boost.off?.includes(selector));
+    const hidden = hiding.length ? `${hiding.join(',\n')} { display: none !important; }\n` : '';
+    return hidden + boost.css;
+}
+export const boostAppliesTo = (site, hostname) => hostname === site || hostname.endsWith(`.${site}`);
+const readUser = async (store) => (await store.get(USER_KEY)) ?? {};
+const readOn = async (store) => (await store.get(ON_KEY)) ?? {};
+const readAllowed = async (store) => (await store.get(ALLOWED_KEY)) ?? {};
+export async function listBoosts(store) {
+    const user = await readUser(store);
+    const on = await readOn(store);
+    const allowed = await readAllowed(store);
+    const all = new Map();
+    // A built-in boost stays off until switched on; one the person made is on until switched off.
+    for (const boost of BUILTIN_BOOSTS)
+        all.set(boost.id, { ...boost, origin: 'builtin', on: on[boost.id] ?? false, needsAllow: false });
+    for (const stored of Object.values(user)) {
+        const boost = { ...stored, script: stored.script ?? '' }; // saved before boosts could carry a script
+        all.set(boost.id, { ...boost, origin: 'user', on: on[boost.id] ?? true, needsAllow: boost.script !== '' && allowed[boost.id] !== boost.script });
+    }
+    return [...all.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+/** A boost is applied when it is switched on and, if it carries a script, that script was allowed. */
+const applied = (boost) => boost.on && !boost.needsAllow;
+/** Writes the stylesheets the page script applies. Called after every change. */
+export async function syncActiveBoosts(store) {
+    const active = (await listBoosts(store))
+        .filter(applied)
+        .map((boost) => ({ id: boost.id, site: boost.site, css: boostCss(boost) }))
+        .filter((boost) => boost.css !== '');
+    await store.set(ACTIVE_BOOSTS_KEY, active);
+    return active;
+}
+/**
+ * A boost's script as it is run: once per page, with a fault in it kept its
+ * own and left where the agent can read it (an attribute on the page), and
+ * with two helpers every script on an app-like site ends up needing:
+ * openagent.onRoute(fn), called when the site moves to another page without
+ * reloading, and openagent.whenReady(selector, fn), called once that element
+ * exists. One light timer serves both; no watching of the whole page.
+ */
+export function wrapBoostScript(id, script) {
+    const mark = `__openagentBoost_${id.replace(/[^A-Za-z0-9]/g, '_')}`;
+    return (`(() => { if (globalThis.${mark}) return; globalThis.${mark} = true;\n` +
+        `try { document.documentElement.setAttribute('data-oa-boost-ran', ${JSON.stringify(id)}); } catch (_) {}\n` +
+        `const __report = (error) => { try { document.documentElement.setAttribute('data-oa-boost-error', ${JSON.stringify(id)} + ': ' + String(error && error.stack || error).slice(0, 600)); } catch (_) {} console.warn('[OpenAgent boost ${id}]', error); };\n` +
+        `const openagent = (() => { const routes = []; const waits = []; let last = location.href;\n` +
+        `  setInterval(() => { if (location.href !== last) { last = location.href; for (const fn of routes) { try { fn(last); } catch (error) { __report(error); } } }\n` +
+        `    for (let i = waits.length - 1; i >= 0; i--) { const found = document.querySelector(waits[i].selector); if (found) { const fn = waits[i].fn; waits.splice(i, 1); try { fn(found); } catch (error) { __report(error); } } } }, 300);\n` +
+        `  return { press(selector, text) { const want = String(text == null ? '' : text).replace(/\\s+/g, ' ').trim(); for (const el of document.querySelectorAll(selector)) { if (el.closest('[id^="oa-"]')) continue; const has = (el.textContent || '').replace(/\\s+/g, ' ').trim(); if (!want || has === want) { el.click(); return true; } } for (const el of document.querySelectorAll(selector)) { if (!el.closest('[id^="oa-"]') && (el.textContent || '').includes(want)) { el.click(); return true; } } return false; }, onRoute(fn) { routes.push(fn); }, whenReady(selector, fn) { const found = document.querySelector(selector); if (found) { try { fn(found); } catch (error) { __report(error); } } else waits.push({ selector, fn }); } }; })();\n` +
+        `try {\n${script}\n} catch (error) { __report(error); } })();`);
+}
+/**
+ * The scripts that should be running: one per applied boost that carries one.
+ * Each is wrapped so that it runs once per page, and a fault in it stays its own.
+ */
+export async function activeBoostScripts(store) {
+    return (await listBoosts(store))
+        .filter((boost) => applied(boost) && boost.script !== '')
+        .map((boost) => {
+        return { id: boost.id, site: boost.site, code: wrapBoostScript(boost.id, boost.script) };
+    });
+}
+/** The person allows a boost's script as it stands now. Returns false if there is nothing to allow. */
+export async function allowBoost(store, id) {
+    const boost = (await listBoosts(store)).find((entry) => entry.id === id);
+    if (!boost || boost.script === '')
+        return false;
+    await store.set(ALLOWED_KEY, { ...(await readAllowed(store)), [id]: boost.script });
+    await syncActiveBoosts(store);
+    return true;
+}
+export async function saveBoost(store, input, { keepSwitch = false } = {}) {
+    const checked = validateBoost(input);
+    if (!checked.ok)
+        return checked;
+    const user = await readUser(store);
+    const replaced = Boolean(user[checked.boost.id]) || BUILTIN_BOOSTS.some((boost) => boost.id === checked.boost.id);
+    if (!user[checked.boost.id] && Object.keys(user).length >= MAX_USER_BOOSTS) {
+        return { ok: false, errors: [`At most ${MAX_USER_BOOSTS} saved boosts are allowed. Remove one first.`] };
+    }
+    user[checked.boost.id] = checked.boost;
+    await store.set(USER_KEY, user);
+    // Asking for a boost means wanting it applied; editing one by hand leaves its switch alone.
+    if (!keepSwitch)
+        await store.set(ON_KEY, { ...(await readOn(store)), [checked.boost.id]: true });
+    await syncActiveBoosts(store);
+    const needsAllow = checked.boost.script !== '' && (await readAllowed(store))[checked.boost.id] !== checked.boost.script;
+    return { ok: true, boost: checked.boost, replaced, needsAllow };
+}
+export async function setBoostOn(store, id, on) {
+    await store.set(ON_KEY, { ...(await readOn(store)), [id]: on });
+    await syncActiveBoosts(store);
+}
+/** A boost as one file's text, to keep or to give to someone. */
+export function exportBoost(boost) {
+    const { id, name, description, site, hide, off, css, script } = boost;
+    return JSON.stringify({ openagent: 'boost', version: 1, boost: { id, name, description, site, hide, ...(off?.length ? { off } : {}), css, script } }, null, 2);
+}
+/**
+ * Takes a boost from a file's text. It arrives switched off, and its script,
+ * if it has one, still has to be allowed: someone else wrote it.
+ */
+export async function importBoost(store, text) {
+    let parsed;
+    try {
+        parsed = JSON.parse(text);
+    }
+    catch {
+        return { ok: false, errors: ['This file is not a boost: it is not JSON.'] };
+    }
+    if (!isRecord(parsed) || parsed.openagent !== 'boost' || !isRecord(parsed.boost)) {
+        return { ok: false, errors: ['This file is not an OpenAgent boost.'] };
+    }
+    const allowed = await readAllowed(store);
+    const id = typeof parsed.boost.id === 'string' ? parsed.boost.id : '';
+    const saved = await saveBoost(store, parsed.boost, { keepSwitch: true });
+    if (!saved.ok)
+        return saved;
+    delete allowed[id];
+    await store.set(ALLOWED_KEY, allowed);
+    await store.set(ON_KEY, { ...(await readOn(store)), [saved.boost.id]: false });
+    await syncActiveBoosts(store);
+    return { ...saved, needsAllow: saved.boost.script !== '' };
+}
+/** Removes a boost the person made. A changed built-in one goes back to the original, switched off. */
+export async function removeBoost(store, id) {
+    const user = await readUser(store);
+    if (!user[id])
+        return false;
+    delete user[id];
+    await store.set(USER_KEY, user);
+    const on = await readOn(store);
+    delete on[id];
+    await store.set(ON_KEY, on);
+    const allowed = await readAllowed(store);
+    delete allowed[id];
+    await store.set(ALLOWED_KEY, allowed);
+    await syncActiveBoosts(store);
+    return true;
+}
+export function formatBoostList(boosts) {
+    if (!boosts.length)
+        return 'No boosts yet.';
+    return boosts
+        .map((boost) => {
+        const state = boost.needsAllow ? 'NOT RUNNING: waiting for the user to allow its script in the Apps tab' : boost.on ? 'on' : 'off';
+        return `${JSON.stringify({ id: boost.id, name: boost.name, description: boost.description, site: boost.site, hide: boost.hide, css: boost.css, script: boost.script })} — ${boost.origin}, ${state}`;
+    })
+        .join('\n');
+}
+/** What an agent needs to know to write a boost. */
+export const BOOST_GUIDE = 'A boost is {"id":"youtube-no-shorts","name":"…","description":"one line","site":"youtube.com","hide":["css selector", …],"css":"extra CSS","script":"JavaScript"}. ' +
+    'It is applied on every page of that site and its subdomains, each time the user visits, until they switch it off. "hide" removes elements; "css" restyles (colours, sizes, spacing, layout, fonts already on the device); CSS may not load anything (no url(), @import, escapes). ' +
+    'Use "script" ONLY when the user wants the site to DO something new that hiding and CSS cannot: a button, a keyboard shortcut, a counter, a limit, reordering, remembering something. Leave it out otherwise. ' +
+    'The script is plain JavaScript run once on each page of the site after it loads, It sees the page\'s DOM and may use localStorage to remember things, but it cannot call the site\'s own functions and has no extension APIs. It works on the page only: no fetch, XMLHttpRequest, WebSocket, import(), eval or cookies (refused). ' +
+    'Sites like YouTube and dashboards change pages without reloading. Three helpers are there for that: openagent.onRoute(fn) runs fn each time the address changes, openagent.whenReady("css", fn) runs fn(element) once that element exists, and openagent.press("css", "label") presses the site\'s own element with that label and returns whether it found one. Use them instead of a MutationObserver on the whole page, which makes the site lag. Make every step safe to repeat (check whether your element is already there before adding it). Give what you add an id or class starting with "oa-". ' +
+    'WORK IN THE TAB FIRST: try_boost applies css and script to the open tab only, reports a script error if there is one, and returns a screenshot. Use it as often as needed, with no Allow, until the screenshot is right: the first time with css and script in full, after that with small "edits" to what was tried last. Then save_boost once, with from_try: true so nothing is written out again. Before writing any CSS or script, call inspect_element on the parts involved: it gives classes, attributes, computed colours and sizes, and the HTML, so nothing is guessed. ' +
+    'TO MOVE OR REBUILD A PART OF A SITE (a nav turned into a side bar, a panel moved): do not restyle the site\'s own bar into a new shape and do not move its elements; the site redraws them, and its menus are placed for where the bar was. Build your own element instead, added to document.documentElement or document.body with an id starting with "oa-", and hide the old part with CSS (hide, do not remove: you will need it). ' +
+    'Fill yours from the real one, read at run time inside openagent.whenReady: the same sections in the same order, each icon cloned from the site (cloneNode(true)), the real logo, and the exact colours inspect_element reported; never emoji, never colours of your own. Keep everything the old part held: logo, every section, search, notifications, settings, profile. ' +
+    'How each item works: where the site has a link, make yours a link to the same address. Where the site has a BUTTON with no address, do not guess one and never write href="#": on a press call openagent.press("css of the site\'s buttons", "the item\'s label"), which finds the site\'s own item as it is now (hidden is fine) and presses it, so the site itself goes there. Where a button opens a menu, show that menu\'s links inside your element, under the item, instead of the site\'s floating panel. ' +
+    'Mark the current section, and mark it again in openagent.onRoute, by reading which one the site marks or by the address. Use logical CSS properties (inset-inline-end, padding-inline) so right-to-left pages come out right, and move the page content over by the width of what you added so nothing is covered. ' +
+    'A try is not finished at the screenshot: USE what you built before saving. Press one of your items with click, take a screenshot, and check three things: the page went where the item says, your element is still there, and the right item is now the marked one. Then open one menu. Fix and try again until all of it holds. ' +
+    'A boost with a script does NOT run until the user presses Allow on it in the Apps tab, and must be allowed again each time its script changes; say so to the user and wait. After a script changes, a page that already ran the old one shows the new one only when reloaded. ' +
+    'Find the real selectors first: open the site in a tab and use find / query_dom; prefer stable tag names, attributes and :has() over generated class names. ' +
+    'After saving (and, for a script, after the user allowed it), look at the page again to confirm the change took effect, and fix it if it did not.';

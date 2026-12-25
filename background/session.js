@@ -29,6 +29,8 @@ export class Session {
     this.tabId = null;
     this.groupId = null;
     this.autoTitled = false;
+    // Set when this conversation is one task of a list: { list, text, state: queued | started | finished | stopped }.
+    this.task = null;
 
     // Live activity for the board: what the agent is doing right now.
     this.activity = { action: '', page: '', url: '', step: 0, maxSteps: 0 };
@@ -69,12 +71,56 @@ export class Session {
       createdAt: this.createdAt,
       endedAt: this.endedAt,
       activity: this.activity,
+      task: this.task,
       // Cheap board stats without shipping the whole event log.
       toolCount: this.events.filter((e) => e.kind === 'tool' && e.state !== 'running').length,
       screenshotCount: this.artifacts.length,
       lastMessage:
         [...this.events].reverse().find((e) => e.kind === 'assistant')?.text?.slice(0, 160) || '',
     };
+  }
+
+  /** What is kept of this conversation so that it survives the extension restarting. */
+  toStored(keepEvents) {
+    // The model's own context, without pictures, and only if it is small enough to keep.
+    const context = this.messages.slice(-40).map((m) => ({
+      role: m.role,
+      content: m.content.map((b) => (b.type === 'image' ? { type: 'text', text: '(picture not kept)' } : b)),
+    }));
+    return {
+      id: this.id,
+      title: this.title,
+      color: this.color,
+      createdAt: this.createdAt,
+      endedAt: this.endedAt,
+      autoTitled: this.autoTitled,
+      usage: this.usage,
+      status: this.status,
+      task: this.task,
+      harnessConversation: this.harnessConversation || null,
+      events: keepEvents(this.events),
+      messages: JSON.stringify(context).length < 200_000 ? context : [],
+    };
+  }
+
+  /** Rebuilds a conversation saved by toStored. It is never running: whatever ran died with the restart. */
+  static fromStored(stored, colorIndex = 0) {
+    const session = new Session({ title: stored.title, colorIndex });
+    session.id = String(stored.id);
+    session.color = SESSION_COLORS.includes(stored.color) ? stored.color : session.color;
+    session.createdAt = stored.createdAt || session.createdAt;
+    session.endedAt = stored.endedAt || null;
+    session.autoTitled = stored.autoTitled === true;
+    // A task that was waiting or working when the extension restarted did not finish.
+    if (stored.task && typeof stored.task === 'object') {
+      session.task = { ...stored.task, state: stored.task.state === 'finished' ? 'finished' : 'stopped' };
+    }
+    session.usage = { input: 0, output: 0, calls: 0, ...(stored.usage || {}) };
+    session.harnessConversation = stored.harnessConversation || undefined;
+    session.events = Array.isArray(stored.events) ? stored.events : [];
+    session.messages = Array.isArray(stored.messages) ? stored.messages : [];
+    session.wasInterrupted = stored.status === 'running' || stored.status === 'waiting';
+    return session;
   }
 
   snapshot() {

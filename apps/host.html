@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- The app's frame may only ever show the sandbox page, so an app cannot
+       carry what it read to another address by sending its frame there. -->
+  <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
+  <title>OpenAgent</title>
+  <link rel="icon" href="../icons/icon32.png" />
+  <link rel="stylesheet" href="../ui/fonts.css" />
+  <link rel="stylesheet" href="host.css" />
+</head>
+<body>
+  <main id="notice" class="notice" hidden>
+    <h1 id="notice-title"></h1>
+    <p id="notice-text"></p>
+    <ul id="notice-sources"></ul>
+    <ul id="notice-extras" class="extras"></ul>
+    <div class="row">
+      <button id="allow" class="button" data-i18n="apps.allow" hidden></button>
+    </div>
+  </main>
+  <iframe id="frame" sandbox="allow-scripts" hidden></iframe>
+  <!-- A site's own player, drawn over a box the app marked. It belongs to
+       the host: the app says where its box is and cannot look inside. -->
+  <div id="players" class="players"></div>
+  <!-- The real page of something the app pointed at. It belongs to the host:
+       the app asks for it to be shown and cannot look inside. -->
+  <div id="pane-backdrop" class="pane-backdrop" hidden></div>
+  <aside id="pane" class="pane" data-shape="side" hidden>
+    <div class="pane-bar">
+      <button id="pane-close" class="pane-button" data-i18n-title="apps.viewClose">✕</button>
+      <span id="pane-site" class="pane-site" dir="ltr"></span>
+      <button id="pane-open" class="pane-button" data-i18n="apps.viewOpen"></button>
+    </div>
+    <iframe id="pane-frame" src="viewer.html" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+  </aside>
+  <!-- Asked before an app does anything on a site. It belongs to the host:
+       the app cannot see it, press it or change what it says. -->
+  <div id="act" class="act" role="dialog" aria-modal="true" aria-labelledby="act-title" hidden>
+    <div class="act-box">
+      <h2 id="act-title"></h2>
+      <p id="act-site" class="act-site" dir="ltr"></p>
+      <dl id="act-values"></dl>
+      <p class="act-note" data-i18n="apps.act.note"></p>
+      <div class="act-row">
+        <button id="act-no" class="pane-button" data-i18n="apps.act.no"></button>
+        <button id="act-yes" class="button" data-i18n="apps.act.yes"></button>
+      </div>
+    </div>
+  </div>
+  <!-- Asked when an app wants a picture without a click behind the request.
+       It belongs to the host, like the dialog above. -->
+  <div id="pick" class="act" role="dialog" aria-modal="true" aria-labelledby="pick-title" hidden>
+    <div class="act-box">
+      <h2 id="pick-title" data-i18n="apps.picture.ask"></h2>
+      <p class="act-note" data-i18n="apps.picture.note"></p>
+      <div class="act-row">
+        <button id="pick-no" class="pane-button" data-i18n="apps.picture.no"></button>
+        <button id="pick-yes" class="button" data-i18n="apps.picture.choose"></button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="host.js"></script>
+</body>
+</html>

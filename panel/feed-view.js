@@ -126,10 +126,16 @@ export function createFeedView({ list, refreshAll, onRepair }) {
 
     if (run?.failure && !busy) {
       const notice = el('div', 'notice');
-      notice.appendChild(el('p', '', t(run.failure.stage === 'extract' ? 'feed.failSignedOut' : 'feed.failChanged')));
-      const repair = el('button', 'button quiet small', t('feed.askRepair'));
-      repair.addEventListener('click', () => onRepair(t('feed.repairPrompt', adapter.id, run.failure.reason)));
-      notice.appendChild(repair);
+      const signedOut = run.failure.stage === 'signed-out';
+      notice.appendChild(
+        el('p', '', signedOut ? t('feed.signedOut', adapter.site) : t(run.failure.stage === 'extract' ? 'feed.failSignedOut' : 'feed.failChanged'))
+      );
+      // A signed-out source is not broken, so there is nothing to repair.
+      if (!signedOut) {
+        const repair = el('button', 'button quiet small', t('feed.askRepair'));
+        repair.addEventListener('click', () => onRepair(t('feed.repairPrompt', adapter.id, run.failure.reason)));
+        notice.appendChild(repair);
+      }
       section.appendChild(notice);
     }
 

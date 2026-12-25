@@ -3,16 +3,20 @@
 // prompt, relays the app's steps to the panel, and can stop it. The app keeps
 // its own sign-in, so the user's subscription is used by the vendor's own app.
 
-import { connectorRequest, wakeConnector } from './connector.js';
+import { connectorRequest, forgetRun, registerRun, wakeConnector } from './connector.js';
 
 const SERVICE_HELP =
-  'Start it once in a terminal, from the open-agents folder: npm run connector — and leave that window open.';
+  'Start it in a terminal, from the open-agents folder: npm run connector — and leave that window open. ' +
+  'To have it start by itself whenever you sign in to this computer, run once: npm run connector:install';
 
 /**
- * @param {{ prompt: string, resume?: string, onEvent: (event: object) => void }} options
+ * @param {{ prompt: string, resume?: string, context?: object, onEvent: (event: object) => void, fast?: boolean }} options
+ *   `fast` asks for the quicker model, for a spoken command the person is waiting on.
+ *   `quick` is the person's Fast switch: the same model, thinking less between steps.
+ *   `context` (see createRunContext) is where this agent works; its calls are kept to it.
  * @returns {{ done: Promise<{ conversation?: string, stopped: boolean }>, stop: () => void }}
  */
-export function runWithClaudeCode({ prompt, resume, onEvent }) {
+export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = false, quick = false }) {
   let stopped = false;
   let runId = null;
 
@@ -22,6 +26,13 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
     const link = await wakeConnector();
     if (link === 'off') {
       fail('Claude Code needs permission to use this browser. In Settings, turn on "Let Claude Code and Gemini CLI use this browser".');
+      return { stopped };
+    }
+    if (link === 'other-browser') {
+      onEvent({
+        kind: 'error',
+        text: 'Another browser on this computer is already connected to the connector, and only one can be driven at a time. Turn the switch off in that browser (Settings), then try again here.',
+      });
       return { stopped };
     }
     if (link === 'unreachable') {
@@ -47,7 +58,8 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
 
     let conversation;
     try {
-      ({ runId } = await connectorRequest('/agent/start', { prompt, resume }));
+      ({ runId } = await connectorRequest('/agent/start', { prompt, resume, fast, quick }));
+      if (context) registerRun(runId, context);
       let after = 0;
       for (;;) {
         await chrome.runtime.getPlatformInfo(); // keeps the worker awake during a long run
@@ -61,6 +73,8 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
       }
     } catch (error) {
       if (!stopped) onEvent({ kind: 'error', text: `Lost the connector during the run: ${error?.message || error}` });
+    } finally {
+      if (runId) forgetRun(runId);
     }
     return { conversation, stopped };
   })();
@@ -72,4 +86,17 @@ export function runWithClaudeCode({ prompt, resume, onEvent }) {
       if (runId) connectorRequest('/agent/stop', { runId }).catch(() => {});
     },
   };
+}
+
+/**
+ * Gets Claude Code ready for a message that is about to come, so the message
+ * is not kept waiting while it starts. Best effort: says nothing if it cannot.
+ */
+export async function warmClaudeCode({ resume, fast = false } = {}) {
+  try {
+    if ((await wakeConnector()) !== 'connected') return;
+    await connectorRequest('/agent/warm', { resume, fast }, 5000);
+  } catch {
+    // the message itself will report what is wrong
+  }
 }

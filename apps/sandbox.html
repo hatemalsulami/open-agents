@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- An app runs here. This page has no network of its own (see the sandbox
+     policy in manifest.json); it waits for the host to hand it the app. -->
+<script>
+addEventListener('message', function load(event) {
+  if (event.source !== parent || !event.data || event.data.type !== 'oa:load') return;
+  removeEventListener('message', load);
+  document.open();
+  document.write(event.data.page);
+  document.close();
+});
+parent.postMessage({ type: 'oa:ready' }, '*');
+</script>

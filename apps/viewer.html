@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>html, body { block-size: 100%; margin: 0; } iframe { display: block; inline-size: 100%; block-size: 100%; border: 0; }</style>
+  <link rel="stylesheet" href="../ui/fonts.css" />
+</head>
+<body>
+  <!-- This page sits between the host and the site so that the host can keep
+       its own frames to extension pages only. It has no script: the host
+       page, which shares its origin, points the frame below at the address.
+       An app has no origin of its own and cannot reach in here. -->
+  <!-- No allow-top-navigation: a site shown here cannot take over the app's tab. -->
+  <iframe id="site" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+</body>
+</html>
