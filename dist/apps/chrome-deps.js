@@ -4,6 +4,7 @@ import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLa
 import { boostAppliesTo } from './boosts.js';
 import { registerSiteWorld, SITE_BRIDGE_FILE, syncBoostScripts, syncSiteWorld } from './boost-scripts.js';
 import { getJob, readyToAct } from '../jobs/index.js';
+import { pieceSites } from './pieces.js';
 import { createBrowserPictureStore } from './pictures.js';
 import { getApp, isApproved } from './registry.js';
 import { readingFromLastRun } from './readings.js';
@@ -109,7 +110,7 @@ export async function refreshAppSources(appId) {
     }
     return { read, failed };
 }
-export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false, players) {
+export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false, players, pieces) {
     const store = createChromeStore();
     const images = new Map();
     const fetchImage = async (url) => {
@@ -178,6 +179,17 @@ export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async
         },
         async closePlayer(id, reason) {
             await players?.close(id, reason);
+        },
+        async adapterSites(ids) {
+            return pieceSites(await Promise.all(ids.map((id) => getAdapter(store, id))));
+        },
+        async showPiece(request) {
+            if (!pieces)
+                throw new Error('This page cannot show a piece of a site.');
+            await pieces.show(request);
+        },
+        async closePiece(id, reason) {
+            await pieces?.close(id, reason);
         },
         async runAdapter(id) {
             const spec = await getAdapter(store, id);

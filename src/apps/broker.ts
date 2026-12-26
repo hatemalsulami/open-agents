@@ -3,11 +3,13 @@
 //   - read the adapters it declared, and nothing else
 //   - open, show beside itself, or load as an image only addresses that an
 //     adapter returned to it
+//   - show a live piece of a page, only on the sites of those adapters
 //   - keep its own small private storage
 // The app has no network of its own, so data it reads cannot leave through it.
 
 import type { Item, KeyValueStore } from '../adapters/types.js';
 import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox, type PlayerEnd, type PlayerRequest } from './players.js';
+import { PIECE_LIMIT, readPieceAsk, type PieceRequest } from './pieces.js';
 import { pictureName, pictureSide, roomFor, PICTURE_LIMITS, type PictureStore } from './pictures.js';
 import { readTriageRequest, triage } from './triage.js';
 import { brief, group, readInsightRequest } from './insight.js';
@@ -50,6 +52,12 @@ export interface BrokerDeps {
   showPlayer(request: PlayerRequest): Promise<void>;
   /** Takes a player away and tells the app why. */
   closePlayer(id: string, reason: PlayerEnd): Promise<void>;
+  /** The sites of these adapters, for the pieces an app may show. */
+  adapterSites(ids: readonly string[]): Promise<string[]>;
+  /** Draws a live part of a real page over a box of the app's page. The app cannot read it. */
+  showPiece(request: PieceRequest): Promise<void>;
+  /** Takes a piece away and tells the app why. */
+  closePiece(id: string, reason: PlayerEnd): Promise<void>;
   /** Returns the image as a data: address. */
   fetchImage(url: string): Promise<string>;
   language: () => { lang: string; dir: 'ltr' | 'rtl' };
@@ -118,6 +126,9 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
   /** The players on screen, oldest first. */
   const players: string[] = [];
   let nextPlayer = 0;
+  /** The pieces on screen, oldest first. */
+  const pieces: string[] = [];
+  let nextPiece = 0;
   let choosing = false;
 
   const readData = async (): Promise<Record<string, unknown>> =>
@@ -170,6 +181,26 @@ export function createBroker(app: AppManifest, deps: BrokerDeps): Broker {
           const at = players.indexOf(text(params, 'id'));
           if (at < 0) return false;
           await deps.closePlayer(players.splice(at, 1)[0]!, 'closed');
+          return true;
+        }
+        case 'piece': {
+          const sites = await deps.adapterSites([...allowed]);
+          const ask = readPieceAsk(params, sites);
+          while (pieces.length >= PIECE_LIMIT) await deps.closePiece(pieces.shift()!, 'replaced');
+          const id = `s${++nextPiece}`;
+          pieces.push(id);
+          try {
+            await deps.showPiece({ id, sites, ...ask });
+          } catch (error) {
+            pieces.splice(pieces.indexOf(id), 1);
+            throw error;
+          }
+          return { id };
+        }
+        case 'piece.close': {
+          const at = pieces.indexOf(text(params, 'id'));
+          if (at < 0) return false;
+          await deps.closePiece(pieces.splice(at, 1)[0]!, 'closed');
           return true;
         }
         case 'image':

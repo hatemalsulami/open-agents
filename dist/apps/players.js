@@ -57,18 +57,18 @@ export function playerAddress(address) {
 }
 const SPAN = 100_000;
 /** Reads the box an app sent. Anything that is not a visible rectangle is refused. */
-export function readPlayerBox(value) {
+export function readPlayerBox(value, call = 'oa.player') {
     const box = typeof value === 'object' && value !== null ? value : {};
     const number = (key) => {
         const found = box[key];
         if (typeof found !== 'number' || !Number.isFinite(found))
-            throw new Error('oa.player needs an element that is on the page.');
+            throw new Error(`${call} needs an element that is on the page.`);
         return Math.max(-SPAN, Math.min(SPAN, found));
     };
     const width = number('width');
     const height = number('height');
     if (width < 1 || height < 1)
-        throw new Error('oa.player needs an element that is on the page and has a size.');
+        throw new Error(`${call} needs an element that is on the page and has a size.`);
     const upTo = (key, most) => {
         const found = box[key];
         return typeof found === 'number' && Number.isFinite(found) ? Math.max(0, Math.min(most, found)) : 0;

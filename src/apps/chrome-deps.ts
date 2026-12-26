@@ -15,6 +15,7 @@ import { boostAppliesTo } from './boosts.js';
 import { registerSiteWorld, SITE_BRIDGE_FILE, syncBoostScripts, syncSiteWorld, type ScriptingApi, type UserScriptsApi } from './boost-scripts.js';
 import { getJob, readyToAct } from '../jobs/index.js';
 import type { BrokerDeps, JobCard } from './broker.js';
+import { pieceSites, type Pieces } from './pieces.js';
 import type { Players } from './players.js';
 import { createBrowserPictureStore } from './pictures.js';
 import { getApp, isApproved } from './registry.js';
@@ -175,6 +176,7 @@ export function createChromeBrokerDeps(
   tabId?: number,
   confirmJob: ConfirmJob = async () => false,
   players?: Players,
+  pieces?: Pieces,
 ): BrokerDeps {
   const store = createChromeStore();
   const images = new Map<string, Promise<string>>();
@@ -240,6 +242,16 @@ export function createChromeBrokerDeps(
     },
     async closePlayer(id, reason) {
       await players?.close(id, reason);
+    },
+    async adapterSites(ids) {
+      return pieceSites(await Promise.all(ids.map((id) => getAdapter(store, id))));
+    },
+    async showPiece(request) {
+      if (!pieces) throw new Error('This page cannot show a piece of a site.');
+      await pieces.show(request);
+    },
+    async closePiece(id, reason) {
+      await pieces?.close(id, reason);
     },
     async runAdapter(id) {
       const spec = await getAdapter(store, id);

@@ -60,6 +60,27 @@ body { display: flex; }
 .player:hover .player-close, .player-close:focus-visible { opacity: 1; }
 @media (hover: none) { .player-close { opacity: 1; } }
 
+/* A live part of a real page, drawn over a box of the app like a player is.
+   It takes presses only once it has stopped moving (see pieces.js). */
+.piece { position: absolute; overflow: hidden; pointer-events: none; display: flex; flex-direction: column; }
+.piece[data-still] { pointer-events: auto; }
+.piece-page { position: relative; flex: 1; min-block-size: 0; }
+.piece iframe { display: block; inline-size: 100%; block-size: 100%; border: 0; }
+.piece-note {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 12px; overflow: auto; text-align: center; background: var(--paper); color: var(--muted); font-size: .875rem;
+}
+.piece-note[hidden] { display: none; }
+.piece-note p { margin: 0; }
+/* Below the site, not over it: it names whose page this is and never covers the site's own buttons. */
+.piece-bar {
+  flex: none; display: flex; align-items: center; block-size: 32px; padding-inline: 10px 4px;
+  background: var(--paper); color: var(--muted); border-block-start: 1px solid var(--line); font-size: .75rem;
+}
+.piece-site { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.piece-bar button { inline-size: 32px; block-size: 31px; padding: 0; font: inherit; font-size: .875rem; cursor: pointer; color: inherit; background: none; border: 0; border-radius: 6px; }
+.piece-bar button:hover, .piece-bar button:focus-visible { color: var(--ink); outline: 1px solid var(--accent); outline-offset: -3px; }
+
 /* What an app asks for beyond reading, at the Allow step. */
 .notice .extras { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
 .notice .extras:empty { display: none; }

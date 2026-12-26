@@ -3,9 +3,11 @@
 //   - read the adapters it declared, and nothing else
 //   - open, show beside itself, or load as an image only addresses that an
 //     adapter returned to it
+//   - show a live piece of a page, only on the sites of those adapters
 //   - keep its own small private storage
 // The app has no network of its own, so data it reads cannot leave through it.
 import { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox } from './players.js';
+import { PIECE_LIMIT, readPieceAsk } from './pieces.js';
 import { pictureName, pictureSide, roomFor, PICTURE_LIMITS } from './pictures.js';
 import { readTriageRequest, triage } from './triage.js';
 import { brief, group, readInsightRequest } from './insight.js';
@@ -53,6 +55,9 @@ export function createBroker(app, deps) {
     /** The players on screen, oldest first. */
     const players = [];
     let nextPlayer = 0;
+    /** The pieces on screen, oldest first. */
+    const pieces = [];
+    let nextPiece = 0;
     let choosing = false;
     const readData = async () => (await deps.store.get(dataKey)) ?? {};
     return {
@@ -106,6 +111,29 @@ export function createBroker(app, deps) {
                     if (at < 0)
                         return false;
                     await deps.closePlayer(players.splice(at, 1)[0], 'closed');
+                    return true;
+                }
+                case 'piece': {
+                    const sites = await deps.adapterSites([...allowed]);
+                    const ask = readPieceAsk(params, sites);
+                    while (pieces.length >= PIECE_LIMIT)
+                        await deps.closePiece(pieces.shift(), 'replaced');
+                    const id = `s${++nextPiece}`;
+                    pieces.push(id);
+                    try {
+                        await deps.showPiece({ id, sites, ...ask });
+                    }
+                    catch (error) {
+                        pieces.splice(pieces.indexOf(id), 1);
+                        throw error;
+                    }
+                    return { id };
+                }
+                case 'piece.close': {
+                    const at = pieces.indexOf(text(params, 'id'));
+                    if (at < 0)
+                        return false;
+                    await deps.closePiece(pieces.splice(at, 1)[0], 'closed');
                     return true;
                 }
                 case 'image':
