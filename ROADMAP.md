@@ -465,6 +465,48 @@ command memory, site notes and smaller page snapshots (a faster, cheaper
 agent); click-to-pick for boosts; putting recorded screens into Figma;
 deeper apps (store desk, one inbox, price watch, research board).
 
+### Extension or our own browser: decided on 2026-12-26, stay an extension for now
+
+The author asked whether apps and site changes feel basic because OpenAgent
+is an extension, and whether a Chromium fork would fix it. Answer after
+reading the code and what forks cost: **the limits felt today are choices
+made in this code, not limits of an extension.**
+
+| What feels basic | Real cause | An extension can do it? |
+|---|---|---|
+| A site cannot be fully changed | Boost scripts run in a separate world from the site's own code, so they cannot reach its router, data or components | Yes: the same Chrome API can run them in the site's own world |
+| Apps show text, not the real thing | Apps were given no network and no frames, for safety; only three official players were let in | Yes: a real piece of a signed-in site can be shown inside an app |
+| Pages look strange | Each page's look is written fresh by the agent; the kit is thin and often ignored | Yes: this is design work, not a platform limit |
+| The site's own data is not fully used | Sources read a site's data; nothing writes through it | Partly: reading is done; writing stays behind saved jobs on purpose |
+
+What only a browser of our own gives: its own tab strip, address bar and
+sidebar; no install step, no "Keep it" prompt, no Allow User Scripts switch;
+no store review; engine-level hooks. What it costs: C++ and a 100 GB build;
+a security release to follow every week or two for ever; signing and
+auto-update on each platform; no Google sign-in sync; protected video
+(Netflix and the like) not playing; and every user has to change browser.
+BrowserOS, the open-source fork closest to this idea, is a funded company
+and still keeps its agent outside the browser code, driving it from a
+separate program.
+
+**Rule for revisiting:** fork only when the product is proven in the
+extension and the blocker is the browser's own chrome or the store. The
+cheap path then is a Chromium build that ships this same extension inside
+it with a handful of patches, so nothing built now is thrown away.
+
+**Order of work from here** (replaces the earlier list):
+1. *Real pieces of sites inside apps.* Show a live, signed-in part of a real
+   page (a post, a video, a table) inside an app card, not a text copy.
+2. *Boosts in the site's own world.* Hooks for page changes and the site's
+   own data, so a boost can rebuild a part of a site, not only restyle it.
+3. *A design system for apps.* Real components (media card, table, chart,
+   tabs, form) the agent must build from, and a look check before it answers.
+4. *Site memory*, then *sources and jobs that notice a site changed* (from
+   the note below).
+5. *Start without a terminal*; *a tab group per agent*.
+
+Parked: voice, and more widget features.
+
 ### What other open-source browser agents do better (read on 2026-12-26)
 
 Read from the READMEs of twelve projects, not their code, and not run. Their
