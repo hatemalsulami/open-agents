@@ -465,6 +465,45 @@ command memory, site notes and smaller page snapshots (a faster, cheaper
 agent); click-to-pick for boosts; putting recorded screens into Figma;
 deeper apps (store desk, one inbox, price watch, research board).
 
+### What other open-source browser agents do better (read on 2026-12-26)
+
+Read from the READMEs of twelve projects, not their code, and not run. Their
+numbers are their own claims.
+
+**The finding that matters:** no browser tool is far ahead. Browser Use's own
+test of four tools on 100 tasks, with the same model, gave every tool about
+60 out of 100 and 11% of tasks fully solved; they differed two- to threefold
+in tokens (2.1M to 6.7M input tokens a task), not in success. So the engine
+is not what to swap. What is worth taking, in the order it would be built:
+
+1. **Site memory** (Webcmd's "sitemap memory", Browser Use's domain skills,
+   site-memory). After a task, keep a few lines per site: what pages exist,
+   which selectors held, the traps. Load them only on that site. This is
+   aimed at our own measured waste: most of a slow run is the agent probing
+   a site it has already seen. Ours would live in the extension's storage,
+   readable and editable by the person, and be exported with the build log.
+2. **Sources and jobs that notice when a site changed** (Schrute). It learns
+   the request behind a page, as our data sources do, and then keeps the
+   result honest: it compares each answer with the shape it learned, marks a
+   skill stale when a field it needs goes missing, lets unused skills fade,
+   and falls back to the browser when the direct call stops working. We have
+   the first half (a source's contract) and none of the upkeep.
+3. **One step that does many** (Playwriter, Browser Harness, Webcmd). The
+   agent sends one short program for a whole multi-step job instead of one
+   tool call per click. Browser Harness had the lowest token use this way.
+   We have `batch`; the gap is that our agent seldom uses it, and that 28
+   tool descriptions are sent on every run.
+4. **Start without a terminal** (BrowserCtrl). Chrome itself starts the
+   helper through native messaging, so there is no `npm run connector` and
+   no local port. This would remove the step people fail at first.
+5. **A tab group per agent** (Playwriter), so the person sees which tabs a
+   running task owns. Small, and fits the Tasks tab.
+
+Not worth taking: a second planner agent on top of the one that acts
+(Nanobrowser and its forks), a vector search over open tabs (mcp-chrome),
+and anything that defeats bot checks (Schrute's stealth transports), which
+is against how this project treats the sites it sits on.
+
 ## How we work
 
 - Build and unit-test in the repository (`npm test`). There is no linter.
