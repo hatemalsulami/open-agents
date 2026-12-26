@@ -873,9 +873,15 @@ async function trustedAction(name, input, ctx) {
  * An app the person just asked the agent for, that only reads, runs at once:
  * they asked for it, and a page with no network cannot send what it reads
  * anywhere. Anything more (their AI, a saved job, a schedule) keeps Allow.
+ * So does a page that shows live pieces of more than one site: a piece's
+ * address is sent to its site, so what was read on one could reach another.
  */
 async function allowIfOnlyReads(store, app) {
   if (apps.asksBeyondReading(app)) return false;
+  if (/\boa\.piece\s*\(/.test(app.html)) {
+    const sources = await Promise.all(app.permissions.adapters.map((id) => adapters.getAdapter(store, id)));
+    if (apps.pieceSites(sources).length > 1) return false;
+  }
   await apps.approveApp(store, app);
   return true;
 }

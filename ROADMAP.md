@@ -390,10 +390,10 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | B | Actions without asking: the agent records an action as a saved job itself, acts before it asks, and a starter set (like, save) | `claude/oa-actions` | merged to lead branch |
 | C | Pick by clicking: point at a part of a site and say hide, restyle or move. Also the widget itself: always on the right, hold opens the panel, one press fans out Ask, Pick, Summarize, Mute | `claude/oa-pick` | merged to lead branch |
 | D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | merged to lead branch |
-| E | Real pieces of sites inside apps: a live, signed-in part of a real page (a post, a video, a table) inside an app card | `claude/oa-site-pieces` | started 2026-12-26 |
-| F | Boosts in the site's own world: hooks for page changes and the site's data, so a boost can rebuild a part of a site | `claude/oa-site-world` | started 2026-12-26 |
+| E | Real pieces of sites inside apps: a live, signed-in part of a real page (a post, a video, a table) inside an app card | `claude/oa-site-pieces` | merged to lead branch 2026-12-26, untried on real sites |
+| F | Boosts in the site's own world: hooks for page changes and the site's data, so a boost can rebuild a part of a site | `claude/oa-site-world` | merged to lead branch 2026-12-26, untried on real sites |
 | G | A design system for apps: real components the agent must build from, and a look check before it answers | `claude/oa-design-system` | started 2026-12-26 |
-| H | Site memory: a few lines kept per site after a task, loaded only on that site, readable and editable by the person | `claude/oa-site-memory` | started 2026-12-26 |
+| H | Site memory: a few lines kept per site after a task, loaded only on that site, readable and editable by the person | `claude/oa-site-memory` | merged to lead branch 2026-12-26, untried on real sites |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
@@ -468,6 +468,32 @@ Shared test kit: `tests/browser/fake-claude.mjs` stands in for Claude Code;
 command memory, site notes and smaller page snapshots (a faster, cheaper
 agent); click-to-pick for boosts; putting recorded screens into Figma;
 deeper apps (store desk, one inbox, price watch, research board).
+
+**What E, F and H added (2026-12-26), and what they have not proven.**
+All three passed their own browser checks against stand-in sites; none has
+met a real site or a real model.
+
+- *Pieces* (`oa.piece(element, { url, selector?, height? })`): the app page
+  draws a live, signed-in frame of a real page over a box in the app,
+  cropped to `selector`; https only, only on the sites of the app's own
+  sources, four at once; the app gets only `close()` and `ended`. Known
+  failure: a site that refuses framing and whose service worker answers page
+  loads does not show (a note and an Open button appear). An app that shows
+  pieces of more than one site keeps Allow, because a piece's address is
+  sent to its site.
+- *Boosts in the site's own world*: a boost script gets `site.onPage(fn)`,
+  `site.go(path)`, `site.data(match, fn)`, `site.when(selector, fn)` and
+  `site.keep(element)`. The boost's code stays isolated; a fixed shim in the
+  page's world does these five things for it over a private port. A
+  page-wide MutationObserver now blocks a save. Unknown: real routers
+  (`go()` reloads if nothing redraws in 1.5 s), lag on heavy sites.
+- *Site memory*: `remember_site` and `forget_site_note`; notes for a site
+  are shown to the agent when a run starts or arrives there (at most 600
+  characters), confirmed by ordinary tool calls, dropped after two misses or
+  45 days; listed and editable in Settings; in the build log export. It
+  costs about 2,000 characters on every run for the brief and tools. The
+  saving in steps is unproven: run one task twice on a real site and compare
+  step counts in the build log.
 
 ### Extension or our own browser: decided on 2026-12-26, stay an extension for now
 
