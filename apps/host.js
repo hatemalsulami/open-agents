@@ -191,21 +191,28 @@ function describePage() {
 
 async function inspect() {
   if (health.state !== 'running') return { state: health.state };
+  const runningMs = Date.now() - health.startedAt;
+  const quietMs = health.pending ? 0 : Date.now() - (health.lastSettled || health.startedAt);
   const wide = await describePage();
-  // The same page at a phone's width, to catch a layout that only works wide.
-  frame.style.inlineSize = '390px';
-  await sleep(350);
-  const narrow = await describePage();
-  frame.style.inlineSize = '';
+  // The same page at a phone's width, to catch a layout that only works wide. Once it has
+  // settled only: this is asked again and again, and the person is looking at the page.
+  let narrow = null;
+  if (quietMs > 1500 && runningMs > 2500) {
+    // The frame fills a flex row, so its width is set as the flex size.
+    frame.style.flex = '0 0 390px';
+    await sleep(350);
+    narrow = await describePage();
+    frame.style.flex = '';
+  }
   return {
     state: 'running',
     version: health.version,
-    runningMs: Date.now() - health.startedAt,
-    quietMs: health.pending ? 0 : Date.now() - (health.lastSettled || health.startedAt),
+    runningMs,
+    quietMs,
     pending: health.pending,
     calls: health.calls.slice(-30),
     wide,
-    narrow: narrow && { width: narrow.width, overflowsSideways: narrow.overflowsSideways },
+    narrow: narrow && { width: narrow.width, overflowsSideways: narrow.overflowsSideways, look: narrow.look },
   };
 }
 

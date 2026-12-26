@@ -945,6 +945,9 @@ async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
   if (page && page.images > 0 && page.imagesShown === 0) {
     faults.push(`None of the ${page.images} pictures are showing. A plain <img src> of a site's address cannot load in the sandbox: use oa.thumb(url) or set src from await oa.image(url).`);
   }
+  // How it looks: at full width, at a phone's width, and in both themes.
+  const looks = apps.lookFaults(page?.look, report.narrow?.look);
+  faults.push(...looks);
   if (page && !page.lang) faults.push('The page never set its language and direction (await oa.ready()).');
   const written = await apps.getApp(adapters.createChromeStore(), id).catch(() => null);
   if (written) faults.push(...appMismatches(written), ...(await jobFaults(written)));
@@ -962,6 +965,9 @@ async function checkApp(id, { allowWaitMs = 12_000 } = {}) {
     lines.push(
       '',
       `Page: language "${page.lang || 'not set'}" ${page.dir || ''}, ${page.elements} elements, ${page.controls} buttons and inputs, ${page.imagesShown} of ${page.images} pictures shown, ${page.pageHeight}px tall.`,
+      page.look && report.narrow?.look
+        ? `Look check (${page.look.width}px and ${report.narrow.look.width}px wide; light and dark): ${looks.length ? `${looks.length} fault(s), listed above` : 'nothing sticks out, no text cut off, everything to press is large enough, text is readable, pictures keep their room'}.`
+        : 'Look check: the page did not answer it, so how it looks is NOT checked.',
       'What a person sees (start of the visible text):',
       page.text || '(nothing)',
       '',
@@ -1255,6 +1261,7 @@ function appMismatches(app) {
   if (!sorts && /(classif|triage|isNoise|isUrgent|needs(Me|You|Reply|Action)|priorit)\w*\s*(=|\()/i.test(html)) {
     notes.push('The page decides what matters with its own rule (keywords, question marks or senders). That is wrong in Arabic and in every case the rule did not foresee. Delete the rule and use oa.sort(texts, question, labels) with "model": true in permissions; save the app again with save_app, since permissions change.');
   }
+  notes.push(...apps.designFaults(html));
   return notes;
 }
 

@@ -1,56 +1,14 @@
-// The kit every app starts with: a look (KIT_CSS) and a few helpers on
-// window.oa (KIT_SOURCE), so an app is assembled from parts that already
-// work in Arabic and English, light and dark, phone and full tab, instead of
-// being invented from nothing each time. It is injected ahead of the app's
-// own page, after the library in sdk.ts. Plain strings: they run in the
-// sandbox, not here.
-export const KIT_CSS = `
-:root{color-scheme:light dark;--oa-bg:#f6f7f9;--oa-surface:#fff;--oa-text:#14171a;--oa-muted:#667085;--oa-line:#e4e7ec;--oa-accent:#2563eb;--oa-accent-text:#fff;--oa-soft:#eef2ff;--oa-danger:#b42318;--oa-radius:14px;--oa-gap:16px}
-@media (prefers-color-scheme:dark){:root{--oa-bg:#0f1115;--oa-surface:#181b21;--oa-text:#eef0f3;--oa-muted:#98a2b3;--oa-line:#2a2f38;--oa-accent:#6ea8fe;--oa-accent-text:#0b1220;--oa-soft:#1d2536;--oa-danger:#f97066}}
-*,*::before,*::after{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--oa-bg);color:var(--oa-text);font:15px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans Arabic",Tahoma,sans-serif;overflow-wrap:anywhere}
-h1,h2,h3,p{margin:0}
-button,input,select{font:inherit;color:inherit}
-[hidden]{display:none!important}
-.oa-bar{position:sticky;inset-block-start:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px var(--oa-gap);background:color-mix(in srgb,var(--oa-bg) 88%,transparent);backdrop-filter:blur(10px);border-block-end:1px solid var(--oa-line)}
-.oa-bar h1{font-size:18px;font-weight:700;margin-inline-end:auto}
-.oa-main{padding:var(--oa-gap);max-inline-size:1280px;margin-inline:auto;display:grid;gap:var(--oa-gap)}
-.oa-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.oa-btn{display:inline-flex;align-items:center;gap:6px;min-block-size:36px;padding:6px 14px;border:1px solid var(--oa-line);border-radius:999px;background:var(--oa-surface);cursor:pointer;font-weight:600;font-size:14px}
-.oa-btn:hover{border-color:var(--oa-accent)}
-.oa-btn:disabled{opacity:.55;cursor:default}
-.oa-btn.primary{background:var(--oa-accent);border-color:var(--oa-accent);color:var(--oa-accent-text)}
-.oa-btn.quiet{border-color:transparent;background:transparent}
-.oa-chip{display:inline-flex;align-items:center;gap:6px;min-block-size:32px;padding:4px 12px;border:1px solid var(--oa-line);border-radius:999px;background:var(--oa-surface);cursor:pointer;font-size:13px}
-.oa-chip[aria-pressed="true"]{background:var(--oa-accent);border-color:var(--oa-accent);color:var(--oa-accent-text)}
-.oa-input{min-block-size:38px;padding:6px 14px;border:1px solid var(--oa-line);border-radius:999px;background:var(--oa-surface);min-inline-size:0;flex:1 1 200px}
-.oa-input:focus-visible,.oa-btn:focus-visible,.oa-chip:focus-visible,.oa-card:focus-visible{outline:2px solid var(--oa-accent);outline-offset:2px}
-.oa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:var(--oa-gap)}
-.oa-list{display:grid;gap:10px}
-.oa-card{display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--oa-surface);border:1px solid var(--oa-line);border-radius:var(--oa-radius);text-align:start;min-inline-size:0}
-button.oa-card,.oa-card[role="button"]{cursor:pointer}
-button.oa-card:hover,.oa-card[role="button"]:hover{border-color:var(--oa-accent)}
-.oa-card.row{flex-direction:row;align-items:center}
-.oa-card.done{opacity:.55}
-.oa-thumb{display:block;inline-size:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:var(--oa-line)}
-.oa-card.row .oa-thumb{inline-size:132px;flex:none}
-.oa-title{font-weight:650;font-size:15px;line-height:1.4}
-.oa-text{white-space:pre-wrap}
-.oa-meta{display:flex;flex-wrap:wrap;gap:4px 10px;color:var(--oa-muted);font-size:13px}
-.oa-muted{color:var(--oa-muted)}
-.oa-badge{display:inline-flex;align-items:center;padding:1px 9px;border-radius:999px;background:var(--oa-soft);color:var(--oa-accent);font-size:12px;font-weight:650}
-.oa-section{display:grid;gap:10px}
-.oa-section>h2{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
-.oa-columns{display:flex;gap:var(--oa-gap);align-items:flex-start;overflow-x:auto;padding-block-end:8px;scroll-snap-type:x proximity}
-.oa-column{flex:0 0 min(86vw,300px);display:grid;gap:10px;padding:12px;background:var(--oa-soft);border-radius:var(--oa-radius);scroll-snap-align:start;align-content:start;min-block-size:120px}
-.oa-column>h2{font-size:14px;font-weight:700;display:flex;justify-content:space-between;gap:8px}
-.oa-column.over{outline:2px dashed var(--oa-accent)}
-.oa-empty{padding:40px 16px;text-align:center;color:var(--oa-muted);border:1px dashed var(--oa-line);border-radius:var(--oa-radius)}
-.oa-note{padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--oa-danger) 12%,transparent);color:var(--oa-danger);font-size:13px}
-.oa-status{color:var(--oa-muted);font-size:13px}
-@media (max-width:520px){.oa-card.row .oa-thumb{inline-size:104px}.oa-bar h1{inline-size:100%}}
-`;
+// The kit every app starts with: a look (KIT_CSS), a few helpers on window.oa
+// and the components on oa.ui (KIT_SOURCE), so an app is assembled from parts
+// that already work in Arabic and English, light and dark, phone and full tab,
+// instead of being invented from nothing each time. It is injected ahead of
+// the app's own page, after the library in sdk.ts. The helpers are a plain
+// string; the components are typed functions whose text is put in beside them.
+// All of it runs in the sandbox, not here.
+import { lookAtPage } from './kit-look.js';
+import { KIT_MATH } from './kit-math.js';
+import { installUi } from './kit-ui.js';
+export { KIT_CSS } from './kit-css.js';
 export const KIT_SOURCE = `(() => {
   const oa = window.oa;
   let info = { lang: 'en', dir: 'ltr', adapters: [] };
@@ -59,6 +17,7 @@ export const KIT_SOURCE = `(() => {
   oa.h = (tag, props, ...children) => {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(props || {})) {
+      if (key.startsWith('aria-') && typeof value === 'boolean') { node.setAttribute(key, String(value)); continue; }
       if (value === null || value === undefined || value === false) continue;
       if (key === 'class') node.className = value;
       else if (key === 'text') node.textContent = String(value);
@@ -158,18 +117,35 @@ export const KIT_SOURCE = `(() => {
     }, (error) => take(id, { ok: false, items: [], problem: error.message }, false))));
     return { state, refresh };
   };
+
+  // oa.ui: the components, and the check of how the page looks.
+  oa.ui = null;
+  ${[...KIT_MATH, lookAtPage, installUi].map((part) => part.toString()).join('\n  ')}
+  installUi(oa);
+  oa.ui.look = lookAtPage;
 })();`;
 /** What an agent needs to know about the kit. Kept next to the kit it describes. */
-export const KIT_GUIDE = 'EVERY app already has a kit loaded before its own page: a stylesheet and helpers on window.oa. USE THEM; do not write your own base styles, relative-time code, image loading or i18n. ' +
-    'Helpers: await oa.ready() (sets lang and dir; call it first) · oa.strings({en:{…},ar:{…}}) → t(key,{n}) · oa.h(tag,{class,text,onclick,…},…children) builds DOM safely · ' +
+export const KIT_GUIDE = 'COMPOSE THE PAGE FROM oa.ui. DO NOT WRITE YOUR OWN CSS except small layout tweaks (a grid column, a gap): no colours, no fonts, no own buttons, cards, tables or charts. The components are designed, and already work in Arabic and English, light and dark, on a phone, by keyboard. save_app reports a page that styles itself. ' +
+    'Every oa.ui function returns an element (put it anywhere) and takes ONE options object unless shown otherwise; an option it does not know is reported to you as an error. ' +
+    'FIRST HELPERS: await oa.ready() (sets lang and dir; call it first) · oa.strings({en:{…},ar:{…}}) → t(key,{n}) · ' +
     'oa.feed(ids, state => render(state)) loads the saved reading at once, reads a never-read source by itself, and gives {refresh()}; state = {items:[…each with .source = adapter id], loading, sources:{id:{ok,problem,fetchedAt,loading,count}}} · ' +
-    'oa.thumb(url, alt) → a lazy <img class="oa-thumb"> · oa.ago(dateOrText) → localized "3 hours ago" (never throws) · const box = await oa.saved(key, initial); box.value…; box.save() keeps state between visits. ' +
-    'Classes: oa-bar (sticky header; put an <h1> first), oa-main, oa-row, oa-btn (+primary, quiet), oa-chip (aria-pressed="true" when on), oa-input, oa-grid (card grid), oa-list, oa-card (+row for thumbnail beside text, +done for dimmed), oa-thumb, oa-title, oa-text, oa-meta, oa-muted, oa-badge, oa-section (with an <h2>), oa-columns + oa-column (a board; add class "over" while dragging over one), oa-empty, oa-note (a problem), oa-status. Colours are CSS variables: --oa-bg, --oa-surface, --oa-text, --oa-muted, --oa-line, --oa-accent, --oa-soft; light and dark are handled. Add your own <style> only for what the kit lacks. ' +
-    'A complete small app, to copy the shape of: ' +
-    '<body><header class="oa-bar"><h1 id="title"></h1><input id="q" class="oa-input" type="search"><button id="refresh" class="oa-btn primary"></button></header><main class="oa-main"><p id="status" class="oa-status"></p><div id="problems" class="oa-list"></div><div id="list" class="oa-grid"></div></main>' +
-    '<script>(async () => { await oa.ready(); const t = oa.strings({ en: { title: "My videos", search: "Search", refresh: "Refresh", loading: "Reading…", count: "{n} videos", empty: "Nothing to show yet.", seen: "Seen" }, ar: { title: "فيديوهاتي", search: "ابحث", refresh: "حدّث", loading: "جاري القراءة…", count: "{n} فيديو", empty: "ما فيه شي للحين.", seen: "شفته" } }); ' +
-    'const $ = (id) => document.getElementById(id); document.title = $("title").textContent = t("title"); $("q").placeholder = t("search"); $("refresh").textContent = t("refresh"); const seen = await oa.saved("seen", {}); let state = { items: [], sources: {}, loading: true }; ' +
-    'function render() { const q = $("q").value.trim().toLowerCase(); const items = state.items.filter((i) => !q || (i.title + " " + i.channel).toLowerCase().includes(q)); $("status").textContent = state.loading ? t("loading") : t("count", { n: items.length }); $("refresh").disabled = state.loading; ' +
-    '$("problems").replaceChildren(...Object.values(state.sources).filter((s) => s.problem).map((s) => oa.h("p", { class: "oa-note", text: s.problem }))); ' +
-    '$("list").replaceChildren(...(items.length ? items.map((i) => oa.h("button", { class: "oa-card" + (seen.value[i.url] ? " done" : ""), onclick: () => { seen.value[i.url] = true; seen.save(); render(); oa.view(i.url); } }, oa.thumb(i.thumbnail, i.title), oa.h("span", { class: "oa-title", text: i.title }), oa.h("span", { class: "oa-meta" }, oa.h("span", { text: i.channel }), oa.h("span", { text: oa.ago(i.published) })))) : [oa.h("p", { class: "oa-empty", text: state.loading ? t("loading") : t("empty") })])); } ' +
-    'const feed = oa.feed(["youtube.subscriptions"], (s) => { state = s; render(); }); $("q").oninput = render; $("refresh").onclick = () => feed.refresh(); })();</script></body>';
+    'oa.ago(dateOrText) → localized "3 hours ago" · const box = await oa.saved(key, initial); box.value…; box.save() keeps state between visits · oa.h(tag,{class,text,onclick,…},…children) for the rare element no component covers · oa.thumb(url, alt) → a lazy picture. ' +
+    'PAGE: const page = oa.ui.page({title, subtitle, actions:[button options], tabs, toolbar}); document.body.append(page) ONCE; page.show(…elements) replaces what is under the toolbar on every render, so the search box keeps its focus. ' +
+    'oa.ui.section({title, count, actions}, …children) · oa.ui.split(a, b) (two or more side by side, stacked on a phone) · oa.ui.surface(…children). ' +
+    'CONTROLS: oa.ui.toolbar(…controls) · oa.ui.search({onChange(text)}) · oa.ui.chips({items:["All", {id,label,count,source}], value, multiple, onChange(id)}) for filters · oa.ui.select({label, items, value, onChange(id)}) for sorting · oa.ui.tabs({items:[{id,label,count}], value, label, onChange(id)}) for views (give it to page as tabs) · oa.ui.button({label, icon, kind:"primary"|"quiet"|"danger", onclick, pressed, busy, iconOnly}); icons: search refresh close play open check star heart save up down alert inbox plus trash edit more filter next back reply clock hide. At most one primary button on a page. ' +
+    'ITEMS: oa.ui.grid(…cards) of oa.ui.card({title, text, image, shape:"tall"|"square", video, length:"12:40", source:item.source, meta:[author, oa.ago(date)], badge, url:item.url, play:true, done, onOpen(){…}, actions:[{label, icon, iconOnly, pressed, onclick}]}): the picture leads; with url a press opens the real item; with play:true a press on the picture plays the video in its place; onOpen runs first (mark it seen there); a card without an image becomes a text card. ALWAYS pass image when the source has one. ' +
+    'oa.ui.list(…rows) of oa.ui.row({title, text, image, icon, source, meta, badge, value, url, done, actions}) for messages, tasks, orders · oa.ui.badge(text, "good"|"warn"|"danger") · oa.ui.source(id) (the site\'s mark and name). ' +
+    'NUMBERS: oa.ui.stats(…tiles) of oa.ui.stat({label, value, delta:"+12%", good:"down" when less is better, note:"vs last week", trend:[numbers]}) · oa.ui.table({label, columns:[{key, label, type:"number"|"date"|"text", value(row), show(value,row), sortable}], rows, sort:{key,dir:"desc"}, onOpen(row)}) sorts itself and becomes blocks on a phone · oa.ui.chart({type:"line"|"bar", title, note, data:[{label,value}]}) or {labels, series:[{name, values}]} (at most 4), format(value): draws itself; use line for time, bar for comparing · oa.ui.number(value). ' +
+    'INPUT: oa.ui.form({fields:[{name, label, type:"text"|"textarea"|"number"|"date"|"select"|"checkbox", items, value, required, help}], submit, onSubmit(values)}). A <form> of your own NEVER submits in the sandbox. ' +
+    'STATES: oa.ui.content(state, items, items => element, {empty:{title,text,action}, skeleton:"cards"|"rows"|"stats"|"chart", onRetry}) gives, as an array for page.show(…), each failed source with its reason and a retry, the loading skeleton, the empty state, or your drawing; use it for every list from oa.feed · oa.ui.sources(state) is one line saying which sites were read and when · oa.ui.empty({title, text, icon, action}) · oa.ui.problem({source, text, onRetry}) · oa.ui.skeleton("rows", 5) · oa.ui.toast(text, {action:{label,onclick}}) after an action, with Undo when it can be undone · const w = oa.ui.modal({title, side:true for a drawer, actions}, …children); w.close(). ' +
+    'If the user asks for a colour: oa.ui.theme({accent:"#0a7d5a"}); it is made readable in both themes. For a layout tweak use the tokens: --oa-gap, --oa-1…--oa-7 (4–48px), --oa-bg, --oa-surface, --oa-text, --oa-muted, --oa-line, --oa-accent, --oa-soft. A board of columns: classes oa-columns and oa-column (with an <h2>; add "over" while dragging over one). ' +
+    'A COMPLETE APP, built from components only; copy its shape: ' +
+    '<body><script>(async () => { await oa.ready(); const ui = oa.ui; ' +
+    'const t = oa.strings({ en: { title: "My videos", refresh: "Refresh", all: "All", fresh: "Not seen", saved: "Saved", search: "Search videos", save: "Save", marked: "Saved", undo: "Undo", none: "No videos yet", noneText: "New videos from the channels you follow show up here." }, ar: { title: "فيديوهاتي", refresh: "تحديث", all: "الكل", fresh: "ما شفته", saved: "المحفوظ", search: "ابحث في الفيديوهات", save: "احفظ", marked: "انحفظ", undo: "تراجع", none: "ما فيه فيديوهات للحين", noneText: "الجديد من القنوات اللي تتابعها يظهر هنا." } }); ' +
+    'const seen = await oa.saved("seen", {}); const kept = await oa.saved("kept", {}); let state = { items: [], sources: {}, loading: true }; let view = "all"; let query = ""; ' +
+    'const page = ui.page({ title: t("title"), actions: [{ label: t("refresh"), icon: "refresh", onclick: () => feed.refresh() }], toolbar: ui.toolbar(ui.search({ label: t("search"), onChange: (text) => { query = text.trim().toLowerCase(); render(); } }), ui.chips({ label: t("title"), items: ["all", "fresh", "saved"].map((id) => ({ id, label: t(id) })), value: view, onChange: (id) => { view = id; render(); } })) }); document.body.append(page); ' +
+    'const keep = (item) => { kept.value[item.url] = !kept.value[item.url]; kept.save(); render(); if (kept.value[item.url]) ui.toast(t("marked"), { action: { label: t("undo"), onclick: () => keep(item) } }); }; ' +
+    'const card = (item) => ui.card({ title: item.title, image: item.thumbnail, source: item.source, meta: [item.channel, oa.ago(item.published)], url: item.url, play: true, done: seen.value[item.url], onOpen: () => { seen.value[item.url] = true; seen.save(); }, actions: [{ label: t("save"), icon: "save", iconOnly: true, pressed: Boolean(kept.value[item.url]), onclick: () => keep(item) }] }); ' +
+    'function render() { const items = state.items.filter((item) => (view === "all" || (view === "saved" ? kept.value[item.url] : !seen.value[item.url])) && (!query || (item.title + " " + item.channel).toLowerCase().includes(query))); ' +
+    'page.show(ui.sources(state), ui.content(state, items, (list) => ui.grid(list.map(card)), { empty: { title: t("none"), text: t("noneText") }, onRetry: () => feed.refresh() })); } ' +
+    'const feed = oa.feed(["youtube.subscriptions"], (next) => { state = next; render(); }); })();</script></body>';
