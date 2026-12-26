@@ -10,6 +10,8 @@ export {
   activeBoostScripts,
   allowBoost,
   wrapBoostScript,
+  heavyHabits,
+  usesSite,
   boostAppliesTo,
   boostCss,
   exportBoost,
@@ -23,10 +25,10 @@ export {
   validateBoost,
 } from './boosts.js';
 export type { ActiveBoost, Boost, BoostScript, BoostSummary } from './boosts.js';
-export { boostMatches, syncBoostScripts } from './boost-scripts.js';
-export type { UserScriptsApi } from './boost-scripts.js';
+export { boostMatches, syncBoostScripts, syncSiteWorld } from './boost-scripts.js';
+export type { ScriptingApi, UserScriptsApi } from './boost-scripts.js';
 export { BUILTIN_APPS } from './builtin/index.js';
-export { allowFramingInTab, appPageUrl, applyBoostScripts, boostScriptsAvailable, createChromeBrokerDeps, openAppTab, refreshAppSources } from './chrome-deps.js';
+export { allowFramingInTab, appPageUrl, applyBoostScripts, boostScriptsAvailable, createChromeBrokerDeps, openAppTab, refreshAppSources, startSiteTrial } from './chrome-deps.js';
 export type { ConfirmJob } from './chrome-deps.js';
 export { REFRESH_ALARM, appIdFromAlarm, nextRefresh, readRefreshPlan, refreshAlarmName, samePlan } from './refresh.js';
 export type { RefreshPlan } from './refresh.js';

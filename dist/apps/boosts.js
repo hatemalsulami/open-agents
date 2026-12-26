@@ -47,6 +47,9 @@ const REACHES_OUT = /url\s*\(|@import|image-set\s*\(|expression\s*\(|\\[0-9a-f]/
 // plain ways of doing so; it is a bar, not a wall, which is why the person is
 // asked before any script runs.
 const SCRIPT_REACHES_OUT = /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts|\beval\s*\(|new\s+Function|document\s*\.\s*cookie|RTCPeerConnection/;
+// A script tag or an inline handler would run in the site's own world, outside
+// the few things `site` offers. Refused for the same reason, and just as much a bar.
+const SCRIPT_LEAVES_ITS_WORLD = /createElement(?:NS)?\s*\([^)]*['"`]script['"`]|setAttribute\s*\(\s*['"`]on/i;
 export function validateBoost(input) {
     if (!isRecord(input))
         return { ok: false, errors: ['A boost must be a JSON object.'] };
@@ -87,6 +90,9 @@ export function validateBoost(input) {
         errors.push(`"script" may be at most ${BOOST_LIMITS.scriptBytes} bytes.`);
     else if (SCRIPT_REACHES_OUT.test(script)) {
         errors.push('A boost\'s script works on the page only: no fetch, XMLHttpRequest, WebSocket, sendBeacon, import(), eval, new Function or document.cookie.');
+    }
+    else if (SCRIPT_LEAVES_ITS_WORLD.test(script)) {
+        errors.push('A boost\'s script may not add script tags or inline handlers (setAttribute("on…")) to the page. Use addEventListener, and the site object (site.onPage, site.go, site.data, site.when, site.keep) to work with the site.');
     }
     if (!hide.length && !(css ?? '').trim() && !(script ?? ''))
         errors.push('A boost must hide something, carry some CSS, or carry a script.');
@@ -139,6 +145,7 @@ export async function syncActiveBoosts(store) {
  * openagent.onRoute(fn), called when the site moves to another page without
  * reloading, and openagent.whenReady(selector, fn), called once that element
  * exists. One light timer serves both; no watching of the whole page.
+ * `site` comes from site-bridge.ts, which is on the page before this runs.
  */
 export function wrapBoostScript(id, script) {
     const mark = `__openagentBoost_${id.replace(/[^A-Za-z0-9]/g, '_')}`;
@@ -149,7 +156,30 @@ export function wrapBoostScript(id, script) {
         `  setInterval(() => { if (location.href !== last) { last = location.href; for (const fn of routes) { try { fn(last); } catch (error) { __report(error); } } }\n` +
         `    for (let i = waits.length - 1; i >= 0; i--) { const found = document.querySelector(waits[i].selector); if (found) { const fn = waits[i].fn; waits.splice(i, 1); try { fn(found); } catch (error) { __report(error); } } } }, 300);\n` +
         `  return { press(selector, text) { const want = String(text == null ? '' : text).replace(/\\s+/g, ' ').trim(); for (const el of document.querySelectorAll(selector)) { if (el.closest('[id^="oa-"]')) continue; const has = (el.textContent || '').replace(/\\s+/g, ' ').trim(); if (!want || has === want) { el.click(); return true; } } for (const el of document.querySelectorAll(selector)) { if (!el.closest('[id^="oa-"]') && (el.textContent || '').includes(want)) { el.click(); return true; } } return false; }, onRoute(fn) { routes.push(fn); }, whenReady(selector, fn) { const found = document.querySelector(selector); if (found) { try { fn(found); } catch (error) { __report(error); } } else waits.push({ selector, fn }); } }; })();\n` +
-        `try {\n${script}\n} catch (error) { __report(error); } })();`);
+        // Handed over as a parameter, so a script with a "site" variable of its own still runs.
+        `((site) => { try {\n${script}\n} catch (error) { __report(error); } })(globalThis.__openAgentSite ? globalThis.__openAgentSite(__report) : undefined); })();`);
+}
+/** Whether a script uses the `site` object. Only then is anything put in the site's own world. */
+export const usesSite = (script) => /\bsite\b/.test(script) && /\b(?:onPage|go|data|when|keep)\b/.test(script);
+/**
+ * What a script does by itself that `site` does better: watching the whole
+ * page, which makes the site lag, or asking again and again on a timer. A
+ * watcher always has a replacement, so it is to be fixed; a timer may be a
+ * clock, so it is only pointed out.
+ */
+export function heavyHabits(script) {
+    const code = script.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+    const whole = String.raw `(?:window\s*\.\s*)?document(?:\s*\.\s*(?:body|documentElement|querySelector\s*\(\s*['"\x60](?:body|html)['"\x60]\s*\)))?`;
+    const names = [...code.matchAll(new RegExp(String.raw `([\w$]+)\s*=\s*${whole}\s*(?:[;,\n)]|$)`, 'g'))].map((match) => match[1].replace(/\$/g, '\\$&'));
+    const target = [whole, ...names].join('|');
+    const notes = [];
+    if (/\bMutationObserver\b/.test(code) && new RegExp(String.raw `\.\s*observe\s*\(\s*(?:${target})\s*,`).test(code)) {
+        notes.push('NOT DONE — your script watches the whole page with a MutationObserver, which makes the site lag. Use site.when(selector, fn) for elements that appear later, site.onPage(fn) for page changes and site.keep(element) to stay on the page, and take the observer out.');
+    }
+    if (/\bsetInterval\s*\(/.test(code)) {
+        notes.push('Your script uses setInterval. If it is there to wait for an element or notice a page change, use site.when(selector, fn) or site.onPage(fn) instead; keep it only for something that really runs on the clock.');
+    }
+    return notes;
 }
 /**
  * The scripts that should be running: one per applied boost that carries one.
@@ -159,7 +189,7 @@ export async function activeBoostScripts(store) {
     return (await listBoosts(store))
         .filter((boost) => applied(boost) && boost.script !== '')
         .map((boost) => {
-        return { id: boost.id, site: boost.site, code: wrapBoostScript(boost.id, boost.script) };
+        return { id: boost.id, site: boost.site, code: wrapBoostScript(boost.id, boost.script), usesSite: usesSite(boost.script) };
     });
 }
 /** The person allows a boost's script as it stands now. Returns false if there is nothing to allow. */
@@ -255,12 +285,22 @@ export const BOOST_GUIDE = 'A boost is {"id":"youtube-no-shorts","name":"…","d
     'It is applied on every page of that site and its subdomains, each time the user visits, until they switch it off. "hide" removes elements; "css" restyles (colours, sizes, spacing, layout, fonts already on the device); CSS may not load anything (no url(), @import, escapes). ' +
     'Use "script" ONLY when the user wants the site to DO something new that hiding and CSS cannot: a button, a keyboard shortcut, a counter, a limit, reordering, remembering something. Leave it out otherwise. ' +
     'The script is plain JavaScript run once on each page of the site after it loads, It sees the page\'s DOM and may use localStorage to remember things, but it cannot call the site\'s own functions and has no extension APIs. It works on the page only: no fetch, XMLHttpRequest, WebSocket, import(), eval or cookies (refused). ' +
-    'Sites like YouTube and dashboards change pages without reloading. Three helpers are there for that: openagent.onRoute(fn) runs fn each time the address changes, openagent.whenReady("css", fn) runs fn(element) once that element exists, and openagent.press("css", "label") presses the site\'s own element with that label and returns whether it found one. Use them instead of a MutationObserver on the whole page, which makes the site lag. Make every step safe to repeat (check whether your element is already there before adding it). Give what you add an id or class starting with "oa-". ' +
+    'The script is also given "site", to work with a site that draws itself and changes pages without reloading: ' +
+    'site.onPage(fn) calls fn(address) on every page change (not for the page it starts on, so call your function once yourself; the new page may not be drawn yet). ' +
+    'site.go("/orders") moves the site there through its own router, without a reload; only addresses of the same site. ' +
+    'site.data("/api/orders", fn) calls fn(json, {url}) with a copy of each JSON answer the site itself fetches whose address contains that text (or matches a regular expression), including answers that came before the script started; read only, passwords and tokens are covered, answers over 1 MB are left out. ' +
+    'site.when("css", fn) calls fn(element) once for each element that matches, now or later. ' +
+    'site.keep(element, "css of its parent") puts your element on the page and puts it back if the site\'s redraw removes it; without a parent it stays where you added it, or goes to the body. Each returns a function that stops it, except site.go. ' +
+    'Never write a MutationObserver on the whole page or a setInterval that waits for something: site.when and site.onPage do that once for everyone. ' +
+    'RECIPE, to move or rebuild a site\'s navigation: read the items with inspect_element, build your own list of links that call site.go, mark the current one in site.onPage, hide the original. ' +
+    'For example: const mark = () => { for (const a of bar.querySelectorAll("a")) a.toggleAttribute("aria-current", a.pathname === location.pathname); }; a.onclick = (e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); site.go(a.href); }; site.keep(bar, "body"); mark(); site.onPage(mark). ' +
+    'If the site\'s items are buttons with no address, press each once while you work and note the address it leads to; if it has none, use openagent.press. ' +
+    'Three older helpers are still there: openagent.onRoute(fn) runs fn each time the address changes, openagent.whenReady("css", fn) runs fn(element) once that element exists, and openagent.press("css", "label") presses the site\'s own element with that label and returns whether it found one. Make every step safe to repeat (check whether your element is already there before adding it). Give what you add an id or class starting with "oa-". ' +
     'WORK IN THE TAB FIRST: try_boost applies css and script to the open tab only, reports a script error if there is one, and returns a screenshot. Use it as often as needed, with no Allow, until the screenshot is right: the first time with css and script in full, after that with small "edits" to what was tried last. Then save_boost once, with from_try: true so nothing is written out again. Before writing any CSS or script, call inspect_element on the parts involved: it gives classes, attributes, computed colours and sizes, and the HTML, so nothing is guessed. ' +
     'TO MOVE OR REBUILD A PART OF A SITE (a nav turned into a side bar, a panel moved): do not restyle the site\'s own bar into a new shape and do not move its elements; the site redraws them, and its menus are placed for where the bar was. Build your own element instead, added to document.documentElement or document.body with an id starting with "oa-", and hide the old part with CSS (hide, do not remove: you will need it). ' +
-    'Fill yours from the real one, read at run time inside openagent.whenReady: the same sections in the same order, each icon cloned from the site (cloneNode(true)), the real logo, and the exact colours inspect_element reported; never emoji, never colours of your own. Keep everything the old part held: logo, every section, search, notifications, settings, profile. ' +
-    'How each item works: where the site has a link, make yours a link to the same address. Where the site has a BUTTON with no address, do not guess one and never write href="#": on a press call openagent.press("css of the site\'s buttons", "the item\'s label"), which finds the site\'s own item as it is now (hidden is fine) and presses it, so the site itself goes there. Where a button opens a menu, show that menu\'s links inside your element, under the item, instead of the site\'s floating panel. ' +
-    'Mark the current section, and mark it again in openagent.onRoute, by reading which one the site marks or by the address. Use logical CSS properties (inset-inline-end, padding-inline) so right-to-left pages come out right, and move the page content over by the width of what you added so nothing is covered. ' +
+    'Fill yours from the real one, read at run time inside site.when or openagent.whenReady: the same sections in the same order, each icon cloned from the site (cloneNode(true)), the real logo, and the exact colours inspect_element reported; never emoji, never colours of your own. Keep everything the old part held: logo, every section, search, notifications, settings, profile. ' +
+    'How each item works: where the site has a link, make yours a link to the same address. Where the site has a BUTTON with no address, do not guess one and never write href="#": use site.go with the address you saw it lead to, or on a press call openagent.press("css of the site\'s buttons", "the item\'s label"), which finds the site\'s own item as it is now (hidden is fine) and presses it, so the site itself goes there. Where a button opens a menu, show that menu\'s links inside your element, under the item, instead of the site\'s floating panel. ' +
+    'Mark the current section, and mark it again in site.onPage, by reading which one the site marks or by the address. Use logical CSS properties (inset-inline-end, padding-inline) so right-to-left pages come out right, and move the page content over by the width of what you added so nothing is covered. ' +
     'A try is not finished at the screenshot: USE what you built before saving. Press one of your items with click, take a screenshot, and check three things: the page went where the item says, your element is still there, and the right item is now the marked one. Then open one menu. Fix and try again until all of it holds. ' +
     'A boost with a script does NOT run until the user presses Allow on it in the Apps tab, and must be allowed again each time its script changes; say so to the user and wait. After a script changes, a page that already ran the old one shows the new one only when reloaded. ' +
     'Find the real selectors first: open the site in a tab and use find / query_dom; prefer stable tag names, attributes and :has() over generated class names. ' +

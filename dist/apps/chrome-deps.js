@@ -2,7 +2,7 @@
 // file under src/apps that touches chrome.* or the network.
 import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLastRuns, resolveView, runAdapter, saveLastRun, } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
-import { syncBoostScripts } from './boost-scripts.js';
+import { registerSiteWorld, SITE_BRIDGE_FILE, syncBoostScripts, syncSiteWorld } from './boost-scripts.js';
 import { getJob, readyToAct } from '../jobs/index.js';
 import { createBrowserPictureStore } from './pictures.js';
 import { getApp, isApproved } from './registry.js';
@@ -210,8 +210,18 @@ export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async
  * already open. Resolves to false when the browser does not let this
  * extension run scripts on sites yet.
  */
-export async function applyBoostScripts() {
+export function applyBoostScripts() {
+    // One at a time: saving a boost changes several stored things at once, and
+    // two rounds side by side would both register the same scripts.
+    applying = applying.then(applyNow, applyNow);
+    return applying;
+}
+let applying = Promise.resolve(false);
+async function applyNow() {
     const api = typeof chrome.userScripts?.getScripts === 'function' ? chrome.userScripts : null;
+    // The site object has to be there before the boosts that use it.
+    if (api)
+        await syncSiteWorld(createChromeStore(), api, chrome.scripting).catch((error) => console.warn('[OpenAgent] the site object could not be set up', error));
     const { available, started } = await syncBoostScripts(createChromeStore(), api);
     if (!available || !started.length || typeof api?.execute !== 'function')
         return available;
@@ -229,10 +239,16 @@ export async function applyBoostScripts() {
             if (!boostAppliesTo(script.site, host))
                 continue;
             // A tab that cannot be scripted (still loading, an error page) picks the boost up on its next load.
-            await api.execute({ target: { tabId: tab.id }, js: [{ code: script.code }], world: 'USER_SCRIPT' }).catch(() => undefined);
+            await api.execute({ target: { tabId: tab.id }, js: [...(script.usesSite ? [{ file: SITE_BRIDGE_FILE }] : []), { code: script.code }], world: 'USER_SCRIPT' }).catch(() => undefined);
         }
     }
     return true;
+}
+/** Gives one host the `site` object while a boost is being tried there. Returns what takes it off again. */
+export async function startSiteTrial(host) {
+    const set = (matches) => registerSiteWorld('site-trial', matches, chrome.userScripts, chrome.scripting, false);
+    await set([`*://${host}/*`]);
+    return () => set([]).catch(() => undefined);
 }
 /** Whether the browser lets this extension run boost scripts. */
 export async function boostScriptsAvailable() {

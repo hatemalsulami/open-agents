@@ -12,7 +12,7 @@ import {
   saveLastRun,
 } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
-import { syncBoostScripts, type UserScriptsApi } from './boost-scripts.js';
+import { registerSiteWorld, SITE_BRIDGE_FILE, syncBoostScripts, syncSiteWorld, type ScriptingApi, type UserScriptsApi } from './boost-scripts.js';
 import { getJob, readyToAct } from '../jobs/index.js';
 import type { BrokerDeps, JobCard } from './broker.js';
 import type { Players } from './players.js';
@@ -37,8 +37,9 @@ declare const chrome: {
   windows: { update(windowId: number, options: { focused: boolean }): Promise<unknown> };
   /** Absent until the person lets the extension run scripts on sites (a switch on its page in chrome://extensions). */
   userScripts?: UserScriptsApi & {
-    execute?(injection: { target: { tabId: number }; js: { code: string }[]; world: 'USER_SCRIPT' }): Promise<unknown>;
+    execute?(injection: { target: { tabId: number }; js: ({ code: string } | { file: string })[]; world: 'USER_SCRIPT' }): Promise<unknown>;
   };
+  scripting: ScriptingApi;
   declarativeNetRequest: {
     getSessionRules(): Promise<Array<{ id: number; condition: { tabIds?: number[] } }>>;
     updateSessionRules(change: { removeRuleIds?: number[]; addRules?: unknown[] }): Promise<void>;
@@ -272,8 +273,19 @@ export function createChromeBrokerDeps(
  * already open. Resolves to false when the browser does not let this
  * extension run scripts on sites yet.
  */
-export async function applyBoostScripts(): Promise<boolean> {
+export function applyBoostScripts(): Promise<boolean> {
+  // One at a time: saving a boost changes several stored things at once, and
+  // two rounds side by side would both register the same scripts.
+  applying = applying.then(applyNow, applyNow);
+  return applying;
+}
+
+let applying: Promise<boolean> = Promise.resolve(false);
+
+async function applyNow(): Promise<boolean> {
   const api = typeof chrome.userScripts?.getScripts === 'function' ? chrome.userScripts : null;
+  // The site object has to be there before the boosts that use it.
+  if (api) await syncSiteWorld(createChromeStore(), api, chrome.scripting).catch((error: unknown) => console.warn('[OpenAgent] the site object could not be set up', error));
   const { available, started } = await syncBoostScripts(createChromeStore(), api);
   if (!available || !started.length || typeof api?.execute !== 'function') return available;
   for (const tab of await chrome.tabs.query({})) {
@@ -287,10 +299,17 @@ export async function applyBoostScripts(): Promise<boolean> {
     for (const script of started) {
       if (!boostAppliesTo(script.site, host)) continue;
       // A tab that cannot be scripted (still loading, an error page) picks the boost up on its next load.
-      await api.execute({ target: { tabId: tab.id }, js: [{ code: script.code }], world: 'USER_SCRIPT' }).catch(() => undefined);
+      await api.execute({ target: { tabId: tab.id }, js: [...(script.usesSite ? [{ file: SITE_BRIDGE_FILE }] : []), { code: script.code }], world: 'USER_SCRIPT' }).catch(() => undefined);
     }
   }
   return true;
+}
+
+/** Gives one host the `site` object while a boost is being tried there. Returns what takes it off again. */
+export async function startSiteTrial(host: string): Promise<() => Promise<void>> {
+  const set = (matches: string[]): Promise<void> => registerSiteWorld('site-trial', matches, chrome.userScripts!, chrome.scripting, false);
+  await set([`*://${host}/*`]);
+  return () => set([]).catch(() => undefined);
 }
 
 /** Whether the browser lets this extension run boost scripts. */

@@ -433,13 +433,13 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'try_boost',
     description:
-      'Try a change to the site in the open tab WITHOUT saving it and without asking the user for anything: the tab is loaded afresh, the css, hide list and script are applied to it, and you get back any script error and a screenshot. Send css and script in full only the first time. To fix something after that, send only "edits" (small find/replace pairs against what you tried last): it is much faster than writing the script out again. When the screenshot is right, call save_boost with from_try: true, which saves exactly what was tried last without you sending it again. Nothing tried here stays: it is gone when the tab reloads. Same rules for css and script as save_boost. If a saved boost for this site is on, name it in "instead_of" so it is switched off while you work.',
+      'Try a change to the site in the open tab WITHOUT saving it and without asking the user for anything: the tab is loaded afresh, the css, hide list and script are applied to it, and you get back any script error and a screenshot. Send css and script in full only the first time. To fix something after that, send only "edits" (small find/replace pairs against what you tried last): it is much faster than writing the script out again. When the screenshot is right, call save_boost with from_try: true, which saves exactly what was tried last without you sending it again. Nothing tried here stays: it is gone when the tab reloads. Same rules for css and script as save_boost. To move or rebuild a site\'s navigation: read the items with inspect_element, build your own list of links that call site.go, mark the current one in site.onPage, hide the original. A script that watches the whole page with a MutationObserver, or waits with setInterval, is flagged: use site.when and site.onPage. If a saved boost for this site is on, name it in "instead_of" so it is switched off while you work.',
     input_schema: {
       type: 'object',
       properties: {
         css: { type: 'string', description: 'CSS to apply.' },
         hide: { type: 'array', items: { type: 'string' }, description: 'Selectors to hide.' },
-        script: { type: 'string', description: 'JavaScript to run, as in a boost (openagent.onRoute and openagent.whenReady are available).' },
+        script: { type: 'string', description: 'JavaScript to run, as in a boost (the site object is available: site.onPage, site.go, site.data, site.when, site.keep; so are openagent.onRoute, whenReady and press).' },
         edits: {
           type: 'array',
           description: 'To change what you tried last WITHOUT sending it all again: small replacements in the last tried script or css. Leave css and script out when you use this.',
@@ -1647,13 +1647,15 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       let scriptNote = '';
       const tryId = 'oa-try';
       const scripts = typeof chrome.userScripts?.register === 'function' ? chrome.userScripts : null;
-      const clearTry = async () => { try { await scripts?.unregister({ ids: [tryId] }); } catch { /* not there */ } };
+      let endSiteTrial = async () => {};
+      const clearTry = async () => { await endSiteTrial(); try { await scripts?.unregister({ ids: [tryId] }); } catch { /* not there */ } };
       if (checked.boost.script) {
         if (!scripts) {
           scriptNote = 'This browser does not let OpenAgent run scripts on sites yet, so only the css was tried. Ask the user to open chrome://extensions, press Details on OpenAgent and switch on "Allow User Scripts"; then try again.';
         } else {
           try {
             await clearTry();
+            if (apps.usesSite(checked.boost.script)) endSiteTrial = await apps.startSiteTrial(host);
             await scripts.register([{ id: tryId, matches: [`*://${host}/*`], js: [{ code: apps.wrapBoostScript(`try-${Date.now()}`, checked.boost.script) }], runAt: 'document_idle', world: 'USER_SCRIPT' }]);
           } catch (error) {
             scriptNote = `The script could not be started (${error.message}), so only the css was tried. If it says user scripts are not allowed, ask the user to open chrome://extensions, press Details on OpenAgent and switch on "Allow User Scripts".`;
@@ -1710,14 +1712,15 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const found = probe?.result ?? {};
       if (found.error) scriptNote = `SCRIPT ERROR — fix it and try again: ${found.error.replace(/^try-\d+: /, '')}`;
       else if (checked.boost.script && !scriptNote && !found.ran) scriptNote = 'SCRIPT DID NOT START — it is almost certainly not valid JavaScript (a syntax error stops the whole script before any of it runs). Read it again, fix it and try again.';
-      else if (checked.boost.script && !scriptNote) scriptNote = found.added ? `The script ran without an error and the page now holds ${found.added} element(s) of yours (id or class starting with "oa-").` : 'The script ran without an error but NOTHING of yours is on the page (no element with an id or class starting with "oa-"). The page probably draws itself after your script starts, or draws again and wipes what you added: build inside openagent.whenReady(selector, fn), add your element to document.body or document.documentElement, not inside the site\'s own containers, and give it an id starting with "oa-".';
+      else if (checked.boost.script && !scriptNote) scriptNote = found.added ? `The script ran without an error and the page now holds ${found.added} element(s) of yours (id or class starting with "oa-").` : 'The script ran without an error but NOTHING of yours is on the page (no element with an id or class starting with "oa-"). The page probably draws itself after your script starts, or draws again and wipes what you added: build inside site.when(selector, fn), add your element with site.keep(element, "body"), not inside the site\'s own containers, and give it an id starting with "oa-".';
       if (found.twice?.length >= 2) notes.push(`NOT DONE — the old part is still showing: ${found.twice.map((text) => `"${text}"`).join(', ')} appear both in what you added and in the site's own bar. Hide the site's old part with css (inspect_element gives its selector) and try again.`);
-      if (found.dead?.length) notes.push(`NOT DONE — ${found.dead.length} of your items go nowhere (a link with no address or "#"): ${found.dead.map((text) => `"${text}"`).join(', ')}. If the site's own item is a button, make yours call openagent.press("css of the site's buttons", "its label") on a press.`);
+      if (found.dead?.length) notes.push(`NOT DONE — ${found.dead.length} of your items go nowhere (a link with no address or "#"): ${found.dead.map((text) => `"${text}"`).join(', ')}. If the site's own item is a button, make yours call site.go("/its-address") on a press, or openagent.press("css of the site's buttons", "its label") when it has no address.`);
       if (found.covered) notes.push(`NOT DONE — what you added sits on top of the page's content (it covers "${found.covered}"). Move the page content over by the width of what you added.`);
       const code = checked.boost.script;
-      if (code && /location\s*\.\s*(href\s*=|assign\s*\(|replace\s*\()|location\s*=[^=]/.test(code)) notes.push('Your script sets location itself, which loads the whole site again on every press (slow, and it flashes). Where the site has its own link or button for that place, press that one instead (find it at press time and call .click()), so the site moves without reloading.');
-      if (code && /oa-/.test(code) && !/openagent\s*\.\s*onRoute/.test(code)) notes.push(`${/active|current|selected/i.test(code + checked.boost.css) ? 'NOT DONE — your' : 'Your'} script never uses openagent.onRoute, so on a site that changes pages without reloading, the marked item will be wrong after the first move. Mark the current item inside openagent.onRoute as well.`);
-      if (code && /oa-/.test(code) && !/openagent\s*\.\s*whenReady/.test(code) && /<svg|viewBox|innerHTML\s*=/.test(code)) notes.push('Your script writes the icons, labels or addresses out by hand. Copied by hand they go stale the day the site changes its menu: read them from the site at run time inside openagent.whenReady (clone the icons, take the labels and links from the real items).');
+      if (code && /location\s*\.\s*(href\s*=|assign\s*\(|replace\s*\()|location\s*=[^=]/.test(code)) notes.push('Your script sets location itself, which loads the whole site again on every press (slow, and it flashes). Use site.go("/address") instead, or press the site\'s own item with openagent.press, so the site moves without reloading.');
+      if (code) notes.push(...apps.heavyHabits(code));
+      if (code && /oa-/.test(code) && !/\bonRoute\b|\bonPage\b/.test(code)) notes.push(`${/active|current|selected/i.test(code + checked.boost.css) ? 'NOT DONE — your' : 'Your'} script never uses site.onPage, so on a site that changes pages without reloading, the marked item will be wrong after the first move. Mark the current item inside site.onPage as well.`);
+      if (code && /oa-/.test(code) && !/\bwhenReady\b|\bsite\s*\.\s*when\b/.test(code) && /<svg|viewBox|innerHTML\s*=/.test(code)) notes.push('Your script writes the icons, labels or addresses out by hand. Copied by hand they go stale the day the site changes its menu: read them from the site at run time inside site.when (clone the icons, take the labels and links from the real items).');
       if (code && /\p{Extended_Pictographic}/u.test(code + checked.boost.css)) notes.push('NOT DONE — your script or css uses emoji as icons or as a logo. Take the site\'s real ones: clone its svg or img elements at run time (cloneNode(true)).');
       if (found.overflow) notes.push('The page is now wider than the window (it scrolls sideways): something you added or moved is pushing it out.');
       // What is still open after this trial. A boost is not saved over these.
