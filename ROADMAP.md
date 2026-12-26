@@ -392,7 +392,7 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | merged to lead branch |
 | E | Real pieces of sites inside apps: a live, signed-in part of a real page (a post, a video, a table) inside an app card | `claude/oa-site-pieces` | merged to lead branch 2026-12-26, untried on real sites |
 | F | Boosts in the site's own world: hooks for page changes and the site's data, so a boost can rebuild a part of a site | `claude/oa-site-world` | merged to lead branch 2026-12-26, untried on real sites |
-| G | A design system for apps: real components the agent must build from, and a look check before it answers | `claude/oa-design-system` | started 2026-12-26 |
+| G | A design system for apps: real components the agent must build from, and a look check before it answers | `claude/oa-design-system` | merged to lead branch 2026-12-26, untried on real sites |
 | H | Site memory: a few lines kept per site after a task, loaded only on that site, readable and editable by the person | `claude/oa-site-memory` | merged to lead branch 2026-12-26, untried on real sites |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
@@ -494,6 +494,16 @@ met a real site or a real model.
   costs about 2,000 characters on every run for the brief and tools. The
   saving in steps is unproven: run one task twice on a real site and compare
   step counts in the build log.
+
+- *Design system* (piece G): pages are composed from `oa.ui.*` (page,
+  section, tabs, toolbar, search, chips, card, row, stats, table, chart,
+  form, empty, problem, skeleton, toast, modal) over shared tokens, light
+  and dark, Arabic and English, 360px to a full tab. `save_app` now reports
+  a page that brings its own styling, and a look check (overflow, cut text,
+  targets under 40px, contrast, unsized pictures) at the open width and at
+  390px. The phone-width check now really narrows the page, so it finds
+  faults it used to miss. My feed is rebuilt on the kit (version 4). About
+  63 KB of kit per app page; system fonts only.
 
 ### Extension or our own browser: decided on 2026-12-26, stay an extension for now
 
