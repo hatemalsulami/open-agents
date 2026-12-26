@@ -467,3 +467,22 @@ body.embed .bar, body.embed #sessions, body.embed #new-chat { display: none !imp
 .ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 20px; }
 .idea { padding: 6px 12px; min-block-size: 32px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: 0.8125rem; cursor: pointer; }
 .idea:hover, .idea:focus-visible { color: var(--ink); background: var(--wash); }
+
+/* What OpenAgent remembers about sites (Settings). */
+.memory-sites:empty { display: none; }
+.memory-sites { border-block-end: 1px solid var(--line); margin-block-end: 10px; }
+.memory-site { border-block-start: 1px solid var(--line); }
+.memory-site > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 9px; cursor: pointer; list-style: none; }
+.memory-site > summary::-webkit-details-marker { display: none; }
+.memory-site > summary:hover strong { color: var(--accent); }
+.memory-site strong { font-weight: 500; min-inline-size: 0; overflow-wrap: anywhere; }
+.memory-site summary span { color: var(--muted); font-size: var(--step--1); white-space: nowrap; }
+.memory-notes { list-style: none; padding: 0; }
+.memory-note { padding-block: 8px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); margin-block-end: 8px; }
+.memory-kind, .memory-held { color: var(--muted); font-size: var(--step--1); }
+.memory-text { overflow-wrap: anywhere; }
+.memory-note textarea { inline-size: 100%; margin-block: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); resize: vertical; }
+.memory-refused { color: var(--alert); font-size: var(--step--1); }
+.memory-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-block-start: 4px; }
+.memory-row .memory-held { margin-inline-end: auto; }
+.memory-site > .button { margin-block-end: 12px; }

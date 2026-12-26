@@ -3,6 +3,7 @@
 // did, how long each step took, what its checks found and how it ended.
 // It keeps no page contents and no tool inputs, only what is needed to judge
 // a run. Pure functions plus a store; nothing here touches chrome.*.
+import { listSites } from '../memory/index.js';
 const LOG_KEY = 'buildlog.runs';
 export const LOG_MAX = 300;
 const text = (value, max) => (typeof value === 'string' ? value : '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -196,11 +197,12 @@ export async function clearRuns(store) {
 export async function exportLog(store, about) {
     const runs = await listRuns(store);
     return {
-        what: 'OpenAgent build log. One record per request made of the agent. No page contents and no tool inputs are kept. Read "summary" first, then the runs rated "bad" and their notes.',
+        what: 'OpenAgent build log. One record per request made of the agent. No page contents and no tool inputs are kept. Read "summary" first, then the runs rated "bad" and their notes. "siteMemory" is what the agent remembers about how each site works.',
         exportedAt: new Date().toISOString(),
         ...about,
         summary: summarizeLog(runs),
         runs,
+        siteMemory: await listSites(store),
     };
 }
 // ---- keeping a conversation across a restart

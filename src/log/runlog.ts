@@ -5,6 +5,7 @@
 // a run. Pure functions plus a store; nothing here touches chrome.*.
 
 import type { KeyValueStore } from '../adapters/types.js';
+import { listSites } from '../memory/index.js';
 
 /** An entry of a session's event list, as the service worker records it. */
 export interface LoggedEvent {
@@ -266,11 +267,12 @@ export async function clearRuns(store: KeyValueStore): Promise<void> {
 export async function exportLog(store: KeyValueStore, about: Record<string, unknown>): Promise<Record<string, unknown>> {
   const runs = await listRuns(store);
   return {
-    what: 'OpenAgent build log. One record per request made of the agent. No page contents and no tool inputs are kept. Read "summary" first, then the runs rated "bad" and their notes.',
+    what: 'OpenAgent build log. One record per request made of the agent. No page contents and no tool inputs are kept. Read "summary" first, then the runs rated "bad" and their notes. "siteMemory" is what the agent remembers about how each site works.',
     exportedAt: new Date().toISOString(),
     ...about,
     summary: summarizeLog(runs),
     runs,
+    siteMemory: await listSites(store),
   };
 }
 
