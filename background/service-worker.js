@@ -16,6 +16,7 @@ import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, st
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode, warmClaudeCode } from './harness.js';
 import { connectorRequest } from './connector.js';
+import { changeMemory, startingNotes } from './site-memory.js';
 import { BOOST_KEYS, appIdFromAlarm, applyBoostScripts, isApproved as appIsApproved, listApps as listSavedApps, getApp as getSavedApp, nextRefresh, refreshAlarmName, refreshAppSources, REFRESH_ALARM, syncActiveBoosts } from '../dist/apps/index.js';
 import { createChromeStore as createBoostStore } from '../dist/adapters/index.js';
 import { addRun, annotateRun, clearRuns, eventsToKeep, exportLog, listRuns, summarizeRun } from '../dist/log/index.js';
@@ -167,6 +168,12 @@ async function pageForVoice(context) {
   }
 }
 
+// Said to the built-in agent with each request; Claude Code has the same two
+// sentences in its own brief (connector/server.mjs).
+const MEMORY_READ_BRIEF = 'When you are given "What you learned here before" about a site, read those notes first and skip probing the page for whatever they cover.';
+const MEMORY_SAVE_BRIEF =
+  'After a job that needed probing (finding a page, a selector or a data address by trial), call remember_site once with what held.';
+
 /** Hands the task to Claude Code on this computer and relays its steps. */
 // What a spoken command adds to the task. The person is watching and wants it
 // done now, so the agent is handed the page it would otherwise have to read,
@@ -203,6 +210,7 @@ async function runHarnessTask(session, text, userTabId, { voice = false, quick =
   // Telling the agent where it is saves it a wasted step, and tells it what
   // "this page" means when it was given a tab of its own.
   const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
+  const learned = await startingNotes(session.connectorContext, tabId);
   const situated =
     `${text}\n\n[Browser context: ${await describeStartingTab(tabId)}` +
     (keptOutOf?.url && keptOutOf.url !== 'about:blank'
@@ -210,6 +218,7 @@ async function runHarnessTask(session, text, userTabId, { voice = false, quick =
         'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
       : '') +
     ']' +
+    (learned ? `\n\n${learned}` : '') +
     (instant ? `\n\n[${widget ? WIDGET_BRIEF : VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
   const run = runWithClaudeCode({
     fast: instant,
@@ -344,7 +353,6 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   const situated =
     `${text}\n\n[Browser context: ${await describeStartingTab(session.tabId)}]` +
     describeScopeForModel(scope);
-  session.messages.push({ role: 'user', content: [{ type: 'text', text: situated }] });
   setStatus(session, 'running');
 
   const run = new AgentRun({
@@ -380,6 +388,10 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   session.run = run;
 
   try {
+    const learned = await startingNotes(run.ctx, session.tabId);
+    // A small model is given fewer tools, and saving notes is not one of them.
+    const brief = provider.preferCompactTools ? MEMORY_READ_BRIEF : `${MEMORY_READ_BRIEF} ${MEMORY_SAVE_BRIEF}`;
+    session.messages.push({ role: 'user', content: [{ type: 'text', text: `${situated}${learned ? `\n\n${learned}` : ''}\n\n[${brief}]` }] });
     await run.run();
     setStatus(session, 'idle');
     emitTo(session, { kind: 'done', stopped: run.stopped });
@@ -1238,6 +1250,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
     }
   })().then(sendResponse, (error) => sendResponse({ ok: false, text: String(error?.message || error) }));
+  return true;
+});
+
+// ---------------------------------------------------------------- site memory
+// Settings asks for changes here. A page's own script can send messages too, so only the extension's pages are heard.
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type !== 'oa-memory' || !sender.url?.startsWith(chrome.runtime.getURL(''))) return undefined;
+  changeMemory(msg).then(sendResponse, () => sendResponse({ ok: false }));
   return true;
 });
 

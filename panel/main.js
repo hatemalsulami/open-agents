@@ -10,6 +10,7 @@ import { createAgentView } from './agent-view.js';
 import { createAppsView } from './apps-view.js';
 import { createFeedView } from './feed-view.js';
 import { createTasksView } from './tasks-view.js';
+import { createMemoryView } from './memory-view.js';
 
 const $ = (id) => document.getElementById(id);
 const VIEW_NAMES = ['apps', 'feed', 'agent', 'tasks', 'settings'];
@@ -27,6 +28,7 @@ function showView(name) {
     setupForm.load();
     renderConnector();
     renderWidget();
+    memory.refresh();
     agent.log.refresh();
   }
 }
@@ -61,6 +63,8 @@ const tasks = createTasksView({
   },
 });
 agent.onSessions((sessions) => tasks.update(sessions));
+
+const memory = createMemoryView({ list: $('memory-sites'), count: $('memory-count'), forgetAll: $('memory-forget-all') });
 
 const feed = createFeedView({
   list: $('feed-list'),
@@ -134,6 +138,7 @@ async function applyStoredLanguage() {
   tasks.refresh();
   renderConnector();
   renderWidget();
+  memory.refresh();
 }
 
 for (const button of document.querySelectorAll('#language [data-lang]')) {

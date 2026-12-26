@@ -11,6 +11,7 @@ import * as adapters from '../dist/adapters/index.js';
 import * as apps from '../dist/apps/index.js';
 import * as record from '../dist/record/index.js';
 import * as jobs from '../dist/jobs/index.js';
+import { arrivalNotes, forgetSiteNote, learnFrom, rememberSite } from './site-memory.js';
 
 const INPUT_TOOLS = new Set(['click', 'type_text', 'press_key']);
 
@@ -667,6 +668,38 @@ export const TOOL_DEFINITIONS = [
       required: ['id'],
     },
   },
+  {
+    name: 'remember_site',
+    description:
+      'Keep 1 to 5 short notes about the site in the current tab, so the next run there does not work it out again. Call it once, after you got something to work that took probing. Kinds: "page" (which address shows what), "selector" (a CSS selector that held, and what it matches), "data" (the address that feeds a list, and where the list is in the answer), "trap" (what looks right and is not), "how" (the way that worked). Write the selector or address exactly as you used it: later calls then confirm the note or drop it. Notes are about how the site works, never about the user: no names, emails, phone or order numbers, message contents, passwords, tokens or cookies. Put {id} where an address holds an identifier.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        notes: {
+          type: 'array',
+          description: '1 to 5 notes.',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['page', 'selector', 'data', 'trap', 'how'] },
+              text: { type: 'string', description: 'One sentence, at most 240 characters. Example: "Order rows on /orders are `table.orders tr[data-id]`".' },
+            },
+            required: ['kind', 'text'],
+          },
+        },
+      },
+      required: ['notes'],
+    },
+  },
+  {
+    name: 'forget_site_note',
+    description: 'Drop one note about the site in the current tab, by the id shown in "What you learned here before", when the page shows it is wrong.',
+    input_schema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'The note\'s id, e.g. "n4k2".' } },
+      required: ['id'],
+    },
+  },
 ];
 
 const PAGE_TOOLS = new Set([
@@ -1278,7 +1311,14 @@ export async function executeTool(name, input, ctx, options = {}) {
     on = (await chrome.tabs.get(ctx.tabId).catch(() => null))?.url || '';
     if (TARGET_TOOLS.has(name) && input?.ref) target = await callPageTool(ctx.tabId, 'describe_target', { ref: input.ref }).catch(() => undefined);
   }
-  const result = await runTool(name, input, ctx, options);
+  let result;
+  try {
+    result = await runTool(name, input, ctx, options);
+  } catch (error) {
+    await learnFrom(name, input, ctx, { error: String(error?.message || error) });
+    throw error;
+  }
+  await learnFrom(name, input, ctx, { text: result?.text });
   if (tracing && (!TARGET_TOOLS.has(name) || target)) {
     await jobs.traceStep(adapters.createChromeStore(), recordingOwner(ctx), {
       tool: name, input: plainInput(input), ...(target ? { target } : {}), on, says: describeAction(name, input, result?.text),
@@ -1288,7 +1328,9 @@ export async function executeTool(name, input, ctx, options = {}) {
     // Recording never fails the action it records.
     await captureForRecording(ctx, describeAction(name, input, result?.text)).catch(() => {});
   }
-  return result;
+  // On a site it has not been told about in this run, the agent gets that site's notes with the answer.
+  const learned = options.inBatch ? '' : await arrivalNotes(name, ctx);
+  return learned ? { ...result, text: `${result.text}\n\n${learned}` } : result;
 }
 
 async function runTool(name, input, ctx, { inBatch = false } = {}) {
@@ -1906,6 +1948,12 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       await apps.openAppTab(app.id);
       return { text: `Opened "${app.name}" in its own tab.` };
     }
+
+    case 'remember_site':
+      return { text: await rememberSite(input, ctx) };
+
+    case 'forget_site_note':
+      return { text: await forgetSiteNote(input, ctx) };
 
     case 'wait': {
       const seconds = Math.min(Math.max(input.seconds ?? 2, 0.5), 10);
