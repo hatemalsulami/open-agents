@@ -15,3 +15,5 @@ export { exportAll, exportApp, importFile } from './share.js';
 export { APP_GUIDE, buildAppPage, SDK_SOURCE } from './sdk.js';
 export { PICTURE_LIMITS, createBrowserPictureStore, createMemoryPictureStore, fitWithin, forgetPictures, pictureName, pictureSide, refuseFile, roomFor } from './pictures.js';
 export { KIT_CSS, KIT_GUIDE, KIT_SOURCE } from './kit.js';
+export { designFaults, lookFaults } from './kit-check.js';
+export { contrastOf, labelStep, layColour, niceScale, readableColour, readColour, readNumber, sortRows } from './kit-math.js';

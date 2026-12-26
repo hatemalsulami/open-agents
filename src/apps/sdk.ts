@@ -49,6 +49,7 @@ export const SDK_SOURCE = `(() => {
       overflowsSideways: root.scrollWidth > innerWidth + 4,
       emptyColumns: (() => { const out = []; for (const table of document.querySelectorAll('table')) { const rows = [...table.querySelectorAll('tbody tr')]; if (rows.length < 3) continue; const heads = [...table.querySelectorAll('thead th')].map((th) => th.innerText.trim()); const width = Math.max(...rows.map((row) => row.cells.length)); for (let i = 0; i < width; i++) { const blank = rows.every((row) => { const cell = row.cells[i]; return !cell || (/^[\\s\u2014\u2013\\-–—.…]*$/.test(cell.innerText) && !cell.querySelector('img, svg, button, input, a')); }); if (blank && heads[i]) out.push(heads[i]); } } return out.slice(0, 8); })(),
       pageHeight: root.scrollHeight,
+      look: (() => { try { return window.oa.ui.look(); } catch (error) { return null; } })(),
     } }, '*');
   });
   // The person's own pictures, kept per app under a name. A name is never an address.
@@ -182,7 +183,7 @@ export const buildAppPage = (html: string): string =>
 /** What an agent needs to know to write an app. Kept next to the library it describes. */
 export const APP_GUIDE =
   'An app is {"id":"calm-feed","name":"…","description":"one line","permissions":{"adapters":["youtube.subscriptions"]},"html":"<body>…</body>"}. ' +
-  '"html" is ONE page with inline <style> and <script>. It runs in a sandbox with NO network: no fetch, no external scripts, fonts, images, frames or embeds, and plain links do not work. ' +
+  '"html" is ONE page with an inline <script> that builds it from the kit\'s components (oa.ui, below). It runs in a sandbox with NO network: no fetch, no external scripts, fonts, images, frames or embeds, and plain links do not work. ' +
   'It reaches the browser only through window.oa (already defined when the page loads): ' +
   'await oa.adapters.last(id) (instant, the saved reading) and await oa.adapters.run(id) (reads the site now in a background tab; seconds) → {ok, items, fetchedAt, problem}; items are flat objects of strings whose fields list_adapters shows, so call list_adapters BEFORE writing and use only fields it lists; ' +
   'await oa.image(url) → a data: address for <img src>, only for an address an adapter returned; ' +
@@ -204,7 +205,7 @@ export const APP_GUIDE =
   'const result = await oa.act("reply-post", { post: item.url, words: box.value }); // the input names are the job\'s own, from list_jobs. The user is shown the job and these exact values and must say yes; resolves to {ok, text}; show text when not ok. ' +
   'Call oa.act only from a click, never when the page loads; give the user a box to write or edit the words first; do not build your own confirmation, the browser shows one. This is the ONLY way an app can change anything on a site. ' +
   '(3) FRESH DATA WITHOUT BEING ASKED: add "refresh": {"at": "07:30"} or {"everyMinutes": 60} (15 at least) beside "permissions". The sources are then read in the background while the browser is open, and oa.feed shows the saved reading at once. ' +
-  'START FROM THE COMPLETE EXAMPLE BELOW and change it into what was asked: keep its oa.ready, oa.strings, oa.feed and kit classes. ' +
+  'START FROM THE COMPLETE EXAMPLE BELOW and change it into what was asked: keep its oa.ready, oa.strings, oa.feed and oa.ui components. ' +
   KIT_GUIDE +
   ' Rules: every visible text goes through oa.strings with "en" and "ar" (Saudi Arabic) entries, whatever language the user wrote in; use CSS logical properties; it must work from 360px wide to a full tab; never innerHTML with data from a site. ' +
   'Make it a real app, not a list: give it what the request implies (search, filters or tabs, grouping, sorting, marking or saving things, an empty state, each source’s problem shown). ' +
