@@ -390,6 +390,10 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | B | Actions without asking: the agent records an action as a saved job itself, acts before it asks, and a starter set (like, save) | `claude/oa-actions` | merged to lead branch |
 | C | Pick by clicking: point at a part of a site and say hide, restyle or move. Also the widget itself: always on the right, hold opens the panel, one press fans out Ask, Pick, Summarize, Mute | `claude/oa-pick` | merged to lead branch |
 | D | Your own image in an app, and the Fast switch in the builder tab and home page | `claude/oa-image-fast` | merged to lead branch |
+| E | Real pieces of sites inside apps: a live, signed-in part of a real page (a post, a video, a table) inside an app card | `claude/oa-site-pieces` | started 2026-12-26 |
+| F | Boosts in the site's own world: hooks for page changes and the site's data, so a boost can rebuild a part of a site | `claude/oa-site-world` | started 2026-12-26 |
+| G | A design system for apps: real components the agent must build from, and a look check before it answers | `claude/oa-design-system` | started 2026-12-26 |
+| H | Site memory: a few lines kept per site after a task, loaded only on that site, readable and editable by the person | `claude/oa-site-memory` | started 2026-12-26 |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
