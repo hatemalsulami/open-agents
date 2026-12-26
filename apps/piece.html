@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    :root { color-scheme: light dark; }
+    html, body { block-size: 100%; margin: 0; }
+    /* A part taller than its box scrolls here; the site's own page does not. */
+    body { overflow: auto; overscroll-behavior: contain; }
+    #crop { position: relative; overflow: hidden; margin-inline: auto; inline-size: 100%; block-size: 100%; background: #fff; color-scheme: light; }
+    #site { position: absolute; border: 0; inline-size: 100%; block-size: 100%; inset: 0; transform-origin: 0 0; }
+  </style>
+</head>
+<body>
+  <!-- The in-between page of one piece of a site (see pieces.js). It has no
+       script: the host page, which shares its origin, names the sites the
+       frame may show, points it at the address and moves it so that only the
+       wanted part is inside the crop. An app cannot reach in here. -->
+  <!-- No allow-top-navigation: a site shown here cannot take over the app's tab. -->
+  <div id="crop">
+    <iframe id="site" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"
+            allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+  </div>
+</body>
+</html>

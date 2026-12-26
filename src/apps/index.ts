@@ -36,6 +36,8 @@ export { INSIGHT_LIMITS, brief, buildBriefPrompt, buildGroupPrompt, group, insig
 export type { Brief, BriefPoint, Group, InsightRequest } from './insight.js';
 export { PLAYER_LIMIT, PLAYER_REFUSED, playerAddress, readPlayerBox } from './players.js';
 export type { PlayerAddress, PlayerBox, PlayerEnd, PlayerRequest, Players } from './players.js';
+export { PIECE_LIMIT, PIECE_MARGIN, cropOf, fittingFrame, pieceAddress, pieceFramePolicy, pieceRefused, pieceSites, readPieceAsk, startingFrame } from './pieces.js';
+export type { PieceAsk, PieceRequest, Pieces } from './pieces.js';
 export { formatAppList } from './format.js';
 export { APP_LIMITS, validateApp } from './manifest.js';
 export { readingFromLastRun } from './readings.js';

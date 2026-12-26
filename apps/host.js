@@ -17,6 +17,7 @@ import {
 import { applyLanguage, getLanguage, isRtl, t } from '../ui/i18n.js';
 import { loadConfig } from '../ui/setup.js';
 import { createPictureChooser } from './pictures.js';
+import { createPieces } from './pieces.js';
 
 const $ = (id) => document.getElementById(id);
 const frame = $('frame');
@@ -123,6 +124,9 @@ const playerControls = {
   },
 };
 
+// ---- pieces: a live part of a real page, drawn over a box the app marked (see pieces.js)
+let pieceControls = null;
+
 // ---- "may it do this?": asked here, outside the app, before a job runs
 let answerAct = null;
 const closeAct = (answer) => {
@@ -214,6 +218,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 function run(app, deps) {
   const broker = createBroker(app, deps);
   playerControls.closed = (id) => broker.handle('player.close', { id });
+  pieceControls.closed = (id) => broker.handle('piece.close', { id });
   const page = buildAppPage(app.html);
   Object.assign(health, { state: 'running', version: app.version, startedAt: Date.now() });
   // Once it has drawn what it read, a small picture of it is kept for the launcher.
@@ -242,11 +247,11 @@ function run(app, deps) {
       inspections.delete(message.id);
       return;
     }
-    if (message?.type === 'oa:player:move') {
+    if (message?.type === 'oa:player:move' || message?.type === 'oa:piece:move') {
       try {
-        playerControls.move(String(message.id), readPlayerBox(message.box));
+        (message.type === 'oa:piece:move' ? pieceControls : playerControls).move(String(message.id), readPlayerBox(message.box));
       } catch {
-        // A box that is no rectangle is left where it was; the app closes the player itself.
+        // A box that is no rectangle is left where it was; the app closes what it drew itself.
       }
       return;
     }
@@ -292,7 +297,16 @@ async function start() {
   const id = new URLSearchParams(location.search).get('id') || '';
   const tab = await chrome.tabs.getCurrent();
   if (tab?.id !== undefined) await allowFramingInTab(tab.id);
-  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob, playerControls);
+  pieceControls = createPieces({
+    layer: playersLayer,
+    tabId: tab?.id,
+    place(node, box) {
+      placeLayer();
+      placePlayer(node, box);
+    },
+    ended: (id, reason) => frame.contentWindow?.postMessage({ type: 'oa:piece:ended', id, reason }, '*'),
+  });
+  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob, playerControls, pieceControls);
   deps.choosePicture = choosePicture;
   const app = await getApp(deps.store, id);
   if (!app) {
