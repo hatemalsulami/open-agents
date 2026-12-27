@@ -394,6 +394,9 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | F | Boosts in the site's own world: hooks for page changes and the site's data, so a boost can rebuild a part of a site | `claude/oa-site-world` | merged to lead branch 2026-12-26, untried on real sites |
 | G | A design system for apps: real components the agent must build from, and a look check before it answers | `claude/oa-design-system` | merged to lead branch 2026-12-26, untried on real sites |
 | H | Site memory: a few lines kept per site after a task, loaded only on that site, readable and editable by the person | `claude/oa-site-memory` | merged to lead branch 2026-12-26, untried on real sites |
+| I | Sources and saved jobs that notice a site changed: each answer is compared with the shape learned, a broken one is marked stale and said so, with a repair path | `claude/oa-site-drift` | started 2026-12-27 |
+| J | A tab group per agent: the tabs a running task owns are grouped and named, and the Tasks tab jumps to them | `claude/oa-tab-groups` | started 2026-12-27 |
+| K | Start without a terminal: Chrome starts the connector itself through native messaging, with the local port kept as a fallback | `claude/oa-native-start` | started 2026-12-27 |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
