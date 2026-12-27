@@ -397,6 +397,8 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | I | Sources and saved jobs that notice a site changed: each answer is compared with the shape learned, a broken one is marked stale and said so, with a repair path | `claude/oa-site-drift` | merged to lead branch 2026-12-27, untried on real sites |
 | J | A tab group per agent: the tabs a running task owns are grouped and named, and the Tasks tab jumps to them | `claude/oa-tab-groups` | merged to lead branch 2026-12-27, untried on real sites |
 | K | Start without a terminal: Chrome starts the connector itself through native messaging, with the local port kept as a fallback | `claude/oa-native-start` | merged to lead branch 2026-12-27, untried on real sites |
+| L | A data source keeps a drawn-page fallback: `suggest_adapter` and `save_adapter` record how to read the same list from the drawn page, so a source whose data address changed still shows something | `claude/oa-drawn-fallback` | started 2026-12-27 |
+| M | Loose ends: the Tasks check's timing race, "Show tabs" in the builder, an open player covering a dialog | `claude/oa-loose-ends` | started 2026-12-27 |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
