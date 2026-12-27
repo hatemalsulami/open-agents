@@ -58,6 +58,19 @@ export function createClaudeMapper() {
             }
         }
         if (line.type === 'result') {
+            // What the message cost, as Claude Code itself reports it.
+            const used = isRecord(line.usage) ? line.usage : {};
+            const amount = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+            events.push({
+                kind: 'usage',
+                usage: {
+                    input: amount(used.input_tokens) + amount(used.cache_creation_input_tokens),
+                    output: amount(used.output_tokens),
+                    cached: amount(used.cache_read_input_tokens),
+                    costUsd: amount(line.total_cost_usd),
+                    turns: amount(line.num_turns),
+                },
+            });
             if (typeof line.session_id === 'string')
                 events.push({ kind: 'conversation', id: line.session_id });
             if (line.is_error === true) {

@@ -23,8 +23,8 @@ async function ensureOffscreen() {
   creating = chrome.offscreen
     .createDocument({
       url: OFFSCREEN_PATH,
-      reasons: ['WORKERS'],
-      justification: 'Runs on-device language models (WebGPU / Chrome built-in AI), which are unavailable in a service worker.',
+      reasons: ['WORKERS', 'USER_MEDIA'],
+      justification: 'Runs on-device language models (WebGPU / Chrome built-in AI), and listens to the microphone for spoken requests; neither is available in a service worker.',
     })
     .catch((err) => {
       // A concurrent create wins the race; that is fine.
@@ -35,6 +35,12 @@ async function ensureOffscreen() {
     });
 
   return creating;
+}
+
+/** Sends a listening request to the hidden page, creating it first. */
+export async function voiceRequest(payload) {
+  await ensureOffscreen();
+  await chrome.runtime.sendMessage({ ...payload, __oaVoice: true, target: 'offscreen' }).catch(() => {});
 }
 
 /** Bridge object handed to LocalProvider. */

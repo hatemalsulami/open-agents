@@ -3,6 +3,7 @@
 // it failed — stale data with a warning beats an empty screen.
 
 import type { Item, KeyValueStore, RunResult } from './types.js';
+import { inTurn } from './in-turn.js';
 
 const RESULTS_KEY = 'adapters.results';
 const MAX_ITEMS = 60;
@@ -21,7 +22,11 @@ export async function readLastRuns(store: KeyValueStore): Promise<LastRuns> {
   return (await store.get<LastRuns>(RESULTS_KEY)) ?? {};
 }
 
-export async function saveLastRun(store: KeyValueStore, result: RunResult): Promise<LastRun> {
+export function saveLastRun(store: KeyValueStore, result: RunResult): Promise<LastRun> {
+  return inTurn(RESULTS_KEY, () => writeLastRun(store, result));
+}
+
+async function writeLastRun(store: KeyValueStore, result: RunResult): Promise<LastRun> {
   const all = await readLastRuns(store);
   const previous = all[result.adapterId];
   const next: LastRun = result.ok
