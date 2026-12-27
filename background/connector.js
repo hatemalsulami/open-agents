@@ -7,6 +7,7 @@
 
 import { TOOL_DEFINITIONS, executeTool } from './tools.js';
 import { createScope } from './scope.js';
+import { addPlace, dropPlace, isTaken, runEnded, runStarted, tabRules, usedTab } from './tab-owners.js';
 
 const SETTINGS_KEY = 'connector';
 const STATUS_KEY = 'connectorStatus';
@@ -18,36 +19,88 @@ export const DEFAULT_PORT = 8791;
 const NOT_OFFERED = new Set(['spawn_agent', 'open_canvas', 'zen_mode', 'extract_artifact']);
 const tools = TOOL_DEFINITIONS.filter((tool) => !NOT_OFFERED.has(tool.name));
 
-// Every agent's context, whether or not it has a run going: an agent keeps
-// its tab between messages, and no other agent may be started on it.
-const allContexts = new Set();
-
 /**
  * Where one agent works: the tab it is on, and who it belongs to. Every agent
  * gets its own, so two working at once never steer the same tab.
+ * An agent keeps its tab between messages, and no other agent is started on it.
  * `owner` is whatever the caller wants back when a call asks for approval.
+ * `session` gives the conversation whose tabs these are, if there is one.
  */
-export function createRunContext({ owner = null, onTabOpened = async () => {} } = {}) {
+export function createRunContext({ owner = null, session = () => null, onTabOpened = async () => {}, client = null } = {}) {
   const context = {
     owner,
+    session,
+    client,
     tabId: null,
-    setTabId: (id) => { context.tabId = id; },
+    startedOn: new Set(), // the person's own tabs this agent was started on
+    setTabId: (id) => {
+      context.tabId = id;
+      usedTab(session(), id);
+    },
     onTabOpened,
     scope: createScope(),
     limits: { pageChars: 16000 },
     cdpMode: 'off',
   };
-  allContexts.add(context);
+  context.tabs = tabRules(context);
+  addPlace(context);
   return context;
 }
 
 /** For an agent that is gone for good (its session was closed). */
 export function dropRunContext(context) {
-  allContexts.delete(context);
+  dropPlace(context);
 }
 
 // An agent app the user types in directly (a terminal) has no run of its own.
-const shared = createRunContext();
+// Each one that is connected gets a context, by the name its tool server gave
+// itself, so two at once never share a tab.
+const outside = new Map();
+let outsideAgent = { find: async () => null, open: async () => null };
+/** The service worker says which conversation an outside app's tabs belong to: `find` looks, `open` makes one. */
+export function setOutsideAgent(agent) {
+  outsideAgent = agent;
+}
+
+// Nothing tells the browser that a terminal was closed or its agent has
+// finished, so one that has asked for nothing for this long counts as done.
+const QUIET_MS = 90_000;
+
+async function outsideContext(client) {
+  const id = typeof client?.id === 'string' && client.id ? client.id : 'shared';
+  const known = outside.get(id);
+  if (known) return known;
+  const app = { id, name: typeof client?.name === 'string' ? client.name : '' };
+  let session = await outsideAgent.find(app);
+  const context = createRunContext({
+    owner: { id: `client:${id}` },
+    client: app,
+    session: () => session,
+    onTabOpened: async (tabId, options) => {
+      if (options?.own) session = await outsideAgent.open(app, tabId);
+    },
+  });
+  context.tabId = session ? [...session.ownedTabs].at(-1) ?? null : null;
+  outside.set(id, context);
+  return context;
+}
+
+async function wakeOutside(ctx) {
+  clearTimeout(ctx.quiet);
+  if (!ctx.asleep) return;
+  ctx.asleep = false;
+  if (isTaken(ctx, ctx.tabId)) ctx.tabId = null; // another agent was started there meanwhile
+  if (ctx.session()) await runStarted(ctx.session());
+}
+
+function restOutside(ctx) {
+  clearTimeout(ctx.quiet);
+  ctx.quiet = setTimeout(() => {
+    ctx.asleep = true;
+    if (ctx.session()) runEnded(ctx.session());
+  }, QUIET_MS);
+}
+
 // Runs started from the panel, by the name the connector service gave them.
 const runContexts = new Map();
 
@@ -61,7 +114,7 @@ export function forgetRun(runId) {
 }
 
 /** A tab opened for an agent that then never used it is closed, not left behind. */
-async function tidyBlankTab(ctx) {
+export async function tidyBlankTab(ctx) {
   const id = ctx.blankTabId;
   ctx.blankTabId = null;
   if (id == null) return;
@@ -138,18 +191,19 @@ async function ensureTab(ctx, preferredTabId) {
   const tab =
     (preferredTabId != null && (await chrome.tabs.get(preferredTabId).catch(() => null))) ||
     (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
-  const taken = [shared, ...allContexts].some((other) => other !== ctx && other.tabId === tab?.id);
+  const taken = isTaken(ctx, tab?.id, { pointed: preferredTabId != null });
   // One of the extension's own pages (the builder, the home page) is where the
   // person is asking from, not a page to work on: steering it would close it.
   const ours = /^chrome-extension:/i.test(tab?.url || '');
   if (tab?.id != null && !taken && !ours && !ctx.ownTab) {
     ctx.tabId = tab.id;
+    ctx.startedOn.add(tab.id);
     return null;
   }
   const opened = await chrome.tabs.create({ url: 'about:blank', active: false });
   ctx.tabId = opened.id;
   ctx.blankTabId = opened.id;
-  await ctx.onTabOpened(opened.id);
+  await ctx.onTabOpened(opened.id, { own: true });
   if (ours || ctx.ownTab) return null;
   return tab ?? null; // the tab the user is looking at, which this agent was kept out of
 }
@@ -169,9 +223,10 @@ async function run(call) {
   if (!tools.some((tool) => tool.name === call.name)) {
     return { ok: false, text: `Unknown tool "${call.name}".` };
   }
-  const ctx = (call.run && runContexts.get(String(call.run))) || shared;
+  const ctx = (call.run && runContexts.get(String(call.run))) || (await outsideContext(call.client));
   try {
-    const verdict = approvalGate ? await approvalGate({ name: call.name, input: call.input || {}, owner: ctx.owner }) : true;
+    if (ctx.client) await wakeOutside(ctx);
+    const verdict = approvalGate ? await approvalGate({ name: call.name, input: call.input || {}, owner: ctx.owner, client: ctx.client }) : true;
     if (verdict !== true) return { ok: false, text: String(verdict) };
     await ensureTab(ctx);
     const { config } = await chrome.storage.local.get('config');
@@ -180,6 +235,8 @@ async function run(call) {
     return { ok: true, text: String(text ?? ''), ...(imageDataUrl ? { imageDataUrl } : {}) };
   } catch (error) {
     return { ok: false, text: String(error?.message || error) };
+  } finally {
+    if (ctx.client) restOutside(ctx);
   }
 }
 

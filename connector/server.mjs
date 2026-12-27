@@ -179,18 +179,22 @@ const STATUS_TOOL = {
   input_schema: { type: 'object', properties: {} },
 };
 
-/** `run` names the agent run the messages belong to, so each run keeps its own tab in the browser. */
-const handlerFor = (run) =>
+// Which agent app outside a message comes from. Each tool server names itself
+// once, so that two terminals at once each get tabs of their own.
+const CLIENT = { id: randomBytes(8).toString('hex'), name: '' };
+
+/** `run` names the agent run the messages belong to, so each run keeps its own tab in the browser. `client` is the app outside, when it is not a run. */
+const handlerFor = (run, client) =>
   createMcpHandler({
     listTools: async () => [STATUS_TOOL, ...queue.tools()],
     callTool: async (name, input) => {
-      if (name !== STATUS_TOOL.name) return queue.call(name, input, run);
+      if (name !== STATUS_TOOL.name) return queue.call(name, input, run, client);
       return queue.connected()
         ? { ok: true, text: `Connected to the browser. ${queue.tools().length} tools are available.` }
         : { ok: false, text: NOT_CONNECTED };
     },
   });
-const handleLocally = handlerFor(undefined);
+const handleLocally = handlerFor(undefined, CLIENT);
 
 // Agent apps that have called in, by the name each introduces itself with, so
 // Settings can show which of them is really connected. The panel's own Claude
@@ -542,7 +546,9 @@ const server = http.createServer(async (request, response) => {
       // message that agent is answering now.
       const named = String(request.headers['x-openagent-run'] || '');
       const agent = agents.get(named);
-      const handle = agent ? handlerFor(currentRunOf(named) ?? named) : handleLocally;
+      const from = String(request.headers['x-openagent-client'] || '');
+      const client = /^[0-9a-f]{16}$/.test(from) ? { id: from, name: decodeURIComponent(String(request.headers['x-openagent-client-name'] || '')).slice(0, 80) } : undefined;
+      const handle = agent ? handlerFor(currentRunOf(named) ?? named) : handlerFor(undefined, client);
       const message = await readJson(request);
       noteClient(message, named);
       const reply = await handle(message);
@@ -705,6 +711,8 @@ if (SERVE) {
 
   async function handle(message) {
     const state = await ready;
+    const introduced = message?.method === 'initialize' ? message.params?.clientInfo?.name : null;
+    if (typeof introduced === 'string') CLIENT.name = Buffer.from([...introduced.trim()].slice(0, 80).join('')).toString(); // well-formed, so it can travel in a header
     if (state.mode !== 'relay') {
       noteClient(message, process.env.OPENAGENT_RUN);
       return handleLocally(message);
@@ -714,6 +722,8 @@ if (SERVE) {
       headers: {
         'content-type': 'application/json',
         'x-openagent-token': state.token,
+        'x-openagent-client': CLIENT.id,
+        'x-openagent-client-name': encodeURIComponent(CLIENT.name),
         ...(process.env.OPENAGENT_RUN ? { 'x-openagent-run': process.env.OPENAGENT_RUN } : {}),
       },
       body: JSON.stringify(message),

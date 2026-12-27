@@ -28,6 +28,11 @@ export class Session {
     this.approvalResolver = null;
     this.tabId = null;
     this.groupId = null;
+    // Tabs this agent opened to work in, the most recently used last. See tab-owners.js.
+    this.ownedTabs = new Set();
+    this.foldLater = false; // its group folds once the person has left it
+    // Set when this is an agent app outside (a terminal): the id its tool server gave itself.
+    this.client = null;
     this.autoTitled = false;
     // Set when this conversation is one task of a list: { list, text, state: queued | started | finished | stopped }.
     this.task = null;
@@ -72,6 +77,7 @@ export class Session {
       endedAt: this.endedAt,
       activity: this.activity,
       task: this.task,
+      tabCount: this.ownedTabs.size,
       // Cheap board stats without shipping the whole event log.
       toolCount: this.events.filter((e) => e.kind === 'tool' && e.state !== 'running').length,
       screenshotCount: this.artifacts.length,
@@ -97,6 +103,7 @@ export class Session {
       usage: this.usage,
       status: this.status,
       task: this.task,
+      client: this.client,
       harnessConversation: this.harnessConversation || null,
       events: keepEvents(this.events),
       messages: JSON.stringify(context).length < 200_000 ? context : [],
@@ -115,6 +122,7 @@ export class Session {
     if (stored.task && typeof stored.task === 'object') {
       session.task = { ...stored.task, state: stored.task.state === 'finished' ? 'finished' : 'stopped' };
     }
+    session.client = typeof stored.client === 'string' ? stored.client : null;
     session.usage = { input: 0, output: 0, calls: 0, ...(stored.usage || {}) };
     session.harnessConversation = stored.harnessConversation || undefined;
     session.events = Array.isArray(stored.events) ? stored.events : [];

@@ -4,12 +4,21 @@
 
 import type { ToolDefinition, ToolOutcome } from './mcp.js';
 
+/** An agent app the person started themselves: one per tool server, so two at once are told apart. */
+export interface OutsideClient {
+  id: string;
+  /** As the app introduced itself, or empty. */
+  name: string;
+}
+
 export interface PendingCall {
   id: number;
   name: string;
   input: Record<string, unknown>;
   /** The agent run the call belongs to, when the service started that run. */
   run?: string;
+  /** Who is calling, when it is not a run of the service's own. */
+  client?: OutsideClient;
 }
 
 export interface QueueOptions {
@@ -122,9 +131,9 @@ export function createQueue(options: QueueOptions = {}) {
     },
 
     /** The protocol side asks for a tool to be run in the browser. */
-    call(name: string, input: Record<string, unknown>, run?: string): Promise<ToolOutcome> {
+    call(name: string, input: Record<string, unknown>, run?: string, client?: OutsideClient): Promise<ToolOutcome> {
       if (!connected()) return Promise.resolve({ ok: false, text: NOT_CONNECTED });
-      const call: PendingCall = { id: nextId++, name, input, ...(run ? { run } : {}) };
+      const call: PendingCall = { id: nextId++, name, input, ...(run ? { run } : client ? { client } : {}) };
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           answers.delete(call.id);

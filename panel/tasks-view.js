@@ -43,6 +43,12 @@ export function createTasksView(ui) {
       stop.addEventListener('click', () => ui.post({ type: 'tasks_stop', sessionId: summary.id }));
       buttons.append(stop);
     }
+    if (summary.tabCount > 0) {
+      const show = el('button', 'button quiet small', t('tabs.show', summary.tabCount.toLocaleString(locale())));
+      show.dataset.action = 'show-tabs';
+      show.addEventListener('click', () => ui.post({ type: 'show_tabs', sessionId: summary.id }));
+      buttons.append(show);
+    }
     item.append(buttons);
     return item;
   }

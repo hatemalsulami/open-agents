@@ -1424,10 +1424,14 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
     case 'list_tabs': {
       const all = await chrome.tabs.query({ currentWindow: true });
       // A scoped agent should not even see tabs it may not touch.
-      const tabs = ctx.scope?.active ? all.filter((t) => ctx.scope.tabIds.has(t.id)) : all;
+      const inScope = ctx.scope?.active ? all.filter((t) => ctx.scope.tabIds.has(t.id)) : all;
+      // Nor the tabs another agent has, unless the person pointed at them.
+      const tabs = inScope.filter((t) => ctx.scope?.active || !ctx.tabs?.isOthers(t.id));
       const lines = tabs.map(
-        (t) => `${t.id === ctx.tabId ? '→' : ' '} [${t.id}] "${(t.title || '').slice(0, 80)}" ${t.url}`
+        (t) => `${t.id === ctx.tabId ? '→' : ' '} [${t.id}] "${(t.title || '').slice(0, 80)}" ${t.url}${ctx.tabs?.mine(t.id) ? ' (opened by you)' : ''}`
       );
+      const hidden = inScope.length - tabs.length;
+      if (hidden) lines.push(`(${hidden} more belong to other agents and are not yours to use)`);
       return { text: `Open tabs (→ = agent's current tab):\n${lines.join('\n')}` };
     }
 
@@ -1437,7 +1441,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const tab = await chrome.tabs.create({ url: input.url, active: false });
       admitTab(ctx.scope, tab.id);
       ctx.setTabId(tab.id);
-      await ctx.onTabOpened(tab.id);
+      await ctx.onTabOpened(tab.id, { own: true });
       await waitForLoad(tab.id);
       await sleep(400);
       return { text: `Opened tab [${tab.id}]. ${await describeTab(tab.id)}` };
@@ -1445,6 +1449,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
 
     case 'switch_tab': {
       checkTabAllowed(ctx.scope, input.tab_id);
+      if (!ctx.scope?.active) ctx.tabs?.checkUse(input.tab_id); // with a scope, the person pointed at this tab
       const tab = await getTab(input.tab_id);
       ctx.setTabId(tab.id);
       await chrome.tabs.update(tab.id, { active: true });
@@ -1455,6 +1460,8 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       if (input.tab_id === ctx.tabId) {
         throw new Error("Refusing to close the agent's current tab. switch_tab to another tab first.");
       }
+      checkTabAllowed(ctx.scope, input.tab_id);
+      ctx.tabs?.checkClose(await getTab(input.tab_id));
       await chrome.tabs.remove(input.tab_id);
       return { text: `Closed tab [${input.tab_id}].` };
     }

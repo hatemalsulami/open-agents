@@ -194,6 +194,9 @@ a.item:hover .item-title { text-decoration: underline; text-underline-offset: 3p
 .session .dot.error { background: var(--alert); }
 .session .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session .close { display: inline-grid; place-items: center; inline-size: 18px; block-size: 18px; border-radius: 50%; }
+.session-pair { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.session-tabs { padding: 4px 6px; background: none; border: none; border-radius: 999px; color: var(--accent); font: inherit; font-size: var(--step--1); white-space: nowrap; cursor: pointer; }
+.session-tabs:hover { background: var(--wash); }
 .session .close:hover { background: var(--line); color: var(--ink); }
 .transcript { flex: 1; overflow-y: auto; padding: 18px var(--gutter); display: flex; flex-direction: column; gap: 12px; }
 
@@ -366,7 +369,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .task-doing { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-title { display: block; overflow-wrap: anywhere; }
 .task-said { margin-block: 4px 0; color: var(--muted); font-size: var(--step--1); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.task-buttons { display: flex; gap: 6px; margin-block-start: 8px; }
+.task-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
 .task-buttons:empty { display: none; }
 
 .link-button { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; font: inherit; }
