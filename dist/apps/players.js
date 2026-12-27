@@ -3,6 +3,8 @@
 // worked out here from the item's address, for the sites listed below only.
 /** How many players one app may have on screen at a time. */
 export const PLAYER_LIMIT = 3;
+/** The sites the official players are served from. */
+export const PLAYER_SITES = ['youtube.com', 'twitter.com', 'instagram.com', 'tiktok.com'];
 /** Said to the app when an address has no player, so it can fall back. */
 export const PLAYER_REFUSED = 'This address has no inline player (only YouTube, X, Instagram and TikTok items do). Show it with oa.view(url) instead.';
 const YOUTUBE_ID = /^[\w-]{11}$/;
@@ -73,5 +75,5 @@ export function readPlayerBox(value, call = 'oa.player') {
         const found = box[key];
         return typeof found === 'number' && Number.isFinite(found) ? Math.max(0, Math.min(most, found)) : 0;
     };
-    return { x: number('x'), y: number('y'), width, height, radius: upTo('radius', 48), cutTop: upTo('cutTop', height), cutBottom: upTo('cutBottom', height) };
+    return { x: number('x'), y: number('y'), width, height, radius: upTo('radius', 48), cutTop: upTo('cutTop', height), cutBottom: upTo('cutBottom', height), covered: box.covered === true };
 }

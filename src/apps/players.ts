@@ -5,6 +5,9 @@
 /** How many players one app may have on screen at a time. */
 export const PLAYER_LIMIT = 3;
 
+/** The sites the official players are served from. */
+export const PLAYER_SITES = ['youtube.com', 'twitter.com', 'instagram.com', 'tiktok.com'] as const;
+
 /** Said to the app when an address has no player, so it can fall back. */
 export const PLAYER_REFUSED = 'This address has no inline player (only YouTube, X, Instagram and TikTok items do). Show it with oa.view(url) instead.';
 
@@ -27,6 +30,8 @@ export interface PlayerBox {
   /** How much of the box, from its top and from its bottom, lies under a sticky part of the app's page. */
   cutTop: number;
   cutBottom: number;
+  /** A dialog of the app's page is open and this box is not in it, so nothing may be drawn or heard here. */
+  covered: boolean;
 }
 
 /** What the host page is asked to draw. */
@@ -115,5 +120,5 @@ export function readPlayerBox(value: unknown, call = 'oa.player'): PlayerBox {
     const found = box[key];
     return typeof found === 'number' && Number.isFinite(found) ? Math.max(0, Math.min(most, found)) : 0;
   };
-  return { x: number('x'), y: number('y'), width, height, radius: upTo('radius', 48), cutTop: upTo('cutTop', height), cutBottom: upTo('cutBottom', height) };
+  return { x: number('x'), y: number('y'), width, height, radius: upTo('radius', 48), cutTop: upTo('cutTop', height), cutBottom: upTo('cutBottom', height), covered: box.covered === true };
 }

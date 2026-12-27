@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { APP_GUIDE, BUILTIN_APPS, PLAYER_LIMIT, PLAYER_REFUSED, SDK_SOURCE, createBroker, playerAddress, readPlayerBox } from '../dist/apps/index.js';
+import { APP_GUIDE, BUILTIN_APPS, PLAYER_LIMIT, PLAYER_REFUSED, PLAYER_SITES, SDK_SOURCE, createBroker, playerAddress, readPlayerBox } from '../dist/apps/index.js';
 
 test('a player address is worked out for YouTube, X, Instagram and TikTok items', () => {
   const cases = [
@@ -61,9 +61,11 @@ test('any other address has no player, and nothing typed into an address reaches
 });
 
 test('a box must be a visible rectangle', () => {
-  assert.deepEqual(readPlayerBox({ x: 10, y: -20.5, width: 320, height: 180, radius: 12 }), { x: 10, y: -20.5, width: 320, height: 180, radius: 12, cutTop: 0, cutBottom: 0 });
+  assert.deepEqual(readPlayerBox({ x: 10, y: -20.5, width: 320, height: 180, radius: 12 }), { x: 10, y: -20.5, width: 320, height: 180, radius: 12, cutTop: 0, cutBottom: 0, covered: false });
+  assert.equal(readPlayerBox({ x: 0, y: 0, width: 10, height: 10, covered: true }).covered, true);
+  assert.equal(readPlayerBox({ x: 0, y: 0, width: 10, height: 10, covered: 'yes' }).covered, false);
   assert.equal(readPlayerBox({ x: 0, y: 0, width: 10, height: 10 }).radius, 0);
-  assert.deepEqual(readPlayerBox({ x: 0, y: 0, width: 10, height: 10, cutTop: 4, cutBottom: 99 }), { x: 0, y: 0, width: 10, height: 10, radius: 0, cutTop: 4, cutBottom: 10 });
+  assert.deepEqual(readPlayerBox({ x: 0, y: 0, width: 10, height: 10, cutTop: 4, cutBottom: 99 }), { x: 0, y: 0, width: 10, height: 10, radius: 0, cutTop: 4, cutBottom: 10, covered: false });
   assert.equal(readPlayerBox({ x: 1e9, y: 0, width: 10, height: 10 }).x, 100_000);
   assert.throws(() => readPlayerBox({ x: 0, y: 0, width: 0, height: 10 }), /size/);
   assert.throws(() => readPlayerBox({ x: 'a', y: 0, width: 10, height: 10 }), /on the page/);
@@ -144,4 +146,11 @@ test('the library, the guide and the built-in feed know about oa.player', () => 
   const feed = BUILTIN_APPS.find((builtin) => builtin.id === 'my-feed');
   assert.match(feed.html, /oa\.player\(picture, entry\.url\)/);
   assert.match(feed.html, /function \(\) \{ oa\.view\(entry\.url\); \}/);
+});
+
+test('every player address is on a site the host can pause', () => {
+  for (const item of ['https://www.youtube.com/watch?v=aaaaaaaaaaa', 'https://x.com/a/status/12345678', 'https://www.instagram.com/p/CxYz_12-ab/', 'https://www.tiktok.com/@a/video/7412345678901234567']) {
+    const host = new URL(playerAddress(item).url).hostname;
+    assert.ok(PLAYER_SITES.some((site) => host.endsWith(`.${site}`)), host);
+  }
 });

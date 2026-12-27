@@ -25,6 +25,7 @@ export class Session {
 
     this.status = 'idle'; // idle | running | waiting | error
     this.run = null;
+    this.stopAsked = false; // the person pressed Stop during this request, maybe before it had a run
     this.approvalResolver = null;
     this.tabId = null;
     this.groupId = null;

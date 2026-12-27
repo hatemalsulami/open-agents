@@ -5,7 +5,7 @@
 
 import { createChromeStore } from '../dist/adapters/index.js';
 import { listApps } from '../dist/apps/index.js';
-import { applyLanguage, t } from '../ui/i18n.js';
+import { applyLanguage, locale, t } from '../ui/i18n.js';
 import { loadConfig } from '../ui/setup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -75,7 +75,17 @@ function onActivity(event) {
 addEventListener('message', (event) => {
   if (event.origin !== location.origin || event.source !== $('panel').contentWindow) return;
   if (event.data?.type === 'oa-builder-activity') onActivity(event.data.event);
+  if (event.data?.type === 'oa-builder-conversation') showTabCount(event.data);
 });
+
+// ---- the tabs the agent of this conversation has open
+function showTabCount({ title, tabCount }) {
+  $('show-tabs').hidden = !tabCount;
+  $('show-tabs').textContent = t('tabs.show', (tabCount || 0).toLocaleString(locale()));
+  $('show-tabs').title = t('tabs.showFor', title);
+}
+// The panel in the frame knows which conversation this is, and has the line to the worker.
+$('show-tabs').addEventListener('click', () => $('panel').contentWindow.postMessage({ type: 'oa-builder-show-tabs' }, location.origin));
 
 // ---- which app is shown
 // The agent's check asks for the app to be shown; with a builder open it is shown here, not in a tab of its own.

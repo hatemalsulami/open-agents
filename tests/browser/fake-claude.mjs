@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stands in for "claude -p --input-format stream-json": starts the tool server it was given once,
 // then answers each message on standard input. A message that starts with a web address is opened and
-// read back; one that starts with "TOOL name {json}" calls that tool and reports the result.
+// read back; one that starts with "TOOL name {json}" calls that tool and reports the result; one that
+// starts with "HOLD" is worked on until it is stopped, for a check that needs a task still working.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -30,7 +31,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   say({ type: 'system', subtype: 'init', session_id: session, tools });
   let answer;
   const first = prompt.split('\n')[0].trim();
-  if (first.startsWith('TOOL ')) {
+  if (first.startsWith('HOLD')) {
+    process.stdin.once('end', () => process.exit(0)); // the connector is gone
+    await new Promise(() => {});
+  } else if (first.startsWith('TOOL ')) {
     const [, name, json] = first.match(/^TOOL (\S+) ?(.*)$/);
     answer = `PID ${process.pid} ${name}: ${await call(name, json ? JSON.parse(json) : {})}`;
   } else {

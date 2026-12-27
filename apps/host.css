@@ -51,6 +51,8 @@ body { display: flex; }
    exactly, so a box that scrolls out of the app is cut off with it. */
 .players { position: fixed; z-index: 0; overflow: hidden; pointer-events: none; }
 .player { position: absolute; overflow: hidden; pointer-events: auto; background: #000; }
+/* The app has a dialog open: hidden, not removed, so the video or page is as it was when the dialog closes. */
+.players > [data-covered] { visibility: hidden; }
 .player iframe { display: block; inline-size: 100%; block-size: 100%; border: 0; }
 .player-close {
   position: absolute; inset-block-start: 6px; inset-inline-end: 6px; inline-size: 32px; block-size: 32px; padding: 0;

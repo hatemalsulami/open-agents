@@ -6,6 +6,7 @@ body.builder { margin: 0; display: grid; grid-template-rows: minmax(280px, 46dvh
 .builder .talk { border-block-end: 1px solid var(--line); }
 .builder .talk-head { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; border-block-end: 1px solid var(--line); }
 .builder .talk-head h1 { margin: 0; font-size: 1rem; }
+.builder #show-tabs { margin-inline-start: auto; }
 .builder .back { color: var(--muted); font-size: 0.8125rem; text-decoration: none; }
 .builder .back:hover, .builder .back:focus-visible { color: var(--text); text-decoration: underline; }
 .builder iframe { flex: 1; inline-size: 100%; min-block-size: 0; border: 0; background: transparent; }

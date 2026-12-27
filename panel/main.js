@@ -41,13 +41,32 @@ const embedded = embed.get('embed') === 'builder' && window.parent !== window;
 if (embedded) document.body.classList.add('embed');
 const openBuilder = (query) => chrome.tabs.create({ url: chrome.runtime.getURL(`apps/builder.html?${new URLSearchParams(query)}`) });
 
+// The builder's own header has "Show tabs" for its conversation: the list of conversations is not shown there.
+let conversation = null;
+let builderReady = false; // until its own conversation is open, the one in view is another's
+const tellBuilder = () => {
+  if (builderReady) window.parent.postMessage({ type: 'oa-builder-conversation', title: conversation?.title || '', tabCount: conversation?.tabCount || 0 }, location.origin);
+};
+
 const agent = createAgentView({
   onOpenSettings: () => (embedded ? chrome.runtime.openOptionsPage() : showView('settings')),
   welcome: embedded ? { title: 'builder.welcomeTitle', hint: 'builder.welcomeHint', starters: ['launch.idea1', 'launch.idea2', 'launch.idea3'] } : null,
   onActivity: embedded
     ? (event) => window.parent.postMessage({ type: 'oa-builder-activity', event: { kind: event.kind, name: event.name, state: event.state, stopped: event.stopped } }, location.origin)
     : null,
+  onConversation: embedded
+    ? (session) => {
+        conversation = session;
+        tellBuilder();
+      }
+    : null,
 });
+if (embedded) {
+  addEventListener('message', (event) => {
+    if (event.source !== window.parent || event.origin !== location.origin || event.data?.type !== 'oa-builder-show-tabs') return;
+    if (conversation) agent.post({ type: 'show_tabs', sessionId: conversation.id });
+  });
+}
 
 const tasks = createTasksView({
   form: $('tasks-form'),
@@ -323,6 +342,8 @@ async function startEmbedded() {
   showView('agent');
   const name = embed.get('name') || '';
   await agent.startNew(name || t('builder.newApp'));
+  builderReady = true;
+  tellBuilder();
   const say = embed.get('say');
   if (say) return embed.get('send') ? agent.submit(say) : agent.compose(say);
   const ask = embed.get('ask');

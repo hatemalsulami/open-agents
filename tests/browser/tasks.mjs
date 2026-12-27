@@ -60,20 +60,20 @@ if (!REAL) {
   check('the tab the person was using was left alone', mine.url() === `http://127.0.0.1:${WEB}/99`, mine.url());
   await panel.locator('.task.done button', { hasText: 'Open' }).first().click(); await sleep(600);
   check('Open shows that task\'s conversation in the Agent tab', (await panel.locator('#view-agent').isVisible()) && /127\.0\.0\.1|wait/.test(await panel.locator('#transcript').innerText()));
-  // Skipping a waiting task and stopping all.
+  // Skipping a waiting task and stopping all. These tasks never finish by themselves, however slow the machine is.
   await panel.locator('[data-view="tasks"]').first().click();
-  await panel.fill('#tasks-input', Array.from({ length: 5 }, (_, i) => `TOOL wait {"seconds":${10 - i}}`).join('\n'));
+  await panel.fill('#tasks-input', Array.from({ length: 5 }, (_, i) => `HOLD ${i + 1}`).join('\n'));
   await panel.locator('#tasks-form button').click();
   await until(async () => (await states()).filter((x) => x === 'working').length === 3, 8000);
   s = await states();
   check('working tasks are listed before waiting and finished ones', s.slice(0, 3).every((x) => x === 'working') && s[3] === 'queued' && s.at(-1) === 'done', s.join(','));
-  
-  await panel.locator('.task.queued button', { hasText: 'Skip' }).first().click(); await sleep(500);
+  await panel.locator('.task.queued button', { hasText: 'Skip' }).first().click();
+  await until(async () => (await states()).includes('stopped'), 15000);
   s = await states();
   check('Skip takes a waiting task out of the line', s.filter((x) => x === 'queued').length === 1 && s.filter((x) => x === 'stopped').length === 1, s.join(','));
   await panel.locator('.task.working button', { hasText: 'Stop' }).first().click();
-  await until(async () => (await states()).filter((x) => x === 'stopped').length === 2, 15000);
-  await sleep(600); s = await states();
+  await until(async () => (await states()).filter((x) => x === 'stopped').length === 2 && !(await states()).includes('queued'), 15000);
+  s = await states();
   check('Stop ends a working task, and the one waiting takes its place', s.filter((x) => x === 'stopped').length === 2 && s.filter((x) => x === 'working').length === 3 && !s.includes('queued'), s.join(','));
   await panel.locator('#tasks-stop-all').click();
   await until(async () => !(await states()).some((x) => x === 'working' || x === 'queued'), 20000);
@@ -85,6 +85,19 @@ if (!REAL) {
   check('the board is still there after the browser restarts', s.length === 10 && s.filter((x) => x === 'done').length === 5 && s.filter((x) => x === 'stopped').length === 5, s.join(','));
   await panel.locator('#tasks-clear').click(); await sleep(500);
   check('Clear finished empties the board', (await states()).length === 0 && /No tasks yet/.test(await panel.locator('#tasks-tally').innerText()));
+  // Stopped in the same moment as they were given: none of them has a run to stop yet.
+  await panel.evaluate(() => { const port = chrome.runtime.connect({ name: 'panel' }); port.postMessage({ type: 'tasks_start', texts: ['HOLD a', 'HOLD b', 'HOLD c', 'HOLD d'] }); port.postMessage({ type: 'tasks_stop' }); });
+  await until(async () => (await states()).length === 4 && (await states()).every((x) => x === 'stopped'), 12000);
+  s = await states();
+  check('Stop all pressed before the tasks have got going stops them too', s.length === 4 && s.every((x) => x === 'stopped'), s.join(','));
+  // A little later: the connector has been asked to start them and has not answered yet.
+  for (const ms of [40, 120, 250, 500]) {
+    await panel.evaluate((ms) => new Promise((resolve) => { const port = chrome.runtime.connect({ name: 'panel' }); port.postMessage({ type: 'tasks_clear' }); port.postMessage({ type: 'tasks_start', texts: ['HOLD a', 'HOLD b', 'HOLD c'] }); setTimeout(() => { port.postMessage({ type: 'tasks_stop' }); resolve(); }, ms); }), ms);
+    await until(async () => (await states()).length === 3 && (await states()).every((x) => x === 'stopped'), 8000);
+    s = await states();
+    check(`and ${ms} ms after they were given`, s.length === 3 && s.every((x) => x === 'stopped'), s.join(','));
+  }
+  await panel.evaluate(() => { const port = chrome.runtime.connect({ name: 'panel' }); port.postMessage({ type: 'tasks_stop' }); port.postMessage({ type: 'tasks_clear' }); }); await sleep(500);
   await panel.locator('[data-view="agent"]').first().click(); await sleep(400);
   check('and keeps the conversations', (await panel.locator('#sessions .session').count()) >= 10, await panel.locator('#sessions .session').count());
   await panel.evaluate(async () => { const c = (await chrome.storage.local.get('config')).config; await chrome.storage.local.set({ config: { ...c, language: 'ar' } }); }); await panel.reload(); await panel.locator('[data-view="tasks"]').first().click(); await sleep(500);
