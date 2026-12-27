@@ -29,7 +29,7 @@ export { boostMatches, syncBoostScripts, syncSiteWorld } from './boost-scripts.j
 export type { ScriptingApi, UserScriptsApi } from './boost-scripts.js';
 export { BUILTIN_APPS } from './builtin/index.js';
 export { allowFramingInTab, appPageUrl, applyBoostScripts, boostScriptsAvailable, createChromeBrokerDeps, openAppTab, refreshAppSources, startSiteTrial } from './chrome-deps.js';
-export type { ConfirmJob } from './chrome-deps.js';
+export type { ConfirmJob, SayStale } from './chrome-deps.js';
 export { REFRESH_ALARM, appIdFromAlarm, nextRefresh, readRefreshPlan, refreshAlarmName, samePlan } from './refresh.js';
 export type { RefreshPlan } from './refresh.js';
 export { TRIAGE_LIMITS, buildTriagePrompt, parseTriageReply, readTriageRequest, triage, triageKey } from './triage.js';

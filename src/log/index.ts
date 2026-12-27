@@ -5,6 +5,7 @@ export {
   clearRuns,
   eventsToKeep,
   exportLog,
+  listHealth,
   listRuns,
   redactUrls,
   summarizeLog,

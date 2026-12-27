@@ -66,10 +66,18 @@ agent.onSessions((sessions) => tasks.update(sessions));
 
 const memory = createMemoryView({ list: $('memory-sites'), count: $('memory-count'), forgetAll: $('memory-forget-all') });
 
+// Repair is the person asking: the request goes to the agent at once, in a conversation of its own.
+const onRepairStale = async (title, text) => {
+  showView('agent');
+  await agent.startNew(title);
+  agent.submit(text);
+};
+
 const feed = createFeedView({
   list: $('feed-list'),
   refreshAll: $('feed-refresh'),
-  // A broken source hands the agent a ready-made repair task.
+  onRepairStale,
+  // A source that failed for another reason hands the agent a ready-made repair task.
   onRepair: (prompt) => {
     showView('agent');
     agent.compose(prompt);
@@ -92,6 +100,7 @@ const apps = createAppsView({
     showView('agent');
     agent.compose(prompt, { unfinished: true });
   },
+  onRepair: onRepairStale,
   // A page is built in a tab of its own, where it can be seen taking shape.
   onBuild: openBuilder,
 });

@@ -36,7 +36,10 @@ export interface AdapterReading {
   ok: boolean;
   items: Item[];
   fetchedAt?: string;
-  /** Present when the latest run failed. Items may still hold older results. */
+  /**
+   * Present when the latest run failed (items may still hold older results),
+   * and with ok true when the site changed and what came back may be incomplete.
+   */
   problem?: string;
 }
 

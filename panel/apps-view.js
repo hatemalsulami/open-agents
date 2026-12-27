@@ -3,7 +3,7 @@
 // and changing an app is asked of the agent, so those buttons only prepare
 // the request. Listing and opening are decided in dist/apps.
 
-import { BUILTIN_ADAPTERS, createChromeStore, listAdapters } from '../dist/adapters/index.js';
+import { BUILTIN_ADAPTERS, createChromeStore, listAdapters, readHealth } from '../dist/adapters/index.js';
 import {
   BUILTIN_APPS,
   BUILTIN_BOOSTS,
@@ -17,6 +17,7 @@ import {
 import { getPicture, listRecordings, removeRecording } from '../dist/record/index.js';
 import { listJobs, readyToAct, removeJob, sayStep } from '../dist/jobs/index.js';
 import { getLanguage, t } from '../ui/i18n.js';
+import { jobProblem, jobRepairRequest, lastWorked, sourceProblem, sourceRepairRequest, whatChanged } from '../ui/repair.js';
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -48,10 +49,11 @@ function art(label, picture, seed) {
 // out whether it is a page, a change to a site, a task or a recording.
 const STARTERS = ['page', 'site', 'task', 'record'];
 
-export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild = null }) {
+export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild = null, onRepair = (_title, prompt) => onAsk(prompt) }) {
   const store = createChromeStore();
   let thumbs = {};
   let newTabApp = '';
+  let staleIds = new Set(); // sources whose site changed
 
   if (ask?.form && onSend) {
     const fill = (text) => {
@@ -111,6 +113,7 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
       refresh();
     }).dataset.action = 'newtab';
     if (isNewTab) head.append(el('span', 'tag', t('newtab.tag')));
+    if (app.adapters.some((id) => staleIds.has(id))) head.append(mark());
     if (app.origin === 'user') {
       // One file with the app and the sources it was taught: a copy to keep or to give away.
       button('link', t('share.save'), async () => download(`${app.id}.app.json`, await exportApp(store, app.id))).dataset.action = 'save-file';
@@ -136,6 +139,42 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
       actions,
     );
     return card;
+  }
+
+  const mark = () => {
+    const tag = el('span', 'tag needs-repair', t('drift.mark'));
+    tag.dataset.mark = 'stale';
+    return tag;
+  };
+
+  function repairButton(title, request) {
+    const button = el('button', 'button small', t('drift.repair'));
+    button.type = 'button';
+    button.dataset.action = 'repair';
+    button.addEventListener('click', () => onRepair(t('drift.repairTitle', title), request));
+    return button;
+  }
+
+  /** The sources whose site changed, first in the list: every app that reads one shows less than it should. */
+  function repairSection(sources, health) {
+    const section = el('section', 'group repairs');
+    section.dataset.group = 'repairs';
+    const words = el('div');
+    words.append(el('h2', '', t('drift.mark')), el('p', 'hint', t('drift.hint')));
+    const head = el('div', 'section-head');
+    head.append(words);
+    const rows = el('div', 'repair-rows');
+    rows.append(...sources.map((source) => {
+      const record = health[source.id];
+      const row = el('article', 'repair-row');
+      row.dataset.stale = source.id;
+      const said = el('div');
+      said.append(el('strong', '', source.title), el('p', '', sourceProblem(source.site, record)), el('p', 'reads', `${lastWorked(record.lastOkAt)} · ${whatChanged(record.drift)}`));
+      row.append(said, repairButton(source.title, sourceRepairRequest(source, record)));
+      return row;
+    }));
+    section.append(head, rows);
+    return section;
   }
 
   /** What an app asks for beyond reading, as short tags for its card. */
@@ -246,6 +285,7 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
     const head = el('div', 'app-head');
     head.append(el('h2', '', job.name));
     if (job.site) head.append(el('span', 'tag', job.site));
+    if (job.health?.staleSince) head.append(mark());
 
     const form = el('form', 'job-form');
     const fields = job.inputs.map((input) => {
@@ -301,6 +341,11 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
       const state = el('p', 'reads', t(readyToAct(job) ? 'jobs.checked' : 'jobs.unchecked'));
       state.dataset.check = job.check?.state || 'none';
       card.append(state);
+    }
+    if (job.health?.staleSince) {
+      const line = el('div', 'notice');
+      line.append(el('p', '', jobProblem(job)), repairButton(job.name, jobRepairRequest(job)));
+      card.append(line);
     }
     card.append(steps, form);
     const said = jobSaid.get(job.id);
@@ -384,7 +429,9 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
 
   async function refresh() {
     ask?.draw?.();
-    const [apps, adapters, boosts, recordings, saved, jobs] = await Promise.all([listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs'), listJobs(store)]);
+    const [health, apps, adapters, boosts, recordings, saved, jobs] = await Promise.all([readHealth(store), listApps(store), listAdapters(store), listBoosts(store), listRecordings(store), chrome.storage.local.get('apps.thumbs'), listJobs(store)]);
+    const stale = adapters.filter((adapter) => health[adapter.id]?.staleSince);
+    staleIds = new Set(stale.map((adapter) => adapter.id));
     thumbs = saved['apps.thumbs'] || {};
     newTabApp = (await chrome.storage.local.get('apps.newtab'))['apps.newtab'] || '';
     scriptsAvailable = boosts.some((boost) => boost.script) ? await boostScriptsAvailable() : true;
@@ -404,6 +451,7 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
       return section;
     };
     list.replaceChildren(
+      ...(stale.length ? [repairSection(stale, health)] : []),
       group('pages', t('launch.pages'), t('launch.pagesHint'), apps.map((app) => row(app, titles))),
       group('boosts', t('launch.boosts'), t('launch.boostsHint'), boosts.map(boostRow)),
       // Things the person has not made yet are not explained to them in advance.
@@ -413,9 +461,13 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
     );
   }
 
+  // Health is written on every read; the list is only drawn again when what it says about a stale source changed.
+  const staleIn = (health) => JSON.stringify(Object.entries(health ?? {}).filter(([, record]) => record.staleSince).map(([id, record]) => [id, record.drift, record.readsPage]));
+
   // An app saved by the agent shows up without the panel being reopened.
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && (changes['apps.user'] || changes['apps.approved'] || changes['boosts.user'] || changes['boosts.on'] || changes['recordings.index'] || changes['apps.thumbs'] || changes['jobs.saved'])) refresh();
+    else if (area === 'local' && changes['adapters.health'] && staleIn(changes['adapters.health'].oldValue) !== staleIn(changes['adapters.health'].newValue)) refresh();
   });
 
   return { refresh };

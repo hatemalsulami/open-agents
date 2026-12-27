@@ -7,6 +7,7 @@
 //
 // Pure: storage is handed in, and running a step is the caller's.
 import { inTurn } from '../adapters/in-turn.js';
+import { nextJobHealth } from './health.js';
 const JOB_TOOLS = ['navigate', 'click', 'type_text', 'select_option', 'press_key'];
 /** Whether a job may be run from an app: a written job only after a dry run that did not fail. */
 export const readyToAct = (job) => !job.authored || job.check?.state === 'ok' || job.check?.state === 'partial';
@@ -386,8 +387,8 @@ export function removeJob(store, id) {
         await store.set(JOBS, (await listJobs(store)).filter((job) => job.id !== id));
     });
 }
-/** Records that a job was run, and how it ended. */
-export function noteRun(store, id, result, now = Date.now()) {
+/** Records that a job was run, and how it ended. `end` is left out when the ending says nothing about the site. */
+export function noteRun(store, id, result, now = Date.now(), end) {
     return inTurn(JOBS, async () => {
         const jobs = await listJobs(store);
         const job = jobs.find((other) => other.id === id);
@@ -396,6 +397,8 @@ export function noteRun(store, id, result, now = Date.now()) {
         job.runs += 1;
         job.lastRunAt = new Date(now).toISOString();
         job.lastResult = clip(result, 200);
+        if (end)
+            job.health = nextJobHealth(job, end, job.lastRunAt);
         await store.set(JOBS, jobs);
     });
 }
@@ -407,6 +410,9 @@ export function noteCheck(store, id, state, result, now = Date.now()) {
         if (!job)
             return;
         job.check = { at: new Date(now).toISOString(), state, result: clip(result, 300) };
+        // Every element was found again: whatever was missing is back.
+        if (state === 'ok' && job.health?.misses)
+            job.health = nextJobHealth(job, { ok: true }, job.check.at);
         await store.set(JOBS, jobs);
     });
 }

@@ -1,30 +1,39 @@
-// Runs one adapter: open → extract → check the contract → record health.
+// Runs one adapter: open → extract → check the contract → compare with the
+// shape learned → record health. A stale data source is read from the drawn
+// page when it says how.
 // No model is involved anywhere in this path; that is the whole point.
 import { checkContract } from './contract.js';
+import { findDrift, nextHealth, staleProblem } from './health.js';
 import { inTurn } from './in-turn.js';
 const HEALTH_KEY = 'adapters.health';
 const SAMPLE_SIZE = 3;
 export async function readHealth(store) {
     return (await store.get(HEALTH_KEY)) ?? {};
 }
-function recordHealth(store, result) {
-    return inTurn(HEALTH_KEY, () => writeHealth(store, result));
+/** Judges a run against what is known of the source, and keeps the outcome. */
+function recordHealth(store, spec, result, raw) {
+    return inTurn(HEALTH_KEY, async () => {
+        const all = await readHealth(store);
+        const drift = findDrift(spec, all[spec.id], result, raw);
+        const health = nextHealth(spec, all[spec.id], result, drift);
+        all[spec.id] = health;
+        await store.set(HEALTH_KEY, all);
+        return { health, drift };
+    });
 }
-async function writeHealth(store, result) {
-    const all = await readHealth(store);
-    const health = all[result.adapterId] ?? { okCount: 0, failCount: 0 };
-    if (result.ok) {
-        health.okCount += 1;
-        health.lastOkAt = result.fetchedAt;
-        health.firstOkAt ??= result.fetchedAt;
-    }
-    else {
-        health.failCount += 1;
-        health.lastFailAt = result.fetchedAt;
-        health.lastFailure = `${result.stage}: ${result.violations[0] ?? 'unknown'}`;
-    }
-    all[result.adapterId] = health;
-    await store.set(HEALTH_KEY, all);
+function noteReadsPage(store, id, readsPage) {
+    return inTurn(HEALTH_KEY, async () => {
+        const all = await readHealth(store);
+        const health = all[id];
+        if (!health || Boolean(health.readsPage) === readsPage)
+            return health;
+        if (readsPage)
+            health.readsPage = true;
+        else
+            delete health.readsPage;
+        await store.set(HEALTH_KEY, all);
+        return health;
+    });
 }
 /**
  * Fills in fields the page left empty from another field of the same item,
@@ -65,7 +74,26 @@ export async function runAdapter(spec, driver, options = {}) {
         violations,
         sample: raw?.items.slice(0, SAMPLE_SIZE) ?? [],
     });
-    let result;
+    const { store } = options;
+    const known = store ? (await readHealth(store))[spec.id] : undefined;
+    // While a source is known to be stale and has the drawn page to fall back
+    // on, its data gets one quiet try, not a second one in a window of its own.
+    const once = Boolean(spec.drawn && known?.staleSince && known.version === spec.version);
+    /** Adds what the run says about the source, and reads a stale one from the drawn page. */
+    const finish = async (result, items = []) => {
+        if (!store)
+            return result;
+        const { health, drift } = await recordHealth(store, spec, result, items);
+        const about = drift.level === 'fine' ? {} : { drift };
+        const isDown = !result.ok && (result.stage === 'open' || result.stage === 'signed-out');
+        if (!health.staleSince || isDown)
+            return { ...result, ...about };
+        const page = spec.drawn ? await readDrawn(spec, spec.drawn, driver) : undefined;
+        const useful = page && (!result.ok || helps(drift, page.items, result.items.length)) ? page : undefined;
+        const told = spec.drawn ? await noteReadsPage(store, spec.id, Boolean(useful)) : health;
+        const problem = staleProblem(spec.site, told ?? health);
+        return { ...(useful ? { ok: true, ...base, ...useful, fromPage: true } : result), ...about, ...(problem ? { problem } : {}) };
+    };
     let raw;
     try {
         const data = spec.data ? { data: spec.data } : {};
@@ -74,33 +102,46 @@ export async function runAdapter(spec, driver, options = {}) {
         // tab is tried first; if it comes back empty, the page is opened once more
         // where it can be seen, which separates "not drawn" from a real breakage.
         // A signed-out page is not retried: showing it again would not sign anyone in.
-        if (!raw.ready && !raw.signedOut)
+        if (!raw.ready && !raw.signedOut && !once)
             raw = await driver.extract(spec.source, spec.extract, { visible: true, ...data });
     }
     catch (err) {
-        result = fail('open', [err instanceof Error ? err.message : String(err)]);
-        if (options.store)
-            await recordHealth(options.store, result);
-        return result;
+        return finish(fail('open', [err instanceof Error ? err.message : String(err)]));
     }
     if (raw.signedOut) {
-        result = fail('signed-out', [`Signed out of ${spec.site}. Sign in to ${spec.site} in this browser, then run it again.`], raw);
+        return finish(fail('signed-out', [`Signed out of ${spec.site}. Sign in to ${spec.site} in this browser, then run it again.`], raw));
     }
-    else if (!raw.ready) {
-        result = fail('extract', [
+    if (!raw.ready) {
+        return finish(fail('extract', [
             (spec.data ? `The page (${raw.url}) never loaded data whose address matches ${spec.data.match}. ` : `The page (${raw.url}) never showed the expected content. `) +
                 (spec.source.signedOut
                     ? 'It did not look signed out, so the layout has probably changed and the selectors need repair.'
                     : 'Either the user is not signed in to this site, or its layout changed and the selectors need repair.'),
-        ], raw);
+        ], raw));
     }
-    else {
-        const report = checkContract(applyFallbacks(raw.items, spec.extract.fields), spec.contract);
-        result = report.ok
-            ? { ok: true, ...base, items: report.items, dropped: report.dropped }
-            : fail('contract', report.violations, raw);
+    const items = applyFallbacks(raw.items, spec.extract.fields);
+    const report = checkContract(items, spec.contract);
+    return finish(report.ok ? { ok: true, ...base, items: report.items, dropped: report.dropped } : fail('contract', report.violations, raw), items);
+}
+/** The drawn page's own reading of a data source: its items, when they meet the contract. */
+async function readDrawn(spec, drawn, driver) {
+    try {
+        let raw = await driver.extract(spec.source, drawn, {});
+        if (!raw.ready && !raw.signedOut)
+            raw = await driver.extract(spec.source, drawn, { visible: true });
+        if (!raw.ready || raw.signedOut)
+            return undefined;
+        const report = checkContract(applyFallbacks(raw.items, drawn.fields), spec.contract);
+        return report.ok ? { items: report.items, dropped: report.dropped } : undefined;
     }
-    if (options.store)
-        await recordHealth(options.store, result);
-    return result;
+    catch {
+        return undefined; // the reading that failed first is the one to report
+    }
+}
+/** Whether the drawn page brings back what the data lost, when the data still brought something. */
+function helps(drift, items, had) {
+    const lost = [...drift.gone, ...drift.changed.map((entry) => entry.field)];
+    if (lost.length)
+        return lost.some((name) => items.filter((item) => item[name]).length >= items.length / 2);
+    return items.length > had;
 }

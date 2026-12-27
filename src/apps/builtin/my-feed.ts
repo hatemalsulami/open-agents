@@ -86,7 +86,7 @@ const SCRIPT = String.raw`
     var items = [];
     SOURCES.forEach(function (source) {
       var last = state.readings[source.id] || { items: [] };
-      sources[source.id] = { loading: Boolean(state.busy[source.id]), problem: state.busy[source.id] ? '' : last.problem || '', fetchedAt: last.fetchedAt || '' };
+      sources[source.id] = { ok: Boolean(last.ok), loading: Boolean(state.busy[source.id]), problem: state.busy[source.id] ? '' : last.problem || '', fetchedAt: last.fetchedAt || '' };
       items = items.concat(last.items);
     });
     return { items: items, sources: sources, loading: SOURCES.some(function (source) { return state.busy[source.id]; }) };

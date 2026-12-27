@@ -157,7 +157,7 @@ export function installUi(oa) {
     const source = (id, label) => h('span', { class: 'oa-source' }, tile(id), h('span', { text: label ?? nameOf(id) }));
     const sources = (state, options = {}) => {
         check('sources', options, 'labels');
-        return h('div', { class: 'oa-sources' }, Object.entries(state.sources).map(([id, entry]) => h('span', null, source(id, options.labels?.[id]), h('span', { text: entry.loading ? t('reading') : entry.problem ? t('failed') : entry.fetchedAt ? t('updated', { ago: oa.ago(entry.fetchedAt) }) : t('never') }))));
+        return h('div', { class: 'oa-sources' }, Object.entries(state.sources).map(([id, entry]) => h('span', null, source(id, options.labels?.[id]), h('span', { text: entry.loading ? t('reading') : entry.problem && !entry.ok ? t('failed') : entry.fetchedAt ? t('updated', { ago: oa.ago(entry.fetchedAt) }) : t('never') }))));
     };
     const page = (options, ...children) => {
         check('page', options, 'title subtitle actions tabs toolbar');
@@ -520,7 +520,7 @@ export function installUi(oa) {
     const content = (state, items, draw, options = {}) => {
         check('content', options, 'empty skeleton onRetry');
         const faults = Object.entries(state.sources).filter(([, entry]) => entry.problem);
-        const troubles = faults.map(([id, entry]) => problem({ source: id, text: words(entry.problem), ...(options.onRetry ? { onRetry: options.onRetry } : {}) }));
+        const troubles = faults.map(([id, entry]) => problem({ source: id, ...(entry.ok ? { title: nameOf(id) } : {}), text: words(entry.problem), ...(options.onRetry ? { onRetry: options.onRetry } : {}) }));
         const nothing = !state.items.length;
         const rest = items.length ? draw(items) : nothing && state.loading ? skeleton(options.skeleton) : nothing && faults.length === Object.keys(state.sources).length && faults.length ? null : nothing ? empty(options.empty) : empty({ icon: 'search', title: t('noMatch'), text: t('noMatchText') });
         return [...h('div', null, troubles.length ? h('div', { class: 'oa-list' }, troubles) : null, rest).childNodes];

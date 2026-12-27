@@ -6,15 +6,19 @@ import {
   createChromeStore,
   getAdapter,
   listAdapters,
+  readHealth,
   readLastRuns,
   resolveView,
   runAdapter,
   saveLastRun,
+  staleProblem,
 } from '../adapters/index.js';
+import type { LastRun } from '../adapters/results.js';
+import type { AdapterHealth } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
 import { registerSiteWorld, SITE_BRIDGE_FILE, syncBoostScripts, syncSiteWorld, type ScriptingApi, type UserScriptsApi } from './boost-scripts.js';
 import { getJob, readyToAct } from '../jobs/index.js';
-import type { BrokerDeps, JobCard } from './broker.js';
+import type { AdapterReading, BrokerDeps, JobCard } from './broker.js';
 import { pieceSites, type Pieces } from './pieces.js';
 import type { Players } from './players.js';
 import { createBrowserPictureStore } from './pictures.js';
@@ -147,6 +151,9 @@ async function setFrameReferer(tabId: number, frameUrl: string, referer: string,
 /** Asks the person, in the app's own tab but outside the app, whether a job may run with these values. */
 export type ConfirmJob = (job: JobCard, values: Record<string, string>) => Promise<boolean>;
 
+/** The sentence an app shows for a stale source. The host page gives one in the person's language. */
+export type SayStale = (site: string, health: AdapterHealth) => string | undefined;
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /**
@@ -177,8 +184,14 @@ export function createChromeBrokerDeps(
   confirmJob: ConfirmJob = async () => false,
   players?: Players,
   pieces?: Pieces,
+  sayStale: SayStale = staleProblem,
 ): BrokerDeps {
   const store = createChromeStore();
+  const reading = async (id: string, last: LastRun | undefined): Promise<AdapterReading> => {
+    const health = (await readHealth(store))[id];
+    const site = health?.staleSince ? (await getAdapter(store, id))?.site ?? id : '';
+    return readingFromLastRun(last, health?.staleSince ? sayStale(site, health) : undefined);
+  };
   const images = new Map<string, Promise<string>>();
 
   const fetchImage = async (url: string): Promise<string> => {
@@ -257,10 +270,10 @@ export function createChromeBrokerDeps(
       const spec = await getAdapter(store, id);
       if (!spec) return { ok: false, items: [], problem: `No source named "${id}" is installed.` };
       const result = await runAdapter(spec, createChromeDriver(), { store });
-      return readingFromLastRun(await saveLastRun(store, result));
+      return reading(id, await saveLastRun(store, result));
     },
     async lastReading(id) {
-      return readingFromLastRun((await readLastRuns(store))[id]);
+      return reading(id, (await readLastRuns(store))[id]);
     },
     async openUrl(url) {
       await chrome.tabs.create({ url, active: true });
