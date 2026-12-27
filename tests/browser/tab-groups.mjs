@@ -235,6 +235,26 @@ check('asked from the button on a page: same rules', (await at('/widget-1'))?.gr
 const builder = await context.newPage(); await builder.goto(`chrome-extension://${id}/apps/builder.html`); await builder.bringToFront(); await sleep(600);
 await ask(`Build it\nCALL navigate {"url":"${SITE}/for-builder"}`); await sleep(300); tabs = await strip();
 check('asked from the builder: the builder tab stays, in no group; the agent works in its own', tabs.find((t) => t.url.includes('/apps/builder.html'))?.group === null && of('/for-builder')?.group?.title.startsWith('Build it'), show(tabs.filter((t) => /builder/.test(t.url))));
+// The builder's own conversation, sent from its own box: "Show tabs" is in its header, where the conversation list is not shown.
+const talk = builder.frameLocator('#panel'), showIt = builder.locator('#show-tabs');
+await builder.reload(); await builder.bringToFront(); await sleep(1000); // a conversation of its own again: the one made above was opened by another page
+check('the builder\'s conversation has no tab yet: no Show tabs, though other conversations have some', await showIt.isHidden());
+await talk.locator('#input').fill(`Make a page\nCALL open_tab {"url":"${SITE}/made-1"}\nCALL open_tab {"url":"${SITE}/made-2"}`); await talk.locator('#send').click();
+await until(async () => (await at('/made-2'))?.group?.collapsed && (await showIt.isVisible()));
+check('once its agent has opened two: Show tabs (2)', (await showIt.isVisible()) && (await showIt.textContent()) === 'Show tabs (2)' && (await showIt.getAttribute('title')).startsWith('Show the tabs of "'), await showIt.textContent());
+if (process.env.SHOTS) await builder.screenshot({ path: path.join(process.env.SHOTS, 'builder-en.png') });
+await showIt.click();
+check('it opens that agent\'s group and brings its last tab up', await until(async () => { const t = await at('/made-2'); return t?.active && t.group.collapsed === false; }, 5000), show((await strip()).filter((t) => /made/.test(t.url))));
+await panel.evaluate(async (ids) => chrome.tabs.remove(ids), (await strip()).filter((t) => /^\/made/.test(t.url)).map((t) => t.id));
+check('and is gone when those tabs are closed', await until(() => showIt.isHidden(), 5000));
+await panel.evaluate(async () => { const { config } = await chrome.storage.local.get('config'); await chrome.storage.local.set({ config: { ...config, language: 'ar', resolvedLanguage: 'ar' } }); });
+await builder.setViewportSize({ width: 390, height: 800 }); await builder.reload(); await sleep(1000);
+await talk.locator('#input').fill(`Make another\nCALL open_tab {"url":"${SITE}/made-3"}`); await talk.locator('#send').click(); await until(async () => (await at('/made-3'))?.group?.collapsed); await sleep(300); // while it works, the blank tab it started in counts too
+const arabic = await builder.evaluate(() => { const b = document.getElementById('show-tabs').getBoundingClientRect(), h = document.getElementById('talk-title').getBoundingClientRect(); return { text: document.getElementById('show-tabs').textContent, left: b.right <= h.left, fits: document.documentElement.scrollWidth <= innerWidth }; });
+check('in Arabic at phone width: ورّني التابات, at the far left of the header, nothing cut', arabic.text === 'ورّني التابات (١)' && arabic.left && arabic.fits, JSON.stringify(arabic));
+if (process.env.SHOTS) await builder.screenshot({ path: path.join(process.env.SHOTS, 'builder-ar.png') });
+await panel.evaluate(async () => { const { config } = await chrome.storage.local.get('config'); await chrome.storage.local.set({ config: { ...config, language: 'en', resolvedLanguage: 'en' } }); });
+
 const blank = await ask('Just say hello'); await sleep(500);
 check('a run that opened nothing leaves no empty tab behind', !(await strip()).some((t) => t.url === 'about:blank' && t.group), blank.said);
 

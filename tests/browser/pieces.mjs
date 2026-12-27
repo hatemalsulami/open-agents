@@ -221,6 +221,21 @@ await until(async () => (await drawn()).length === 3);
 check('the person can close one', !(await drawn()).some((x) => x.id === last) && (await app.evaluate(() => log.includes('p5 ended closed'))));
 await closeAll();
 
+// A dialog of the app: the pieces step aside, and are as they were when it closes.
+await show('under', { url: 'https://desk.test/post', selector: '#post' }); await ready(); await settle();
+{ const seen = () => host.evaluate(() => getComputedStyle(document.querySelector('.piece')).visibility);
+  const loads = asked.length;
+  await app.evaluate(() => { window.w = oa.ui.modal({ title: 'A window' }, 'Some words'); });
+  await until(async () => (await seen()) === 'hidden');
+  check('a dialog of the app hides a piece without ending it', (await seen()) === 'hidden' && (await drawn()).length === 1);
+  await sleep(800); await app.evaluate(() => w.close());
+  await until(async () => (await seen()) === 'visible'); await settle();
+  [p] = await drawn();
+  check('when it closes the piece is back over its box, not loaded again, and can be pressed', (await seen()) === 'visible' && asked.length === loads && !p.note && p.still && near(await boxOf('under'), p), `loads: ${asked.slice(loads).join() || 'none'}, still ${p.still}, note "${p.note}" ${say(await boxOf('under'), p)}`);
+  const before = presses.length; await host.mouse.click(...Object.values(await siteFrame('/post').locator('#like').boundingBox().then((r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })))); await until(() => presses.length > before, 3000);
+  check('a press in it reaches the site again', presses.length === before + 1, presses.slice(before).join()); }
+await closeAll();
+
 // 7. A site whose service worker answers for it.
 const tab = await context.newPage(); await tab.goto('https://desk.test/other');
 await tab.evaluate(async () => { await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; }); await sleep(500); await tab.close();

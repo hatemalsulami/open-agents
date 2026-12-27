@@ -11,32 +11,13 @@
 
 import { PIECE_MARGIN, cropOf, fittingFrame, pieceFramePolicy, startingFrame } from '../dist/apps/index.js';
 import { t } from '../ui/i18n.js';
+import { answerFrame, registerFrameScripts } from './hold.js';
 
 /** How long a page gets before the person is told that it, or its part, did not come. */
 const PATIENCE_MS = 12_000;
 /** A piece takes presses only after it has stood still this long, so it cannot be slid under a press meant for the app. */
 const STILL_MS = 350;
 const LEAST_SEEN = { width: 100, height: 40 };
-
-const SCRIPT = 'oa-piece-';
-const scriptId = (tabId) => `${SCRIPT}${tabId}`;
-
-/**
- * Lets content/piece.js run on this app's sites while the app is open. The
- * browser cannot limit it to one tab, so the script stops at its first line
- * anywhere but in a frame this extension made.
- */
-async function registerScript(tabId, sites) {
-  const open = new Set((await chrome.tabs.query({})).map((tab) => scriptId(tab.id)));
-  const mine = scriptId(tabId);
-  const stale = (await chrome.scripting.getRegisteredContentScripts())
-    .map((script) => script.id)
-    .filter((id) => id.startsWith(SCRIPT) && (id === mine || !open.has(id)));
-  if (stale.length) await chrome.scripting.unregisterContentScripts({ ids: stale });
-  await chrome.scripting.registerContentScripts([
-    { id: mine, matches: sites.map((site) => `https://*.${site}/*`), js: ['content/piece.js'], allFrames: true, runAt: 'document_start', persistAcrossSessions: false },
-  ]);
-}
 
 const element = (tag, props) => Object.assign(document.createElement(tag), props);
 
@@ -47,7 +28,6 @@ const element = (tag, props) => Object.assign(document.createElement(tag), props
 export function createPieces({ layer, tabId, place, ended }) {
   const live = new Map();
   let ready = null;
-  addEventListener('pagehide', () => ready && chrome.scripting.unregisterContentScripts({ ids: [scriptId(tabId)] }).catch(() => {}));
 
   const say = (piece, key, withLink = true) => {
     piece.noteText.textContent = t(`apps.piece.${key}`, piece.name);
@@ -136,7 +116,7 @@ export function createPieces({ layer, tabId, place, ended }) {
 
     async show(ask) {
       // An app's sites do not change while it is open, so once is enough.
-      ready ??= registerScript(tabId, ask.sites).catch((error) => {
+      ready ??= registerFrameScripts('oa-piece-', tabId, ask.sites, ['content/piece.js', 'content/hold.js']).catch((error) => {
         ready = null;
         throw error;
       });
@@ -176,6 +156,7 @@ export function createPieces({ layer, tabId, place, ended }) {
         policy.content = pieceFramePolicy(ask.sites);
         page.head.append(policy);
         piece.site = page.getElementById('site');
+        answerFrame(node, inner);
         piece.crop = page.getElementById('crop');
         // A cropped page stays where the script put it; the person scrolls the part, not the page around it.
         if (ask.selector) piece.site.setAttribute('scrolling', 'no');

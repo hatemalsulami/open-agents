@@ -69,9 +69,13 @@ export const SDK_SOURCE = `(() => {
     }
     return null;
   };
-  const boxOf = (element) => {
+  // The dialog or drawer the person is looking at: the kit's oa.ui.modal, or one the app made. The last in the page is the one on top.
+  const openDialog = () => [...document.querySelectorAll('dialog[open], .oa-modal, [role="dialog"], [role="alertdialog"], [aria-modal="true"]')]
+    .filter((node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && node.getBoundingClientRect().width > 0).pop();
+  const boxOf = (element, dialog = openDialog()) => {
     const rect = element.getBoundingClientRect();
-    const box = { x: rect.left, y: rect.top, width: rect.width, height: rect.height, radius: parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, cutTop: 0, cutBottom: 0 };
+    const box = { x: rect.left, y: rect.top, width: rect.width, height: rect.height, radius: parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, cutTop: 0, cutBottom: 0, covered: Boolean(dialog) && !dialog.contains(element) };
+    if (box.covered) return box;
     const x = Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1);
     const top = Math.max(rect.top, 0);
     const bottom = Math.min(rect.bottom, innerHeight);
@@ -82,7 +86,7 @@ export const SDK_SOURCE = `(() => {
     if (below) box.cutBottom = Math.max(0, rect.bottom - below.top);
     return box;
   };
-  const keyOf = (box) => [box.x, box.y, box.width, box.height, box.radius, box.cutTop, box.cutBottom].join(',');
+  const keyOf = (box) => [box.x, box.y, box.width, box.height, box.radius, box.cutTop, box.cutBottom, box.covered].join(',');
   // kind is 'player' or 'piece': the request, its '.close', and the 'oa:<kind>:move' and ':ended' messages.
   const follower = (kind) => {
     const live = new Map();
@@ -96,9 +100,10 @@ export const SDK_SOURCE = `(() => {
     };
     const watch = () => {
       if (!live.size) { looping = false; return; }
+      const dialog = openDialog();
       for (const [id, entry] of live) {
         if (entry.closing) continue;
-        const box = entry.element.isConnected ? boxOf(entry.element) : null;
+        const box = entry.element.isConnected ? boxOf(entry.element, dialog) : null;
         if (!box || box.width < 1 || box.height < 1) { end(id); continue; }
         const key = keyOf(box);
         if (key === entry.key) continue;

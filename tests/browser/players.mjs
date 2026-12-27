@@ -31,6 +31,10 @@ const profile = mkdtempSync(path.join(tmpdir(), 'oa-players-'));
 const context = await chromium.launchPersistentContext(profile, { headless: false, viewport: { width: 1000, height: 700 }, args: ['--headless=new', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--no-proxy-server'] });
 const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
 const id = new URL(worker.url()).host;
+// Video 1's player is answered here with something that plays, to see what a dialog does to it. YouTube is not reached.
+const wav = Buffer.alloc(44 + 80000, 128); wav.write('RIFF', 0); wav.writeUInt32LE(80036, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(80000, 40);
+let embeds = 0;
+await context.route('https://www.youtube.com/embed/aaaaaaaaaa1**', (route) => { embeds += 1; return route.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="background:#0a0"><audio id="a" autoplay muted loop src="data:audio/wav;base64,${wav.toString('base64')}"></audio><audio id="b" muted loop src="data:audio/wav;base64,${wav.toString('base64')}"></audio>` }); });
 const errors = [];
 const results = []; const check = (name, ok, note = '') => { results.push(Boolean(ok)); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${note ? '  — ' + String(note).slice(0, 320) : ''}`); };
 const until = async (fn, ms = 8000) => { for (let i = 0; i < ms / 100; i++) { if (await fn()) return true; await sleep(100); } return false; };
@@ -135,6 +139,42 @@ check('when the app redraws and the boxes are gone, the players are removed', (a
 await card('A clip').locator('img').click();
 await until(async () => (await players()).length === 1);
 check('and a new one can start afterwards', (await players()).length === 1);
+
+// A dialog of the app's own: the browser draws players above the app's whole page, so they step aside.
+await app.locator('.chip').first().click();
+await until(async () => (await app.locator('.card').count()) === 7);
+await until(async () => (await players()).length === 0);
+await card('Video 1').locator('img').click();
+const video1 = () => page.frames().find((f) => /embed\/aaaaaaaaaa1/.test(f.url()));
+const sound = () => video1()?.evaluate(() => ({ playing: !a.paused, other: !b.paused, at: a.currentTime })).catch(() => null);
+await until(async () => (await sound())?.playing);
+const drawnNow = () => page.evaluate(() => [...document.querySelectorAll('#players .player')].map((n) => getComputedStyle(n).visibility).join());
+const loads = embeds;
+check('to begin with it is drawn and playing', (await drawnNow()) === 'visible' && (await sound())?.playing === true);
+await app.evaluate(() => { window.w = oa.ui.modal({ title: 'A window' }, 'Some words'); });
+await until(async () => (await sound())?.playing === false);
+check('oa.ui.modal opens: the player is hidden and paused, not taken away', (await drawnNow()) === 'hidden' && (await sound())?.playing === false && (await players()).length === 1, `${await drawnNow()} ${JSON.stringify(await sound())}`);
+const heldAt = (await sound()).at;
+await app.locator('.oa-modal-head button').click();
+await until(async () => (await sound())?.playing);
+let heard = await sound();
+check('it closes: the same player is back where it was and plays on; what was not playing is not started', (await drawnNow()) === 'visible' && heard.playing && !heard.other && heard.at >= heldAt && embeds === loads, `${JSON.stringify(heard)} loads ${embeds - loads}`);
+await app.evaluate(() => { window.w = oa.ui.modal({ title: 'A drawer', side: true }, 'Some words'); });
+await until(async () => (await drawnNow()) === 'hidden');
+await video1().evaluate(() => location.reload()); await until(() => embeds > loads); await sleep(1200);
+check('a drawer does the same, also to a video that only starts while it is open', (await drawnNow()) === 'hidden' && (await sound())?.playing === false, JSON.stringify(await sound()));
+await app.evaluate(() => w.close()); await until(async () => (await sound())?.playing);
+check('and it starts when the drawer closes', (await drawnNow()) === 'visible' && (await sound())?.playing === true);
+const over = await boxOf('Video 1');
+await app.evaluate((at) => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.style.cssText = `position:fixed;inset:0;z-index:50;background:#0008`; const b = document.createElement('button'); b.style.cssText = `position:fixed;left:${at.x}px;top:${at.y}px;width:${at.width}px;height:${at.height}px`; b.textContent = 'Close it'; b.onclick = () => d.remove(); d.append(b); document.body.append(d); }, await app.evaluate(() => { const r = [...document.querySelectorAll('.card')].find((c) => c.textContent.includes('Video 1')).querySelector('img').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }));
+await until(async () => (await drawnNow()) === 'hidden');
+await page.mouse.click(over.x + over.width / 2, over.y + over.height / 2); await settle();
+check('a dialog the app made itself, right over the player: its button takes the press, then the player is back', (await app.locator('[role="dialog"]').count()) === 0 && (await drawnNow()) === 'visible');
+await app.evaluate((url) => { const inside = document.createElement('div'); inside.style.cssText = 'inline-size:320px;block-size:180px'; window.w = oa.ui.modal({ title: 'With a player' }, inside); return oa.player(inside, url).then(() => {}); }, video(2));
+await until(async () => (await drawnNow()) === 'hidden,visible');
+check('a player inside the dialog is drawn; the one behind it is not', (await drawnNow()) === 'hidden,visible', await drawnNow());
+await app.evaluate(() => w.close()); await until(async () => (await players()).length === 1); await settle();
+check('that one ends with its dialog, and the other is back', (await drawnNow()) === 'visible', await drawnNow());
 await page.close();
 
 // Arabic, right to left, at a phone's width.

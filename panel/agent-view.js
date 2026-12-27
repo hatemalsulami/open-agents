@@ -23,7 +23,7 @@ function el(tag, className, text) {
 }
 
 /** @param {{ onOpenSettings: () => void }} deps */
-export function createAgentView({ onOpenSettings, onActivity = null, welcome = null }) {
+export function createAgentView({ onOpenSettings, onActivity = null, onConversation = null, welcome = null }) {
   let onFocused = null;
   const ui = {
     transcript: $('transcript'),
@@ -155,6 +155,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
   }
 
   function renderSessions() {
+    onConversation?.(activeSession());
     ui.sessions.hidden = sessions.length < 2 && !sessions.some((session) => session.tabCount > 0);
     ui.sessions.replaceChildren(
       ...sessions.flatMap((session) => {

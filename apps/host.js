@@ -5,6 +5,7 @@
 import { listAdapters } from '../dist/adapters/index.js';
 import { listJobs } from '../dist/jobs/index.js';
 import {
+  PLAYER_SITES,
   allowFramingInTab,
   approveApp,
   buildAppPage,
@@ -17,6 +18,7 @@ import {
 import { applyLanguage, getLanguage, isRtl, t } from '../ui/i18n.js';
 import { sourceProblem } from '../ui/repair.js';
 import { loadConfig } from '../ui/setup.js';
+import { answerFrame, registerFrameScripts, setCovered } from './hold.js';
 import { createPictureChooser } from './pictures.js';
 import { createPieces } from './pieces.js';
 
@@ -74,6 +76,8 @@ $('pane-open').addEventListener('click', () => paneUrl && chrome.tabs.create({ u
 
 // ---- players: a site's own player, drawn over a box the app marked
 const playersLayer = $('players');
+let ownTabId;
+let playersReady = null;
 const players = new Map();
 // The layer sits exactly over the app's frame, so a box is placed by the numbers the app gave.
 const placeLayer = () => {
@@ -86,11 +90,15 @@ const placePlayer = (node, box) => {
   Object.assign(node.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px`, borderRadius: `${box.radius}px` });
   // The part of the box under a sticky header of the app is not drawn, so the header stays readable.
   node.style.clipPath = box.cutTop || box.cutBottom ? `inset(${box.cutTop}px 0 ${box.cutBottom}px 0)` : '';
+  setCovered(node, box.covered);
 };
 const playerControls = {
   /** Set once the app runs: closing goes through the broker, which keeps count. */
   closed: null,
-  show({ id, url, original, box }) {
+  async show({ id, url, original, box }) {
+    // Without it a player still plays; it is only not paused under a dialog.
+    playersReady ??= registerFrameScripts('oa-player-', ownTabId, PLAYER_SITES, ['content/hold.js']).catch(() => {});
+    await playersReady;
     const node = Object.assign(document.createElement('div'), { className: 'player' });
     node.dataset.player = id;
     // The same in-between page as the pane, so this page's own frames stay extension pages only.
@@ -101,6 +109,7 @@ const playerControls = {
       title: new URL(original).hostname.replace(/^www\./, ''),
     });
     inner.addEventListener('load', () => {
+      answerFrame(node, inner);
       inner.contentDocument.getElementById('site').src = url;
     }, { once: true });
     const close = Object.assign(document.createElement('button'), { className: 'player-close', textContent: '✕', title: t('apps.playerClose') });
@@ -116,7 +125,8 @@ const playerControls = {
     const node = players.get(id);
     if (node) placePlayer(node, box);
   },
-  close(id, reason) {
+  async close(id, reason) {
+    await playersReady; // asked to end one that is still waiting to be drawn: it is drawn first
     const node = players.get(id);
     if (!node) return;
     players.delete(id);
@@ -304,6 +314,7 @@ async function start() {
 
   const id = new URLSearchParams(location.search).get('id') || '';
   const tab = await chrome.tabs.getCurrent();
+  ownTabId = tab?.id;
   if (tab?.id !== undefined) await allowFramingInTab(tab.id);
   pieceControls = createPieces({
     layer: playersLayer,

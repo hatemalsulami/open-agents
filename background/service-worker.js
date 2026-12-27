@@ -267,7 +267,7 @@ async function runHarnessTask(session, text, userTabId, { voice = false, quick =
       emitTo(session, event);
     },
   });
-  session.run = { stop: () => run.stop() };
+  beginRun(session, { stop: () => run.stop() });
   try {
     const { conversation, stopped } = await run.done;
     if (conversation) session.harnessConversation = conversation;
@@ -313,11 +313,27 @@ const keptOutNote = (tab) =>
 // -------------------------------------------------------------------- runner
 
 /**
+ * Stops what a conversation is doing. While its tab is still being made ready
+ * there is no run to stop yet: the wish is kept, and beginRun carries it out.
+ */
+function stopRun(session) {
+  session.stopAsked = true;
+  session.run?.stop();
+  session.approvalResolver?.(false);
+}
+
+function beginRun(session, run) {
+  session.run = run;
+  if (session.stopAsked) run.stop();
+}
+
+/**
  * Runs one request and writes its record in the build log: what was asked,
  * what the agent did, how long each step took and how it ended.
  */
 async function runTask(session, text, options = {}) {
   if (session.run) return runTaskUnlogged(session, text, options);
+  session.stopAsked = false;
   const from = session.events.length;
   const startedAt = Date.now();
   runStarted(session);
@@ -418,7 +434,7 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
         text: 'Precise input mode is active on this site — Chrome shows a debugging banner while the agent works. Click "Cancel" on it any time to stop.',
       }),
   });
-  session.run = run;
+  beginRun(session, run);
 
   try {
     const learned = await startingNotes(run.ctx, session.tabId);
@@ -619,10 +635,7 @@ function stopTasks(sessionId) {
   for (const session of sessions.values()) {
     if (!session.task || (sessionId && session.id !== sessionId)) continue;
     if (session.task.state === 'queued') session.task.state = 'stopped';
-    else if (session.task.state === 'started') {
-      session.run?.stop();
-      session.approvalResolver?.(false);
-    }
+    else if (session.task.state === 'started') stopRun(session);
   }
   saveSessionsSoon();
   broadcastSessions();
@@ -738,7 +751,10 @@ chrome.runtime.onConnect.addListener((port) => {
     if (entry.port === port) entry.port = null;
   });
   port.onMessage.addListener(async (msg) => {
-    if (msg?.type === 'stop') return sessions.get(entry.sessionId)?.run?.stop();
+    if (msg?.type === 'stop') {
+      const asked = sessions.get(entry.sessionId);
+      return asked && stopRun(asked);
+    }
     // A page that just loaded while its request is still running asks where it has got to.
     if (msg?.type === 'sync') return widgetPost(entry);
     if (msg?.type !== 'ask' || typeof msg.text !== 'string' || !msg.text.trim()) return;
@@ -880,8 +896,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
       case 'close_session': {
         if (!session) break;
-        session.run?.stop();
-        session.approvalResolver?.(false);
+        stopRun(session);
         if (session.connectorContext) dropRunContext(session.connectorContext);
         // Only what the agent opened: the person may have put a tab of theirs in the group.
         if (msg.closeTabs) await chrome.tabs.remove([...session.ownedTabs]).catch(() => {});
@@ -941,8 +956,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
 
       case 'stop': {
-        session?.run?.stop();
-        session?.approvalResolver?.(false);
+        if (session) stopRun(session);
         break;
       }
 

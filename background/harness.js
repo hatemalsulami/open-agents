@@ -22,8 +22,11 @@ export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = fal
 
   const fail = (text) => onEvent({ kind: 'error', text, needsSetup: true });
 
+  const sendStop = () => connectorRequest('/agent/stop', { runId }).catch(() => {});
+
   const done = (async () => {
     const link = await wakeConnector();
+    if (stopped) return { stopped };
     if (link === 'off') {
       fail('Claude Code needs permission to use this browser. In Settings, turn on "Let Claude Code and Gemini CLI use this browser".');
       return { stopped };
@@ -56,9 +59,12 @@ export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = fal
       return { stopped };
     }
 
+    if (stopped) return { stopped };
+
     let conversation;
     try {
       ({ runId } = await connectorRequest('/agent/start', { prompt, resume, fast, quick }));
+      if (stopped) sendStop(); // pressed while it was being started
       if (context) registerRun(runId, context);
       let after = 0;
       for (;;) {
@@ -83,7 +89,7 @@ export function runWithClaudeCode({ prompt, resume, context, onEvent, fast = fal
     done,
     stop() {
       stopped = true;
-      if (runId) connectorRequest('/agent/stop', { runId }).catch(() => {});
+      if (runId) sendStop();
     },
   };
 }

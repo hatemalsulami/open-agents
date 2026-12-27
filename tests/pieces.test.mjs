@@ -36,7 +36,7 @@ test('the frame is held to the same sites by a policy, and nothing else can be w
 test('a request is read: address, part, box', () => {
   const sites = ['x.com'];
   const ask = readPieceAsk({ url: 'https://x.com/a', selector: '  article ', box, frame: 'https://evil.test/' }, sites);
-  assert.deepEqual(ask, { url: 'https://x.com/a', selector: 'article', box: { ...box, cutTop: 0, cutBottom: 0 } });
+  assert.deepEqual(ask, { url: 'https://x.com/a', selector: 'article', box: { ...box, cutTop: 0, cutBottom: 0, covered: false } });
   assert.ok(!('selector' in readPieceAsk({ url: 'https://x.com/a', selector: ' ', box }, sites)));
   assert.ok(!('selector' in readPieceAsk({ url: 'https://x.com/a', selector: null, box }, sites)));
   assert.throws(() => readPieceAsk({ url: 'https://evil.test/', box }, sites), /on a site this app reads \(x\.com\)/);
