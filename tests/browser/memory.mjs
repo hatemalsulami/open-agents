@@ -112,7 +112,13 @@ try {
 
   // The built-in agent, with a stand-in model API.
   await panel.evaluate(async (base) => { const c = (await chrome.storage.local.get('config')).config; await chrome.storage.local.set({ config: { ...c, provider: 'custom', streaming: false, planMode: 'off', providers: { custom: { baseUrl: base, model: 'stand-in', apiKey: 'x' } } } }); }, `http://127.0.0.1:${WEB}/v1`);
-  const shopTab = await panel.evaluate(async () => (await chrome.tabs.query({})).find((tab) => tab.url?.includes('admin.shop.test'))?.id);
+  // A tab of the person's own, not the one the earlier agent opened: that one is its agent's (see background/tab-owners.js).
+  const shopTab = await panel.evaluate(async () => {
+    const theirs = (await chrome.tabs.query({})).find((tab) => tab.url?.includes('admin.shop.test'));
+    const mine = await chrome.tabs.create({ url: theirs.url, active: false });
+    for (let i = 0; i < 40 && (await chrome.tabs.get(mine.id)).status !== 'complete'; i++) await new Promise((done) => setTimeout(done, 100));
+    return mine.id;
+  });
   await panel.evaluate((tabId) => { const port = chrome.runtime.connect({ name: 'panel' }); port.onMessage.addListener((m) => { if (m.type === 'session_snapshot' && m.focus && !window.__sent) { window.__sent = true; port.postMessage({ type: 'start', sessionId: m.session.id, text: 'Say hello', tabId }); } }); port.postMessage({ type: 'create_session', title: 'Built in' }); }, shopTab);
   await until(() => asked.length > 0);
   const sent = JSON.stringify(asked[0]?.messages ?? '');

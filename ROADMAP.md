@@ -394,9 +394,9 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | F | Boosts in the site's own world: hooks for page changes and the site's data, so a boost can rebuild a part of a site | `claude/oa-site-world` | merged to lead branch 2026-12-26, untried on real sites |
 | G | A design system for apps: real components the agent must build from, and a look check before it answers | `claude/oa-design-system` | merged to lead branch 2026-12-26, untried on real sites |
 | H | Site memory: a few lines kept per site after a task, loaded only on that site, readable and editable by the person | `claude/oa-site-memory` | merged to lead branch 2026-12-26, untried on real sites |
-| I | Sources and saved jobs that notice a site changed: each answer is compared with the shape learned, a broken one is marked stale and said so, with a repair path | `claude/oa-site-drift` | started 2026-12-27 |
-| J | A tab group per agent: the tabs a running task owns are grouped and named, and the Tasks tab jumps to them | `claude/oa-tab-groups` | started 2026-12-27 |
-| K | Start without a terminal: Chrome starts the connector itself through native messaging, with the local port kept as a fallback | `claude/oa-native-start` | started 2026-12-27 |
+| I | Sources and saved jobs that notice a site changed: each answer is compared with the shape learned, a broken one is marked stale and said so, with a repair path | `claude/oa-site-drift` | merged to lead branch 2026-12-27, untried on real sites |
+| J | A tab group per agent: the tabs a running task owns are grouped and named, and the Tasks tab jumps to them | `claude/oa-tab-groups` | merged to lead branch 2026-12-27, untried on real sites |
+| K | Start without a terminal: Chrome starts the connector itself through native messaging, with the local port kept as a fallback | `claude/oa-native-start` | merged to lead branch 2026-12-27, untried on real sites |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
@@ -518,6 +518,39 @@ met a real site or a real model.
   `page.append` now lands under the header. A second real run used both with
   no styling of its own. It took 467 s, slower than before; not yet looked
   into.
+
+**What I, J and K added (2026-12-27), and what they have not proven.**
+
+- *Sources and jobs that notice a site changed*: a source learns its shape
+  over its first three good runs; two breaking results in a row mark it
+  stale, and an app reading it gets "X changed its page; this source needs
+  repairing" instead of an empty list. The Apps tab has a Needs repair
+  section with a Repair button that starts an agent conversation. A job
+  step that cannot find its element twice marks the job stale. Signed out or
+  offline never counts. Limits: a server error page or an unrecognised
+  signed-out page can look like a change; existing data sources have no
+  drawn-page fallback until rebuilt.
+- *A tab group per agent*: each run's tabs sit in one group named after the
+  task, folded when it ends; the person's own tab is never grouped or
+  closed; an agent cannot use another agent's tabs; outside apps each get
+  their own group (before, two shared one tab). "Show tabs (n)" in the Tasks
+  tab and the conversation list. It also fixed a fault from an earlier
+  commit: every text answer of the built-in agent ended in "stream is not
+  defined". Untried in a normal, headed Chrome.
+- *Start without a terminal*: `npm run install-host` writes a native
+  messaging host that lets Chrome start the connector itself; without it
+  everything works as before. A connector Chrome started ends after ten idle
+  minutes. Settings shows how it was started, the command to copy, Start and
+  Stop. The manifest gains `nativeMessaging`. Nothing was run on a Mac: its
+  paths are from documentation, and Claude Code's sign-in when Chrome starts
+  it is the first thing to check. For a store release the permission should
+  become optional, and `install-host` needs `--id`.
+- *From the author's Salla run (2026-12-27)*: the agent tried a new sidebar
+  on top of an older sidebar boost that was still on, and took the old
+  boost's work for its own. `try_boost` now refuses to run on top of a
+  script boost for the same site and says how to rework it (`instead_of`) or
+  run beside it (`alongside`); a boost that only hides or restyles is
+  mentioned, not refused.
 
 ### Extension or our own browser: decided on 2026-12-26, stay an extension for now
 

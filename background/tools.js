@@ -447,6 +447,7 @@ export const TOOL_DEFINITIONS = [
           items: { type: 'object', properties: { in: { type: 'string', enum: ['script', 'css'] }, find: { type: 'string', description: 'Text that occurs exactly once in the last tried script or css.' }, replace: { type: 'string' } }, required: ['in', 'find', 'replace'] },
         },
         instead_of: { type: 'string', description: 'Id of a saved boost to switch off while trying.' },
+        alongside: { type: 'boolean', description: 'true when another boost is already on for this site and this one is a separate change that should run beside it.' },
         wait_ms: { type: 'number', description: 'How long to let the page and script settle before the screenshot (default 1500, at most 6000).' },
       },
     },
@@ -1717,6 +1718,23 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       if (!checked.ok) throw new Error(`Not tried:\n- ${checked.errors.join('\n- ')}`);
       await chrome.storage.session.set({ [draftKey]: { site, hide: checked.boost.hide, css: checked.boost.css, script: checked.boost.script } });
       const notes = [];
+      // A trial on top of a boost that is already changing this page shows a mix
+      // of the two, and the agent takes the old boost's work for its own.
+      if (!input.instead_of && !input.alongside) {
+        const onHere = (await apps.listBoosts(adapters.createChromeStore())).filter((entry) => entry.on && entry.site.replace(/^www\./, '') === site);
+        // One that only hides or restyles is said; one with a script rebuilds the page, and that is where the mix misleads.
+        const already = onHere.filter((entry) => entry.script);
+        const plain = onHere.filter((entry) => !entry.script);
+        if (plain.length) notes.push(`Already on for ${site}, and part of what you see: ${plain.map((entry) => `"${entry.name}" (id ${entry.id})`).join(', ')}.`);
+        if (already.length) {
+          throw new Error(
+            `Not tried: ${already.length === 1 ? 'a boost is' : `${already.length} boosts are`} already on for ${site} and changing this page: ` +
+              already.map((entry) => `"${entry.name}" (id ${entry.id}): ${entry.description}`).join('; ') +
+              `. What you inspected and saw includes ${already.length === 1 ? 'it' : 'them'}. If the request is to redo or fix that boost, read it with list_boosts, then call try_boost again with instead_of:"${already[0].id}" ` +
+              '(it is switched off while you work, and save_boost under its id replaces it). If the request is a separate change that should live beside it, try again with alongside:true.',
+          );
+        }
+      }
       if (input.instead_of) {
         const store = adapters.createChromeStore();
         const saved = (await apps.listBoosts(store)).find((entry) => entry.id === String(input.instead_of));
