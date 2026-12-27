@@ -8,6 +8,7 @@
 import { TOOL_DEFINITIONS, executeTool } from './tools.js';
 import { createScope } from './scope.js';
 import { addPlace, dropPlace, isTaken, runEnded, runStarted, tabRules, usedTab } from './tab-owners.js';
+import { hostStarting, lookAtHost, releaseHold, startThroughHost, stopThroughHost } from './native-host.js';
 
 const SETTINGS_KEY = 'connector';
 const STATUS_KEY = 'connectorStatus';
@@ -134,6 +135,7 @@ let looping = false;
 let connected = null;
 let reason = null;
 let browserId = null;
+let asked = false; // the person wants something now that needs the connector
 
 /** A random name for this browser profile, so the connector can tell two browsers apart. */
 async function readBrowserId() {
@@ -254,6 +256,7 @@ async function loop() {
   if (looping) return;
   looping = true;
   let announce = true;
+  let hostTried = false;
   try {
     for (;;) {
       const { enabled, port } = await readSettings();
@@ -273,6 +276,17 @@ async function loop() {
         // not wait for the half-minute alarm.
         if (connected === true && !(error instanceof OtherBrowserError)) for (const wait of [1500, 4000, 9000]) setTimeout(loop, wait);
         await setStatus(false, error instanceof OtherBrowserError ? 'other-browser' : null);
+        // Not running: have Chrome start it, if the person installed the
+        // helper for that. Without it this is over at once and nothing changes.
+        if (!(error instanceof OtherBrowserError) && !hostTried) {
+          hostTried = true;
+          const byPerson = asked;
+          asked = false;
+          if (await startThroughHost(port, { asked: byPerson })) {
+            announce = true;
+            continue;
+          }
+        }
         break;
       }
       await setStatus(true);
@@ -368,10 +382,17 @@ export async function connectorRequest(path, body, timeoutMs = 30000) {
 export async function wakeConnector(waitMs = 4000) {
   const { enabled } = await readSettings();
   if (!enabled) return 'off';
-  if (connected !== true) reason = null; // ask afresh rather than trust an old answer
+  if (connected !== true) {
+    reason = null; // ask afresh rather than trust an old answer
+    asked = true;
+  }
   loop();
-  const deadline = Date.now() + waitMs;
-  while (connected !== true && reason !== 'other-browser' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 150));
+  let deadline = Date.now() + waitMs;
+  while (connected !== true && reason !== 'other-browser' && Date.now() < deadline) {
+    if (hostStarting()) deadline = Date.now() + waitMs; // Chrome is starting it: give it the time it needs
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  asked = false;
   if (connected === true) return 'connected';
   return reason === 'other-browser' ? 'other-browser' : 'unreachable';
 }
@@ -383,7 +404,21 @@ export function startConnector({ canReload } = {}) {
     if (alarm.name === ALARM) loop();
   });
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[SETTINGS_KEY]) sync();
+    if (area !== 'local' || !changes[SETTINGS_KEY]) return;
+    const turnedOn = changes[SETTINGS_KEY].newValue?.enabled === true && changes[SETTINGS_KEY].oldValue?.enabled !== true;
+    (turnedOn ? releaseHold() : Promise.resolve()).finally(sync);
+  });
+  // Settings asks how the connector was started, and has the Start and Stop
+  // buttons. Only the panel's own page may; a site's page never gets here.
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type !== 'oa-host' || !sender.url?.startsWith(chrome.runtime.getURL('panel/'))) return undefined;
+    (async () => {
+      const { port } = await readSettings();
+      if (msg.want === 'look') await lookAtHost(port);
+      if (msg.want === 'stop') await stopThroughHost(port);
+      if (msg.want === 'start' && (await startThroughHost(port, { asked: true }))) loop();
+    })().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
   });
   sync();
 }

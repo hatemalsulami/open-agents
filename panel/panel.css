@@ -374,6 +374,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 
 .link-button { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; font: inherit; }
 
+.host { margin-block-end: 14px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.host h3 { margin: 0 0 4px; font-size: var(--step-0); }
+.host-line { margin-block-end: 8px; }
+.host-line.on { color: var(--ok, #0a7d4f); font-weight: 600; }
+.host-line.bad { color: var(--alert); font-weight: 600; }
+#host-log { max-block-size: 12em; overflow: auto; }
 .connect-rows { list-style: none; margin: 0; padding: 0; }
 .connect-row { padding-block: 12px; border-block-start: 1px solid var(--line); }
 .connect-row:first-child { border-block-start: none; }

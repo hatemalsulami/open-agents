@@ -5,6 +5,7 @@
 import { applyIcons } from '../ui/icons.js';
 import { applyLanguage, getLanguage, locale, t } from '../ui/i18n.js';
 import { connectRows } from './connect.js';
+import { hostView, installCommand } from './native-host.js';
 import { createSetupForm, loadConfig } from '../ui/setup.js';
 import { createAgentView } from './agent-view.js';
 import { createAppsView } from './apps-view.js';
@@ -27,6 +28,7 @@ function showView(name) {
   if (name === 'settings') {
     setupForm.load();
     renderConnector();
+    askHost('look');
     renderWidget();
     memory.refresh();
     agent.log.refresh();
@@ -205,6 +207,48 @@ async function renderConnector() {
   const status = $('connector-status');
   status.textContent = !enabled ? '' : t(connected ? 'connector.connected' : taken ? 'connector.otherBrowser' : 'connector.waiting');
   status.classList.toggle('on', connected);
+  await renderHost({ enabled, connected, server: stored.connectorLinks?.paths?.server });
+}
+
+// How the connector was started, and what the person can do about it.
+async function renderHost({ enabled, connected, server }) {
+  const { connectorHost } = await chrome.storage.session.get('connectorHost');
+  const view = hostView({ host: connectorHost, connected });
+  $('connector-host').hidden = !enabled;
+  const line = $('host-line');
+  line.textContent = t(view.line);
+  line.classList.toggle('on', view.on);
+  line.classList.toggle('bad', view.why !== null);
+  $('host-why').hidden = view.why === null;
+  $('host-why').textContent = view.why ? t(view.why, view.detail) : '';
+  $('host-log').hidden = view.lines.length === 0;
+  $('host-log').textContent = view.lines.join('\n');
+  $('host-install').hidden = !view.install;
+  $('host-how').textContent = t(view.why ? 'host.again' : 'host.how');
+  $('host-command').textContent = installCommand(chrome.runtime.id, server);
+  $('host-start').hidden = !view.start;
+  $('host-stop').hidden = !view.stop;
+}
+
+// The worker talks to Chrome's helper; what it learns arrives through storage.
+async function askHost(want) {
+  const buttons = [$('host-start'), $('host-stop')];
+  for (const button of buttons) button.disabled = want !== 'look';
+  await chrome.runtime.sendMessage({ type: 'oa-host', want }).catch(() => {});
+  for (const button of buttons) button.disabled = false;
+}
+$('host-start').addEventListener('click', () => askHost('start'));
+$('host-stop').addEventListener('click', () => askHost('stop'));
+$('host-copy').addEventListener('click', () => copyInto($('host-copy'), $('host-command').textContent));
+
+async function copyInto(button, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = t('connect.copied');
+  } catch {
+    button.textContent = t('connect.copyFailed');
+  }
+  setTimeout(() => { button.textContent = t('connect.copy'); }, 1800);
 }
 
 // One row per agent app: its exact line or config, a copy button, and a mark
@@ -240,15 +284,7 @@ function renderConnectRows(links) {
       const copy = document.createElement('button');
       copy.className = 'button quiet small';
       copy.textContent = t('connect.copy');
-      copy.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(row.text);
-          copy.textContent = t('connect.copied');
-        } catch {
-          copy.textContent = t('connect.copyFailed');
-        }
-        setTimeout(() => { copy.textContent = t('connect.copy'); }, 1800);
-      });
+      copy.addEventListener('click', () => copyInto(copy, row.text));
       item.append(where, text, copy);
     }
     list.append(item);
@@ -261,7 +297,8 @@ $('connector-enabled').addEventListener('change', async (event) => {
 });
 
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.connector || changes.connectorStatus || changes.connectorLinks) renderConnector();
+  if (changes.connector || changes.connectorStatus || changes.connectorLinks || changes.connectorHost) renderConnector();
+  if ((changes.connector || changes.connectorStatus) && !$('view-settings').hidden) askHost('look');
 });
 
 // --------------------------------------------------------------- settings
