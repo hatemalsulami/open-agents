@@ -128,6 +128,11 @@ export function installUi(oa) {
         return h('div', { class: 'oa-chips', role: 'group', 'aria-label': options.label }, nodes);
     };
     const search = (options = {}) => {
+        const hint = options.placeholder;
+        if (hint !== undefined) {
+            const { placeholder: _dropped, ...rest } = options;
+            options = { label: hint, ...rest };
+        }
         check('search', options, 'label value onChange');
         const label = options.label ?? t('search');
         const input = h('input', { class: 'oa-input', type: 'search', placeholder: label, 'aria-label': label, value: options.value, oninput: () => options.onChange?.(input.value) });
@@ -160,6 +165,9 @@ export function installUi(oa) {
         return h('div', { class: 'oa-sources' }, Object.entries(state.sources).map(([id, entry]) => h('span', null, source(id, options.labels?.[id]), h('span', { text: entry.loading ? t('reading') : entry.problem && !entry.ok ? t('failed') : entry.fetchedAt ? t('updated', { ago: oa.ago(entry.fetchedAt) }) : t('never') }))));
     };
     const page = (options, ...children) => {
+        // The shapes a writer reaches for first are taken as meant: page('Title', …).
+        if (typeof options === 'string')
+            options = { title: options };
         check('page', options, 'title subtitle actions tabs toolbar');
         document.title = options.title;
         const body = h('div', { class: 'oa-body' }, ...children);
@@ -168,6 +176,7 @@ export function installUi(oa) {
         // A page is often filled with page.append(…): that belongs under the header, inside the padded column.
         node.append = (...next) => body.append(...next);
         node.prepend = (...next) => body.prepend(...next);
+        node.add = node.append;
         node.appendChild = (next) => body.appendChild(next);
         node.show = (...next) => body.replaceChildren(...h('div', null, ...next).childNodes);
         return node;
@@ -257,10 +266,23 @@ export function installUi(oa) {
             : h('span', { class: cls('oa-delta', way && (way === (options.good ?? 'up') ? 'good' : 'bad')) }, way ? icon(way) : null, way ? h('span', { class: 'oa-hidden', text: t(way === 'up' ? 'rise' : 'fall') }) : null, h('span', { dir: 'auto', text: shown }));
         return h('div', { class: 'oa-stat' }, h('div', { class: 'oa-stat-label' }, options.source ? tile(options.source) : null, h('span', { text: options.label })), h('div', { class: 'oa-stat-value', text: typeof options.value === 'number' ? number(options.value) : words(options.value) }), trend, delta || options.note ? h('div', { class: 'oa-stat-note' }, delta, options.note ? h('span', { text: options.note }) : null) : null);
     };
-    const stats = (...children) => h('div', { class: 'oa-stats' }, ...children);
+    const stats = (...children) => {
+        const flat = (list) => list.flatMap((entry) => (Array.isArray(entry) ? flat(entry) : [entry]));
+        // A plain {label, value} is taken as a tile.
+        return h('div', { class: 'oa-stats' }, flat(children).map((child) => (child && typeof child === 'object' && !(child instanceof Node) ? stat(child) : child)));
+    };
     const table = (options) => {
-        check('table', options, 'columns rows sort label onOpen onSort');
-        const columns = options.columns;
+        check('table', options, 'columns rows sort label onOpen onSort search');
+        // Column names alone, and rows as plain lists, are read as a writer means them.
+        const columns = options.columns.map((column, index) => {
+            if (typeof column === 'string')
+                return { key: String(index), label: column };
+            const given = column;
+            const { title, header, name, field, ...rest } = given;
+            return { ...rest, key: rest.key ?? field ?? String(index), label: rest.label ?? title ?? header ?? name ?? words(rest.key ?? field) };
+        });
+        options = { ...options, rows: options.rows.map((entry) => (Array.isArray(entry) ? Object.fromEntries(entry.map((value, index) => [String(index), value])) : entry)) };
+        let query = '';
         columns.forEach((column) => check('table column', column, 'key label type value show sortable'));
         let sort = options.sort ? { key: options.sort.key, dir: options.sort.dir ?? 'asc' } : null;
         const valueOf = (column, entry) => (column.value ? column.value(entry) : entry[column.key]);
@@ -287,7 +309,8 @@ export function installUi(oa) {
             } });
         const draw = () => {
             const column = sort ? columns.find((entry) => entry.key === sort?.key) : undefined;
-            const rows = column && sort ? sortRows(options.rows, (entry) => valueOf(column, entry), sort.dir, lang()) : options.rows;
+            const found = query ? options.rows.filter((entry) => columns.some((each) => words(valueOf(each, entry)).toLowerCase().includes(query))) : options.rows;
+            const rows = column && sort ? sortRows(found, (entry) => valueOf(column, entry), sort.dir, lang()) : found;
             body.replaceChildren(...rows.map((entry) => h('tr', { role: 'row' }, columns.map((col, index) => cellOf(col, index, entry)))));
             heads.forEach((head, index) => {
                 const on = columns[index]?.key === sort?.key;
@@ -303,7 +326,7 @@ export function installUi(oa) {
             options.onSort?.(next); };
         draw();
         // Reachable by keyboard, so that a wide or long table can be scrolled without a pointer.
-        return h('div', { class: 'oa-table-wrap' }, columns.some((column) => column.sortable !== false) ? picker : null, h('div', { class: 'oa-table-box', tabindex: '0', role: 'region', 'aria-label': options.label ?? t('scroll') }, h('table', { class: 'oa-table', role: 'table' }, h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, heads)), body)));
+        return h('div', { class: 'oa-table-wrap' }, options.search ? search({ onChange: (text) => { query = text.trim().toLowerCase(); draw(); } }) : null, columns.some((column) => column.sortable !== false) ? picker : null, h('div', { class: 'oa-table-box', tabindex: '0', role: 'region', 'aria-label': options.label ?? t('scroll') }, h('table', { class: 'oa-table', role: 'table' }, h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, heads)), body)));
     };
     const chart = (options) => {
         check('chart', options, 'type title note data labels series format height');

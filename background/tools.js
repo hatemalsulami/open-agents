@@ -401,6 +401,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'save_app',
     description:
+      'WRITE THE PAGE WITH oa.ui COMPONENTS FROM THE FIRST LINE (oa.ui.page, stats, chart, table, card, row, search…; the list and a full example are below): no <style> block, no colours, no own buttons, cards or tables. A page that styles itself is sent back to you to redo, which costs the user minutes. ' +
       'Create an app, or change one, when the user asks for a page of their own built on the sites they are signed in to. ' +
       'To CHANGE an app: get_app, then edit_app for a small change or save_app under the SAME id for a rewrite. To REMIX: get_app, edit, save under a NEW id and name so the original stays. To CREATE: write a new one. ' +
       'Saving opens the app in its own tab; the user is asked to allow it the first time, and again if it reads more than before. ' +

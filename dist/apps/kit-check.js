@@ -26,6 +26,10 @@ export function designFaults(html) {
         faults.push('The page writes its own group headings. Use oa.ui.groups(result, item => oa.ui.row({…})): one titled, counted list per group.');
     if (/document\.createElement\(\s*["'`]h[1-6]["'`]/.test(html))
         faults.push('The page makes its own headings. Use oa.ui.section({title, count}, …) or oa.ui.groups, which set the heading for you.');
+    if ((html.match(/document\.body\.(?:append|prepend|appendChild)\s*\(/g) ?? []).length > 1)
+        faults.push('Parts of the page are added straight to document.body, outside the page, so they have no margins and no gaps. Add the page once (document.body.append(page)) and put everything else in it with page.append(…) or page.show(…).');
+    if (components.has('stat') && !components.has('stats'))
+        faults.push('The number tiles are not in oa.ui.stats(…tiles), so they do not sit in one row. Wrap them: oa.ui.stats(oa.ui.stat({…}), oa.ui.stat({…})).');
     if (css.length > OWN_CSS_LIMIT)
         faults.push(`The page carries ${css.length} characters of its own CSS (up to ${OWN_CSS_LIMIT} is fine for layout). Delete the styles that draw buttons, cards, headers, inputs or tables and use the oa.ui component for each.`);
     // A token may be named with a fallback colour, and a picture's address may hold anything.

@@ -50,6 +50,7 @@ button{cursor:pointer}
 .oa-count{color:var(--oa-muted);font-size:var(--oa-size-s);font-weight:500;font-variant-numeric:tabular-nums}
 /* A page of words and lists reads best in a column; grids, tables and numbers take the full width. */
 .oa-body:not(:has(.oa-grid,.oa-table-box,.oa-split,.oa-stats,.oa-columns,.oa-chart)){max-inline-size:860px;inline-size:100%;margin-inline:auto}
+.oa-page:has(.oa-body:not(:has(.oa-grid,.oa-table-box,.oa-split,.oa-stats,.oa-columns,.oa-chart))) .oa-bar-row{max-inline-size:860px}
 .oa-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--oa-5)}
 .oa-brief{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:var(--oa-4) var(--oa-5);background:var(--oa-surface);border:1px solid var(--oa-line);border-inline-start:3px solid var(--oa-accent);border-radius:var(--oa-radius)}
 .oa-brief-label{color:var(--oa-accent);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
@@ -177,6 +178,7 @@ button.oa-card:hover,.oa-card[role="button"]:hover{border-color:var(--oa-control
 
 /* numbers: one strip, divided by hairlines */
 .oa-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:1px;background:var(--oa-line);border:1px solid var(--oa-line);border-radius:var(--oa-radius);overflow:hidden}
+:not(.oa-stats)>.oa-stat{border:1px solid var(--oa-line);border-radius:var(--oa-radius)}
 .oa-stat{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start;gap:2px 12px;padding:14px var(--oa-4);background:var(--oa-surface);min-inline-size:0}
 .oa-stat-label{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 8px;color:var(--oa-muted);font-size:var(--oa-size-s)}
 .oa-stat-value{font-size:var(--oa-size-xl);font-weight:650;line-height:1.25}

@@ -518,6 +518,16 @@ met a real site or a real model.
   `page.append` now lands under the header. A second real run used both with
   no styling of its own. It took 467 s, slower than before; not yet looked
   into.
+  Three more real runs on a numbers page (stat tiles, a chart, a searchable
+  table of 60 orders) showed where the time goes: the agent wrote its own
+  styling first and redid it (330 s), then, once told up front to use the
+  components, misused them in guessable ways (`page('Title', […])`,
+  `stats([{label, value}])`, column names as plain strings, rows as lists,
+  `page.add`, a search `placeholder`). The kit now takes all of those as
+  meant, the table has its own `search:true`, and the rule "components from
+  the first line" leads `save_app`. The third run took 162 s. That page
+  still added its parts straight to `document.body`, so it had no title or
+  margins; the check now says so. Not rerun after that last fix.
 
 **What I, J and K added (2026-12-27), and what they have not proven.**
 

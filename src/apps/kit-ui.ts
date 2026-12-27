@@ -143,6 +143,8 @@ export function installUi(oa: KitHost): void {
   };
 
   const search = (options: { label?: string; value?: string; onChange?: (value: string) => void } = {}): HTMLElement => {
+    const hint = (options as { placeholder?: string }).placeholder;
+    if (hint !== undefined) { const { placeholder: _dropped, ...rest } = options as { placeholder?: string }; options = { label: hint, ...rest }; }
     check('search', options, 'label value onChange');
     const label = options.label ?? t('search');
     const input = h('input', { class: 'oa-input', type: 'search', placeholder: label, 'aria-label': label, value: options.value, oninput: () => options.onChange?.((input as HTMLInputElement).value) });
@@ -181,6 +183,8 @@ export function installUi(oa: KitHost): void {
   // ---- page
   interface Page extends HTMLElement { main: HTMLElement; show(...children: Child[]): void }
   const page = (options: { title: string; subtitle?: string; actions?: Action | Action[]; tabs?: Node; toolbar?: Child }, ...children: Child[]): Page => {
+    // The shapes a writer reaches for first are taken as meant: page('Title', …).
+    if (typeof options === 'string') options = { title: options };
     check('page', options, 'title subtitle actions tabs toolbar');
     document.title = options.title;
     const body = h('div', { class: 'oa-body' }, ...children);
@@ -191,6 +195,7 @@ export function installUi(oa: KitHost): void {
     // A page is often filled with page.append(…): that belongs under the header, inside the padded column.
     node.append = (...next: (Node | string)[]) => body.append(...next);
     node.prepend = (...next: (Node | string)[]) => body.prepend(...next);
+    (node as Page & { add: unknown }).add = node.append;
     node.appendChild = <T extends Node>(next: T): T => body.appendChild(next);
     node.show = (...next) => body.replaceChildren(...(h('div', null, ...next).childNodes as unknown as Node[]));
     return node;
@@ -293,13 +298,25 @@ export function installUi(oa: KitHost): void {
     return h('div', { class: 'oa-stat' }, h('div', { class: 'oa-stat-label' }, options.source ? tile(options.source) : null, h('span', { text: options.label })),
       h('div', { class: 'oa-stat-value', text: typeof options.value === 'number' ? number(options.value) : words(options.value) }), trend, delta || options.note ? h('div', { class: 'oa-stat-note' }, delta, options.note ? h('span', { text: options.note }) : null) : null);
   };
-  const stats = (...children: Child[]): HTMLElement => h('div', { class: 'oa-stats' }, ...children);
+  const stats = (...children: unknown[]): HTMLElement => {
+    const flat = (list: unknown[]): unknown[] => list.flatMap((entry) => (Array.isArray(entry) ? flat(entry) : [entry]));
+    // A plain {label, value} is taken as a tile.
+    return h('div', { class: 'oa-stats' }, flat(children).map((child) => (child && typeof child === 'object' && !(child instanceof Node) ? stat(child as Parameters<typeof stat>[0]) : (child as Child))));
+  };
 
   // ---- table
   interface Column { key: string; label: string; type?: 'text' | 'number' | 'date'; value?: (row: Item) => unknown; show?: (value: unknown, row: Item) => Child; sortable?: boolean }
-  const table = (options: { columns: Column[]; rows: Item[]; sort?: { key: string; dir?: SortDir }; label?: string; onOpen?: (row: Item) => unknown; onSort?: (sort: { key: string; dir: SortDir }) => void }): HTMLElement => {
-    check('table', options, 'columns rows sort label onOpen onSort');
-    const columns = options.columns;
+  const table = (options: { columns: Column[]; rows: Item[]; sort?: { key: string; dir?: SortDir }; label?: string; search?: boolean; onOpen?: (row: Item) => unknown; onSort?: (sort: { key: string; dir: SortDir }) => void }): HTMLElement => {
+    check('table', options, 'columns rows sort label onOpen onSort search');
+    // Column names alone, and rows as plain lists, are read as a writer means them.
+    const columns: Column[] = (options.columns as unknown[]).map((column, index) => {
+      if (typeof column === 'string') return { key: String(index), label: column };
+      const given = column as Column & { title?: string; header?: string; name?: string; field?: string };
+      const { title, header, name, field, ...rest } = given;
+      return { ...rest, key: rest.key ?? field ?? String(index), label: rest.label ?? title ?? header ?? name ?? words(rest.key ?? field) };
+    });
+    options = { ...options, rows: (options.rows as unknown[]).map((entry) => (Array.isArray(entry) ? (Object.fromEntries(entry.map((value, index) => [String(index), value])) as Item) : (entry as Item))) };
+    let query = '';
     columns.forEach((column) => check('table column', column, 'key label type value show sortable'));
     let sort: { key: string; dir: SortDir } | null = options.sort ? { key: options.sort.key, dir: options.sort.dir ?? 'asc' } : null;
     const valueOf = (column: Column, entry: Item) => (column.value ? column.value(entry) : entry[column.key]);
@@ -325,7 +342,8 @@ export function installUi(oa: KitHost): void {
     } });
     const draw = () => {
       const column = sort ? columns.find((entry) => entry.key === sort?.key) : undefined;
-      const rows = column && sort ? sortRows(options.rows, (entry) => valueOf(column, entry), sort.dir, lang()) : options.rows;
+      const found = query ? options.rows.filter((entry) => columns.some((each) => words(valueOf(each, entry)).toLowerCase().includes(query))) : options.rows;
+      const rows = column && sort ? sortRows(found, (entry) => valueOf(column, entry), sort.dir, lang()) : found;
       body.replaceChildren(...rows.map((entry) => h('tr', { role: 'row' }, columns.map((col, index) => cellOf(col, index, entry)))));
       heads.forEach((head, index) => {
         const on = columns[index]?.key === sort?.key;
@@ -338,7 +356,7 @@ export function installUi(oa: KitHost): void {
     const change = (next: { key: string; dir: SortDir } | null) => { sort = next; draw(); if (next) options.onSort?.(next); };
     draw();
     // Reachable by keyboard, so that a wide or long table can be scrolled without a pointer.
-    return h('div', { class: 'oa-table-wrap' }, columns.some((column) => column.sortable !== false) ? picker : null, h('div', { class: 'oa-table-box', tabindex: '0', role: 'region', 'aria-label': options.label ?? t('scroll') }, h('table', { class: 'oa-table', role: 'table' }, h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, heads)), body)));
+    return h('div', { class: 'oa-table-wrap' }, options.search ? search({ onChange: (text) => { query = text.trim().toLowerCase(); draw(); } }) : null, columns.some((column) => column.sortable !== false) ? picker : null, h('div', { class: 'oa-table-box', tabindex: '0', role: 'region', 'aria-label': options.label ?? t('scroll') }, h('table', { class: 'oa-table', role: 'table' }, h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, heads)), body)));
   };
 
   // ---- chart
