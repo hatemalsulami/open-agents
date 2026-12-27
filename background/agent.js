@@ -182,7 +182,7 @@ function parsePlan(text) {
 }
 
 export class AgentRun {
-  constructor({ provider, config, session, emit, requestApproval, onTabOpened, scope, onTrusted }) {
+  constructor({ provider, config, session, emit, requestApproval, onTabOpened, scope, onTrusted, place = null, tabs = place?.tabs }) {
     this.provider = provider;
     this.config = config;
     this.session = session;
@@ -211,7 +211,9 @@ export class AgentRun {
       setTabId: (id) => {
         this.ctx.tabId = id;
         session.tabId = id;
+        place?.setTabId(id);
       },
+      tabs, // which tabs are this agent's, and which are not to be touched
       onTabOpened: onTabOpened || (async () => {}),
       scope,
       limits: { pageChars: this.pageChars },
@@ -232,6 +234,9 @@ export class AgentRun {
           session: dummySession,
           emit: () => {}, // Background swarm runs silently
           requestApproval: async () => true, // Auto-approve swarms
+          // What a helper opens is its agent's: same group, same limits.
+          onTabOpened: this.ctx.onTabOpened,
+          tabs: this.ctx.tabs,
           scope: scope,
           onTrusted: onTrusted
         });
@@ -404,7 +409,7 @@ export class AgentRun {
         finalText = response.text;
         // streamId lets the panel replace the live bubble instead of appending
         // a duplicate of what it already rendered token by token.
-        this.emit({ kind: 'assistant', text: response.text, streamId: stream ? streamId : undefined });
+        this.emit({ kind: 'assistant', text: response.text, streamId: this.streaming ? streamId : undefined });
       }
       if (!response.toolCalls.length) return finalText;
 

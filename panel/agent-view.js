@@ -155,9 +155,9 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
   }
 
   function renderSessions() {
-    ui.sessions.hidden = sessions.length < 2;
+    ui.sessions.hidden = sessions.length < 2 && !sessions.some((session) => session.tabCount > 0);
     ui.sessions.replaceChildren(
-      ...sessions.map((session) => {
+      ...sessions.flatMap((session) => {
         const chip = el('button', 'session');
         chip.setAttribute('aria-current', String(session.id === activeId));
         chip.title = session.title;
@@ -172,7 +172,15 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
         });
         chip.appendChild(close);
         chip.addEventListener('click', () => selectSession(session.id));
-        return chip;
+        if (!session.tabCount) return [chip];
+        // Beside its conversation: opens the agent's tab group and brings its last tab up.
+        const show = el('button', 'session-tabs', t('tabs.show', session.tabCount.toLocaleString(locale())));
+        show.dataset.session = session.id;
+        show.title = t('tabs.showFor', session.title);
+        show.addEventListener('click', () => post({ type: 'show_tabs', sessionId: session.id }));
+        const pair = el('span', 'session-pair');
+        pair.append(chip, show);
+        return [pair];
       })
     );
   }
@@ -570,6 +578,7 @@ export function createAgentView({ onOpenSettings, onActivity = null, welcome = n
     refresh() {
       mentions.refreshLabels();
       refreshModel();
+      renderSessions();
       if (!(snapshots.get(activeId) || []).length) renderTranscript();
     },
     /**

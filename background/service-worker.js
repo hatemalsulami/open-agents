@@ -10,9 +10,12 @@ import * as jobs from '../dist/jobs/index.js';
 import * as cdp from './cdp.js';
 import { pinnedContext, hasKnowledge, listKnowledge, addDoc, updateDoc, deleteDoc } from './knowledge.js';
 import { record, buildReport, clearDiagnostics, entryCount } from './diagnostics.js';
-import { Session, SESSION_COLORS } from './session.js';
+import { Session } from './session.js';
 import { stringsFor } from '../ui/i18n.js';
-import { createRunContext, dropRunContext, setApprovalGate, settleRunContext, startConnector } from './connector.js';
+import { createRunContext, dropRunContext, setApprovalGate, setOutsideAgent, settleRunContext, startConnector, tidyBlankTab } from './connector.js';
+import { isTaken, lastTabOf, ownTab, renameGroup, restoreTabs, runEnded, runStarted, showTabs, watchTabs } from './tab-owners.js';
+import { numberedName } from '../dist/tabs/index.js';
+import { appName } from '../panel/connect.js';
 import { createConnectorGate } from './connector-approval.js';
 import { runWithClaudeCode, warmClaudeCode } from './harness.js';
 import { connectorRequest } from './connector.js';
@@ -33,6 +36,7 @@ const sessions = new Map();
 let sessionsCreated = 0;
 // Every place the panel is open: the side panel, a builder tab, the classic panel.
 const panelPorts = new Set();
+watchTabs({ sessions: () => [...sessions.values()], changed: () => broadcastSessions() });
 
 async function loadConfig() {
   const { config } = await chrome.storage.local.get('config');
@@ -95,7 +99,9 @@ function saveSessionsSoon() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    const stored = [...sessions.values()].slice(-SESSIONS_MAX).map((session) => session.toStored(eventsToKeep));
+    // An agent app outside has no conversation here: it is kept only while it has tabs, or something was approved.
+    const worthKeeping = (session) => !session.client || session.ownedTabs.size > 0 || session.events.some((event) => event.kind === 'approval_request');
+    const stored = [...sessions.values()].filter(worthKeeping).slice(-SESSIONS_MAX).map((session) => session.toStored(eventsToKeep));
     chrome.storage.local.set({ [SESSIONS_KEY]: stored }).catch((error) => record('save-sessions-error', { message: error?.message }));
   }, 800);
 }
@@ -117,31 +123,57 @@ const sessionsRestored = (async () => {
     }
     sessions.set(session.id, session);
   }
+  await restoreTabs();
 })().catch((error) => record('restore-sessions-error', { message: error?.message }));
 
 // ------------------------------------------- approval for connector calls
 
 // A call that arrives through the connector belongs to the session whose
 // Claude Code task made it, or to an agent app the user is typing in directly
-// (a terminal), which gets a session of its own.
-let terminalSession = null;
+// (a terminal), which gets a session of its own the first time it opens a tab
+// or needs an approval. One for each app that is connected.
+const findOutside = (client) => [...sessions.values()].find((session) => session.client === client.id) ?? null;
 
-function sessionForConnectorCall(owner) {
+function sessionForOutside(client) {
+  const known = findOutside(client);
+  if (known) return known;
+  const others = [...sessions.values()].filter((session) => session.client).map((session) => session.title);
+  const session = createSession(numberedName(appName(client.name) || 'Claude Code', others));
+  session.autoTitled = true;
+  session.client = client.id;
+  return session;
+}
+
+setOutsideAgent({
+  find: async (client) => {
+    await sessionsRestored;
+    return findOutside(client);
+  },
+  open: async (client, tabId) => {
+    await sessionsRestored;
+    const session = sessionForOutside(client);
+    if (!session.events.length) {
+      const { strings } = stringsFor((await loadConfig()).resolvedLanguage, ['tabs.outside']);
+      emitTo(session, { kind: 'system', text: strings['tabs.outside'].replaceAll('$1', () => session.title) });
+    }
+    await ownTab(session, tabId);
+    return session;
+  },
+});
+
+function sessionForConnectorCall(owner, client) {
   if (owner && sessions.has(owner.id)) return owner;
-  if (!terminalSession || !sessions.has(terminalSession.id)) {
-    terminalSession = createSession('Claude Code');
-    terminalSession.autoTitled = true;
-  }
-  send({ type: 'session_snapshot', session: terminalSession.snapshot(), focus: true });
-  return terminalSession;
+  const session = sessionForOutside(client ?? { id: 'shared', name: '' });
+  send({ type: 'session_snapshot', session: session.snapshot(), focus: true });
+  return session;
 }
 
 setApprovalGate(
   createConnectorGate({
     approvalMode: async () => (await chrome.storage.local.get('config')).config?.approvalMode ?? DEFAULT_CONFIG.approvalMode,
     panelOpen: () => panelPorts.size > 0,
-    ask: ({ owner, ...call }) => {
-      const session = sessionForConnectorCall(owner);
+    ask: ({ owner, client, ...call }) => {
+      const session = sessionForConnectorCall(owner, client);
       emitTo(session, { kind: 'approval_request', call });
       setStatus(session, 'waiting');
       return {
@@ -197,26 +229,23 @@ const VOICE_BRIEF =
   'Still ask before anything that posts, buys, sends or deletes.';
 
 /** Hands the task to Claude Code on this computer and relays its steps. */
-async function runHarnessTask(session, text, userTabId, { voice = false, quick = false, widget = false, ownTab = false } = {}) {
+async function runHarnessTask(session, text, userTabId, { voice = false, quick = false, widget = false, ownTab: alone = false } = {}) {
   // Spoken, or typed into the box on the page: about the page in front of the person, and wanted at once.
   const instant = voice || widget;
   setStatus(session, 'running');
   // The agent keeps its tab from one message to the next, and never shares it.
-  session.connectorContext ??= createRunContext({ owner: session, onTabOpened: (tabId) => addTabToGroup(session, tabId) });
+  session.connectorContext ??= placeFor(session);
   // A spoken command is about the page in front of the person, whichever tab the agent used last.
   if (instant && userTabId != null) session.connectorContext.tabId = null;
   // One task of a list works in a tab of its own, never the one the person is using.
-  if (ownTab) session.connectorContext.ownTab = true;
+  if (alone) session.connectorContext.ownTab = true;
   // Telling the agent where it is saves it a wasted step, and tells it what
   // "this page" means when it was given a tab of its own.
   const { tabId, keptOutOf } = await settleRunContext(session.connectorContext, userTabId);
   const learned = await startingNotes(session.connectorContext, tabId);
   const situated =
     `${text}\n\n[Browser context: ${await describeStartingTab(tabId)}` +
-    (keptOutOf?.url && keptOutOf.url !== 'about:blank'
-      ? `. The user is looking at "${(keptOutOf.title || '').slice(0, 80)}" at ${keptOutOf.url}, where another agent is already working, ` +
-        'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
-      : '') +
+    keptOutNote(keptOutOf) +
     ']' +
     (learned ? `\n\n${learned}` : '') +
     (instant ? `\n\n[${widget ? WIDGET_BRIEF : VOICE_BRIEF}]\n\n${await pageForVoice(session.connectorContext)}` : '');
@@ -259,26 +288,27 @@ function createSession(title) {
 }
 
 // ---------------------------------------------------------------- tab groups
+// Which tabs are an agent's, and their group, is kept in tab-owners.js.
 
-const TAB_GROUP_COLORS = new Set(SESSION_COLORS);
-
-async function addTabToGroup(session, tabId) {
-  if (!chrome.tabGroups) return;
-  try {
-    const groupId = await chrome.tabs.group(
-      session.groupId ? { tabIds: [tabId], groupId: session.groupId } : { tabIds: [tabId] }
-    );
-    if (session.groupId !== groupId) {
-      session.groupId = groupId;
-      await chrome.tabGroups.update(groupId, {
-        title: session.title.slice(0, 30),
-        color: TAB_GROUP_COLORS.has(session.color) ? session.color : 'blue',
-      });
-    }
-  } catch {
-    // grouping is a convenience — a failure must never stop the agent
-  }
+/** Where a conversation's agent works. `own` marks a tab opened to work in, not one opened to read a source and closed again. */
+function placeFor(session) {
+  const place = createRunContext({
+    owner: session,
+    session: () => session,
+    onTabOpened: async (tabId, options) => {
+      if (options?.own) await ownTab(session, tabId);
+    },
+  });
+  place.tabId = lastTabOf(session); // set again after Chrome put this worker to sleep
+  return place;
 }
+
+/** What the agent is told when it was kept out of the tab the person is looking at. */
+const keptOutNote = (tab) =>
+  tab?.url && tab.url !== 'about:blank'
+    ? `. The user is looking at "${(tab.title || '').slice(0, 80)}" at ${tab.url}, where another agent is already working, ` +
+      'so you have a tab of your own. If the task is about the page the user is looking at, open that address in your tab.'
+    : '';
 
 // -------------------------------------------------------------------- runner
 
@@ -290,9 +320,11 @@ async function runTask(session, text, options = {}) {
   if (session.run) return runTaskUnlogged(session, text, options);
   const from = session.events.length;
   const startedAt = Date.now();
+  runStarted(session);
   try {
     return await runTaskUnlogged(session, text, options);
   } finally {
+    runEnded(session);
     try {
       const config = await loadConfig();
       const run = summarizeRun(session.events.slice(from), {
@@ -313,7 +345,7 @@ async function runTask(session, text, options = {}) {
   }
 }
 
-async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false, widget = false, ownTab = false } = {}) {
+async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, mentions = [], restrictOrigins = false, voice = false, quick = false, widget = false, ownTab: alone = false } = {}) {
   if (session.run) {
     emitTo(session, { kind: 'error', text: 'This agent is already working. Stop it first.' });
     return;
@@ -326,7 +358,7 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   try {
     config = await loadConfig();
     // An agent app on this computer runs the whole task itself.
-    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick, widget, ownTab });
+    if (PROVIDER_INFO[config.provider]?.isHarness) return await runHarnessTask(session, text, tabId, { voice, quick, widget, ownTab: alone });
     provider = createProvider(config, { localBridge });
   } catch (err) {
     record('setup-error', { session: session.title, message: err.message });
@@ -338,20 +370,20 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
   // Mentioned tabs define both the starting point and the boundary.
   const scope = createScope({ tabs: mentions, restrictOrigins });
   session.scope = scope;
-  if (mentions.length) session.tabId = mentions[0].tabId;
-  else if (tabId) session.tabId = tabId;
 
-  // Every agent needs a tab it can safely drive; a fresh one avoids two agents
-  // fighting over the same page.
-  if (!session.tabId) {
-    const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
-    session.tabId = tab.id;
-  }
-  await addTabToGroup(session, session.tabId);
+  // Every agent needs a tab it can safely drive: the one it had, the one the
+  // person sent this from, or a fresh one when another agent is working there.
+  const place = placeFor(session);
+  place.tabId = mentions.length ? mentions[0].tabId : tabId ? null : session.tabId ?? place.tabId;
+  if (mentions.length) place.startedOn.add(place.tabId);
+  else if (isTaken(place, place.tabId)) place.tabId = null; // another agent was started there since the last message
+  place.ownTab = alone || !tabId;
+  const { tabId: settled, keptOutOf } = await settleRunContext(place, tabId);
+  session.tabId = settled;
 
   // Telling the model where it is up front saves it a wasted orientation step.
   const situated =
-    `${text}\n\n[Browser context: ${await describeStartingTab(session.tabId)}]` +
+    `${text}\n\n[Browser context: ${await describeStartingTab(session.tabId)}${keptOutNote(keptOutOf)}]` +
     describeScopeForModel(scope);
   setStatus(session, 'running');
 
@@ -377,7 +409,8 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
       new Promise((resolve) => {
         session.approvalResolver = resolve;
       }),
-    onTabOpened: (newTabId) => addTabToGroup(session, newTabId),
+    onTabOpened: place.onTabOpened,
+    place,
     scope,
     onTrusted: () =>
       emitTo(session, {
@@ -420,9 +453,10 @@ async function runTaskUnlogged(session, text, { tabId, notifyOnDone = false, men
     session.endedAt = new Date().toISOString();
     session.setActivity({ action: '', step: 0, maxSteps: 0 });
     if (session.tabId) clearPageActivity(session.tabId);
-    if (session.groupId != null && chrome.tabGroups) {
-      chrome.tabGroups.update(session.groupId, { title: session.title.slice(0, 30) }).catch(() => {});
-    }
+    // The tab stays the agent's for the next message, but others may be started on it now.
+    dropRunContext(place);
+    await tidyBlankTab(place);
+    session.tabId = place.tabId;
     // Persist a compact record so the board's History survives a worker restart.
     archiveSession(session).then(() => broadcastSessions());
     // Once nothing is running, drop every debugging banner in one go.
@@ -717,6 +751,7 @@ chrome.runtime.onConnect.addListener((port) => {
     }
     entry.state = { ...idleWidget(), running: true, step: entry.strings['widget.starting'] || '', asked: msg.text.trim().slice(0, 400) };
     widgetPost(entry);
+    session.maybeAutoTitle(msg.text.trim()); // the person's words, without what is added below for the agent
     // A request about a picked part is a change to the site: it goes to the normal agent with the part's details, not the quick path.
     const pick = readPickDetails(msg.pick);
     if (pick) return runTask(session, pickPrompt(pick, msg.text), { tabId });
@@ -781,6 +816,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (routine.url) {
     const tab = await chrome.tabs.create({ url: routine.url, active: false });
     tabId = tab.id;
+    await ownTab(session, tabId);
   }
 
   await runTask(session, routine.prompt, { tabId, notifyOnDone: true });
@@ -847,10 +883,8 @@ chrome.runtime.onConnect.addListener((port) => {
         session.run?.stop();
         session.approvalResolver?.(false);
         if (session.connectorContext) dropRunContext(session.connectorContext);
-        if (msg.closeTabs && session.groupId != null) {
-          const tabs = await chrome.tabs.query({ groupId: session.groupId }).catch(() => []);
-          await chrome.tabs.remove(tabs.map((t) => t.id)).catch(() => {});
-        }
+        // Only what the agent opened: the person may have put a tab of theirs in the group.
+        if (msg.closeTabs) await chrome.tabs.remove([...session.ownedTabs]).catch(() => {});
         sessions.delete(session.id);
         if (sessions.size === 0) createSession('New agent');
         broadcastSessions();
@@ -862,6 +896,7 @@ chrome.runtime.onConnect.addListener((port) => {
         if (!session) break;
         session.title = (msg.title || '').trim() || session.title;
         session.autoTitled = true;
+        renameGroup(session);
         broadcastSessions();
         saveSessionsSoon();
         break;
@@ -959,6 +994,12 @@ chrome.runtime.onConnect.addListener((port) => {
         send({ type: 'board', sessions: [...sessions.values()].map((s) => s.summary()), history: [] });
         break;
 
+      // Opens the agent's tab group and brings its last tab to the front.
+      case 'show_tabs': {
+        if (session && !(await showTabs(session))) broadcastSessions();
+        break;
+      }
+
       case 'focus_tab': {
         const target = msg.sessionId ? sessions.get(msg.sessionId)?.tabId : msg.tabId;
         try {
@@ -1039,7 +1080,10 @@ chrome.runtime.onConnect.addListener((port) => {
         if (routine.macroSteps) manual.macroSteps = routine.macroSteps;
         send({ type: 'session_snapshot', session: manual.snapshot(), focus: true });
         let tabId = null;
-        if (routine.url) tabId = (await chrome.tabs.create({ url: routine.url, active: false })).id;
+        if (routine.url) {
+          tabId = (await chrome.tabs.create({ url: routine.url, active: false })).id;
+          await ownTab(manual, tabId);
+        }
         runTask(manual, routine.prompt || 'Executing Macro...', { tabId });
         break;
       }

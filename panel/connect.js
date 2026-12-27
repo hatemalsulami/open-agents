@@ -14,6 +14,9 @@ export const APPS = [
   { id: 'cursor', name: 'Cursor', kind: 'config', match: /cursor/i, text: config },
 ];
 
+/** How a person knows an app that called in, from the name it gave itself. */
+export const appName = (given) => APPS.find((app) => app.match.test(given || ''))?.name ?? String(given || '').trim().slice(0, 30);
+
 /**
  * @param {{paths?: {node: string, server: string}, clients?: Record<string, {name: string, version?: string, at: number}>}} [links]
  * @returns {{exact: boolean, rows: {id: string, name: string, kind: 'command'|'config'|'other', text: string, seen: number, version: string}[]}}
