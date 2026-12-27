@@ -397,8 +397,8 @@ Mac as before. This table is the tracker: the lead keeps it current.
 | I | Sources and saved jobs that notice a site changed: each answer is compared with the shape learned, a broken one is marked stale and said so, with a repair path | `claude/oa-site-drift` | merged to lead branch 2026-12-27, untried on real sites |
 | J | A tab group per agent: the tabs a running task owns are grouped and named, and the Tasks tab jumps to them | `claude/oa-tab-groups` | merged to lead branch 2026-12-27, untried on real sites |
 | K | Start without a terminal: Chrome starts the connector itself through native messaging, with the local port kept as a fallback | `claude/oa-native-start` | merged to lead branch 2026-12-27, untried on real sites |
-| L | A data source keeps a drawn-page fallback: `suggest_adapter` and `save_adapter` record how to read the same list from the drawn page, so a source whose data address changed still shows something | `claude/oa-drawn-fallback` | started 2026-12-27 |
-| M | Loose ends: the Tasks check's timing race, "Show tabs" in the builder, an open player covering a dialog | `claude/oa-loose-ends` | started 2026-12-27 |
+| L | A data source keeps a drawn-page fallback: `suggest_adapter` and `save_adapter` record how to read the same list from the drawn page, so a source whose data address changed still shows something | `claude/oa-drawn-fallback` | merged to lead branch 2026-12-27; stand-in sites only |
+| M | Loose ends: the Tasks check's timing race, "Show tabs" in the builder, an open player covering a dialog | `claude/oa-loose-ends` | merged to lead branch 2026-12-27; stand-in sites only |
 
 States: started, checks pass, merged to lead branch, on the Mac, tried on real sites.
 
@@ -529,7 +529,18 @@ met a real site or a real model.
   meant, the table has its own `search:true`, and the rule "components from
   the first line" leads `save_app`. The third run took 162 s. That page
   still added its parts straight to `document.body`, so it had no title or
-  margins; the check now says so. Not rerun after that last fix.
+  margins; the check now says so. Two more runs after that: one looped for
+  over 13 minutes on option names from other libraries (`datasets`, `cols`,
+  rows as lists), so those are now taken as meant and every wrong-option
+  error shows the whole right call; the next took 164 s and its page has
+  the title, margins, five tiles in a row, the chart and a searchable
+  table. Run times still vary a lot between runs of the same sentence.
+  Pieces L and M (2026-12-27): a data source now keeps the drawn page as a
+  fallback (values come back as the page writes them, e.g. "1,211.50 SAR");
+  a Stop pressed before a run existed was ignored and is now carried out;
+  the builder has "Show tabs"; a player or piece hides and pauses under a
+  dialog. Known and left: a conversation started elsewhere takes over an
+  open builder.
 
 **What I, J and K added (2026-12-27), and what they have not proven.**
 
