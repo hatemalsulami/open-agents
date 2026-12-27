@@ -124,6 +124,28 @@ async function extractData(tabId, source, data) {
     }
     return { ready: true, url, itemCount: items.length, items: items.slice(0, 500) };
 }
+/** The lists a page draws, each with everything readable in its rows. Nothing readable: none. */
+export async function seeDrawn(tabId) {
+    try {
+        await chrome.scripting.executeScript({ target: { tabId }, files: ['content/content-script.js'] });
+        const answer = (await chrome.tabs.sendMessage(tabId, { __openAgent: true, name: 'drawn_lists', input: {} }));
+        return answer?.ok && Array.isArray(answer.result) ? answer.result : [];
+    }
+    catch {
+        return []; // the page moved on, or takes no scripts
+    }
+}
+// The data is in before the page has drawn it: a moment is given, and no more.
+const DRAW_LOOKS = 6;
+const DRAW_WAIT_MS = 500;
+async function lookAtDrawn(tabId, items, onDrawn) {
+    for (let look = 1; look <= DRAW_LOOKS; look++) {
+        if (onDrawn(await seeDrawn(tabId), items))
+            return;
+        if (look < DRAW_LOOKS)
+            await sleep(DRAW_WAIT_MS);
+    }
+}
 /**
  * Reloads a tab with the note-taking in place and returns the JSON answers
  * the page loaded: what a data source could be built on.
@@ -142,7 +164,7 @@ export async function seeAnswers(tabId, settleMs = 3500) {
 }
 export function createChromeDriver(options = {}) {
     return {
-        async extract(source, extract, { visible = false, data } = {}) {
+        async extract(source, extract, { visible = false, data, onDrawn } = {}) {
             // The page is opened blank and then sent to the source, so that the
             // listener below is in place before the real page starts loading.
             let windowId;
@@ -180,7 +202,10 @@ export function createChromeDriver(options = {}) {
                         await chrome.tabs.update(tabId, { url: source.url });
                         await sleep(300);
                         await waitForLoad(tabId);
-                        return extractData(tabId, source, data);
+                        const raw = await extractData(tabId, source, data);
+                        if (onDrawn && raw.items.length)
+                            await lookAtDrawn(tabId, raw.items, onDrawn);
+                        return raw;
                     });
                 }
                 await chrome.tabs.update(tabId, { url: source.url });

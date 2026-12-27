@@ -134,7 +134,7 @@ export function createFeedView({ list, refreshAll, onRepair, onRepairStale }) {
     if (stale && !busy) {
       const notice = el('div', 'notice');
       notice.dataset.stale = adapter.id;
-      notice.append(el('p', '', sourceProblem(adapter.site, stale)), el('p', '', `${lastWorked(stale.lastOkAt)} · ${whatChanged(stale.drift)}`));
+      notice.append(el('p', '', sourceProblem(adapter.site, stale)), el('p', '', `${lastWorked(stale.lastOkAt)} · ${whatChanged(stale.drift, stale.readsPage)}`));
       const repair = el('button', 'button small', t('drift.repair'));
       repair.dataset.action = 'repair';
       repair.addEventListener('click', () => onRepairStale(t('drift.repairTitle', adapter.title), sourceRepairRequest(adapter, stale)));

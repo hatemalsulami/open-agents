@@ -346,13 +346,13 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'list_adapters',
     description:
-      'List the installed adapters: ready-made, tested readers for specific sites (e.g. the YouTube subscriptions feed, the X following timeline). CHECK THIS FIRST when the user wants a feed, list or timeline from a site — an adapter returns clean structured items with no page reading at all, which is far cheaper and more reliable than browsing.',
+      'List the installed adapters: ready-made, tested readers for specific sites (e.g. the YouTube subscriptions feed, the X following timeline). CHECK THIS FIRST when the user wants a feed, list or timeline from a site — an adapter returns clean structured items with no page reading at all, which is far cheaper and more reliable than browsing. It also says which sources need repair, and which have the drawn page to fall back on.',
     input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'run_adapter',
     description:
-      'Run one adapter by id and get its items as compact lines. It opens the page in a background tab using the user\'s own signed-in session, extracts, verifies the result against the adapter\'s contract, and closes the tab — no page reading, no model calls. Each answer is compared with what the source used to bring: if it says NEEDS REPAIR the site changed, and it tells you what is gone; repair it when the user asks. If it reports FAILED, the site probably changed: inspect the page and repair it with save_adapter.',
+      'Run one adapter by id and get its items as compact lines. It opens the page in a background tab using the user\'s own signed-in session, extracts, verifies the result against the adapter\'s contract, and closes the tab — no page reading, no model calls. Each answer is compared with what the source used to bring: if it says NEEDS REPAIR the site changed, and it tells you what is gone; repair it when the user asks. If it says the items were read from the drawn page instead, they are only what the page shows: tell the user so. If it reports FAILED, the site probably changed: inspect the page and repair it with save_adapter.',
     input_schema: {
       type: 'object',
       properties: {
@@ -366,14 +366,14 @@ export const TOOL_DEFINITIONS = [
     name: 'suggest_adapter',
     description:
       'TEACHING A NEW SITE STARTS HERE. On the page that shows the list the user wants (stories, posts, messages, orders, tiles of numbers), call this once: it finds what repeats on the page and returns, for each list it sees, the item selector, the fields with their selectors, three sample items, and a spec ready for save_adapter. ' +
-      'It also loads the page again and lists the data the site itself loaded (candidates D1, D2…): on a dashboard or any app-like site these carry far more fields and items than the drawn list, so prefer them when they hold what the user wants. ' +
+      'It also loads the page again and lists the data the site itself loaded (candidates D1, D2…): on a dashboard or any app-like site these carry far more fields and items than the drawn list, so prefer them when they hold what the user wants. When the page draws the same list, the spec comes with a matched "drawn" part: keep it, it is what the source reads if the site\'s data ever moves. ' +
       'Pick the candidate whose samples are what the user wants, give it an id and a title, then save_adapter and run_adapter. Do not probe the page with query_dom or find first; use them only to repair a field this got wrong. If no candidate fits, scroll or open the right page and call it again.',
     input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'save_adapter',
     description:
-      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. An adapter reads either the drawn page ("extract") or the site\'s own data ("data": {"match": regex for the request address, "items": dot path to the list, "fields": {name: dot path}, "more": {"param": "page", "pages": 4}}); suggest_adapter gives both kinds ready-made. A data adapter may also carry "drawn" (the same shape as "extract", with field names taken from data.fields and at least the required ones): the drawn list it is read from if the site\'s data ever changes. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
+      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. An adapter reads either the drawn page ("extract") or the site\'s own data ("data": {"match": regex for the request address, "items": dot path to the list, "fields": {name: dot path}, "more": {"param": "page", "pages": 4}}); suggest_adapter gives both kinds ready-made. A data adapter may also carry "drawn" (the same shape as "extract", with field names taken from data.fields and at least the required ones): the drawn list it is read from if the site\'s data ever changes; suggest_adapter fills it in, so keep it. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
     input_schema: {
       type: 'object',
       properties: {
@@ -1120,6 +1120,33 @@ function savedSpec(spec) {
   return rest;
 }
 
+// What suggest_adapter found drawn for each data list, kept for save_adapter
+// while the browser is open: addresses, selectors and paths, never a value.
+const DRAWN_KEY = 'adapters.drawnSeen';
+const DRAWN_KEPT = 12;
+
+async function rememberDrawn(entries) {
+  if (!entries.length) return;
+  const before = (await chrome.storage.session.get(DRAWN_KEY))[DRAWN_KEY] || [];
+  const fresh = new Set(entries.map((entry) => `${entry.url}|${entry.items}`));
+  await chrome.storage.session.set({ [DRAWN_KEY]: [...entries, ...before.filter((entry) => !fresh.has(`${entry.url}|${entry.items}`))].slice(0, DRAWN_KEPT) });
+}
+
+/** What to say about a data source saved without a drawn reading: the one its page was seen to have, in the source's own field names. */
+async function offerDrawn(spec) {
+  const later = ' The next good run_adapter looks once for one by itself.';
+  const seen = (await chrome.storage.session.get(DRAWN_KEY))[DRAWN_KEY] || [];
+  const pattern = new RegExp(spec.data.match);
+  const entry = seen.find((one) => one.site === spec.site && one.items === spec.data.items && pattern.test(one.url));
+  const fields = Object.fromEntries(Object.entries(spec.data.fields).flatMap(([name, path]) => (entry?.byPath[path] ? [[name, entry.byPath[path]]] : [])));
+  if (!Object.keys(fields).length) return ` It has no "drawn" part, so nothing can be read if the site moves its data.${later}`;
+  const missing = Object.entries(spec.contract.fields).filter(([name, rule]) => rule.required !== false && !(name in fields)).map(([name]) => `"${name}"`);
+  const fits = missing.length
+    ? ` The contract requires ${missing.join(', ')}, which the page does not show: mark it "required": false in contract.fields to use this.`
+    : later;
+  return `\nIt was saved without "drawn", but its page draws this same list, so it could still be read if the site moves its data. To add it now, save again with: "drawn": ${JSON.stringify({ ...entry.drawn, fields })}.${fits}`;
+}
+
 /** What the agent needs to mend a stale job: what is missing, and the steps as saved. */
 function staleJobNote(job) {
   const problem = jobs.jobProblem(job);
@@ -1545,7 +1572,9 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         : '';
       // A repair starts from what the source is now, not from nothing.
       const now = result.problem ? `\n\nThe source as it is saved, to repair from: ${JSON.stringify(savedSpec(spec))}` : '';
-      return { text: adapters.formatRun(result, limit) + (result.fromPage || result.problem ? '' : warn) + now };
+      // Read again: a good run may just have learned the drawn reading.
+      const fallback = adapters.sayFallback((await adapters.getAdapter(store, spec.id)) ?? spec, (await adapters.readHealth(store))[spec.id]);
+      return { text: adapters.formatRun(result, limit) + (result.fromPage || result.problem ? '' : warn) + (result.fromPage ? '' : fallback) + now };
     }
 
     case 'suggest_adapter': {
@@ -1555,14 +1584,23 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const dataFound = adapters.suggestData(seen);
       const found = await callPageTool(ctx.tabId, 'suggest_source', {});
       const dataLines = [];
+      const drawnSeen = [];
       if (dataFound.length) {
+        const lists = await adapters.seeDrawn(ctx.tabId);
         const here = new URL(found?.url || (await chrome.tabs.get(ctx.tabId)).url);
         const site = found?.site || here.hostname.replace(/^www\./, '');
         const slugOf = site.split('.').slice(-2, -1)[0]?.replace(/[^a-z0-9]/g, '') || 'site';
         dataLines.push(`\nTHE SITE'S OWN DATA, loaded by this page (${here.href}). Prefer one of these when it holds what the user wants: it has more fields than the drawn list, and "more" reads further pages.`);
         dataFound.forEach((candidate, index) => {
           const names = Object.keys(candidate.fields);
-          const required = names.find((name) => candidate.sample[name]) || names[0];
+          // The same list as the page draws it: what the source is read from if this data ever moves.
+          const match = adapters.matchCandidate(candidate, seen, lists);
+          if (match) {
+            const { fields, ...rest } = match.drawn;
+            drawnSeen.push({ site, url: candidate.url, items: candidate.items, drawn: rest, byPath: Object.fromEntries(Object.entries(fields).map(([name, field]) => [candidate.fields[name], field])) });
+          }
+          const shown = names.filter((name) => match?.drawn.fields[name]);
+          const required = (shown.length ? shown : names).find((name) => candidate.sample[name]) || shown[0] || names[0];
           const spec = {
             id: `${slugOf}.items`,
             version: 1,
@@ -1571,15 +1609,20 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
             kind: 'read',
             source: { url: here.href },
             data: { match: candidate.match, items: candidate.items, fields: candidate.fields, ...(candidate.pageParam ? { more: { param: candidate.pageParam, pages: 4 } } : {}) },
+            ...(match ? { drawn: match.drawn } : {}),
             contract: { minItems: Math.min(3, candidate.count), fields: { [required]: { type: 'string' } } },
           };
           dataLines.push(
             `\nD${index + 1}. ${candidate.count} items from ${candidate.url.slice(0, 160)}${candidate.pageParam ? ` (pages by "${candidate.pageParam}")` : ''}`,
             `   one item: ${names.map((name) => `${name}: ${String(candidate.sample[name] ?? '(empty)').slice(0, 40)}`).join(' | ')}`,
+            match
+              ? `   the page draws this list too (${match.rows} rows), and "drawn" reads it if the data ever moves. It shows ${shown.join(', ')}${match.absent.length ? `; not on the page: ${match.absent.join(', ')}` : ''}${match.unclear.length ? `; left out because the page does not tell them apart: ${match.unclear.join(', ')}` : ''}.`
+              : '   the page was not seen drawing this list, so there is no "drawn" part.',
             `   spec: ${JSON.stringify(spec)}`,
           );
         });
-        dataLines.push('\nFor a data spec: keep "data.match", "data.items" and the paths as given; rename or drop fields in "data.fields", and name the same fields in "contract.fields". It has no "extract". Raise "more.pages" (up to 10) when the user wants more than one page of the list.');
+        await rememberDrawn(drawnSeen).catch(() => undefined);
+        dataLines.push('\nFor a data spec: keep "data.match", "data.items" and the paths as given; rename or drop fields in "data.fields", and name the same fields in "contract.fields". Keep "drawn" when it is given, with the same renames and drops; a field that "drawn" lacks must be "required": false in the contract. It has no "extract". Raise "more.pages" (up to 10) when the user wants more than one page of the list.');
       }
       if (!found?.candidates?.length && dataLines.length) return { text: dataLines.join('\n') };
       if (!found?.candidates?.length) {
@@ -1614,8 +1657,9 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
     case 'save_adapter': {
       const saved = await adapters.saveAdapter(adapters.createChromeStore(), input.spec);
       if (!saved.ok) throw new Error(`Adapter refused:\n- ${saved.errors.join('\n- ')}`);
+      const drawn = !saved.spec.data ? '' : saved.spec.drawn ? ' It keeps the drawn page to fall back on.' : await offerDrawn(saved.spec).catch(() => ''); // the source is saved either way
       return {
-        text: `${saved.replaced ? 'Replaced' : 'Saved'} adapter "${saved.spec.id}" v${saved.spec.version}. Now call run_adapter to prove it works.`,
+        text: `${saved.replaced ? 'Replaced' : 'Saved'} adapter "${saved.spec.id}" v${saved.spec.version}. Now call run_adapter to prove it works.${drawn}`,
       };
     }
 

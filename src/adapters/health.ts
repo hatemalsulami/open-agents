@@ -28,7 +28,7 @@ const BY_CHANCE = 0.001;
 type RawItem = Record<string, string | null | undefined>;
 
 const has = (value: string | null | undefined): value is string => typeof value === 'string' && value.trim() !== '';
-const latinDigits = (text: string): string => text.replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660)).replace(/٬/g, ',').replace(/٫/g, '.');
+export const latinDigits = (text: string): string => text.replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660)).replace(/٬/g, ',').replace(/٫/g, '.');
 const MONEY = '(?:SAR|USD|EUR|GBP|AED|KWD|QAR|BHD|OMR|EGP|SR|ر\\.?\\s?س\\.?|ريال|[$€£%])';
 const NUMBER = new RegExp(`^${MONEY}?\\s*[-+]?\\d[\\d,.\\s]*${MONEY}?$`, 'i');
 const DATE = /^(\d{4}-\d{1,2}-\d{1,2}([T\s].*)?|\d{1,2}\/\d{1,2}\/\d{2,4}(\s.*)?)$/;
@@ -150,6 +150,7 @@ export function nextHealth(spec: AdapterSpec, before: AdapterHealth | undefined,
     delete next.staleSince;
     delete next.drift;
     delete next.readsPage;
+    delete next.pageItems;
     return next;
   }
 
@@ -177,9 +178,9 @@ export function healthState(health: AdapterHealth | undefined): HealthState {
 }
 
 /** What changed, in words for the agent and the log. */
-export function sayDrift(drift: Drift): string {
+export function sayDrift(drift: Drift, readsPage = false): string {
   const parts = [
-    drift.empty ? 'nothing it reads is on the page any more' : '',
+    drift.empty ? (readsPage ? 'the data it read no longer comes, though the page still draws the list' : 'nothing it reads is on the page any more') : '',
     drift.gone.length ? `these fields went missing: ${drift.gone.join(', ')}` : '',
     drift.changed.length ? `these fields changed kind: ${drift.changed.map((entry) => `${entry.field} (was ${entry.was}, now ${entry.now})`).join(', ')}` : '',
     drift.few ? `${drift.few.now} item(s) instead of about ${drift.few.typical}` : '',
@@ -190,7 +191,10 @@ export function sayDrift(drift: Drift): string {
 /** The sentence an app or an agent is given for a stale source; undefined for any other. The panel has its own, translated. */
 export function staleProblem(site: string, health: AdapterHealth | undefined): string | undefined {
   if (!health?.staleSince) return undefined;
-  if (health.readsPage) return `${site} changed the data this source reads; this source needs repairing. Until then it is read from the drawn page, which may show less.`;
+  if (health.readsPage) {
+    const showing = health.pageItems ? `showing the ${health.pageItems} the page draws; the full list needs a repair.` : 'it may show less, and the full list needs a repair.';
+    return `${site} changed the data this source reads, so it is read from the drawn page: ${showing}`;
+  }
   if (health.drift?.maybeSignedOut) return `${site} changed its page; this source needs repairing. (If you are signed out of ${site}, sign in first.)`;
   return `${site} changed its page; this source needs repairing.`;
 }

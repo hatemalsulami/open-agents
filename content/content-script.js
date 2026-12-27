@@ -334,7 +334,37 @@
     return value ? String(value).slice(0, 160) : null;
   };
 
-  function suggestSources() {
+  /**
+   * Everything readable in the rows of a list, column by column: which selector
+   * and attribute, and what it says in each row, as a source would read it.
+   * Used to tell which of a page's lists shows the data the page loaded.
+   */
+  function readParts(members) {
+    const rows = members.slice(0, 40);
+    const clean = (value) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text && text.length <= 300 ? text : null; };
+    const read = (row, sel, attr) => {
+      const part = sel ? row.querySelector(sel) : row;
+      if (!part) return null;
+      return clean(!attr ? part.textContent : attr === 'href' || attr === 'src' ? (typeof part[attr] === 'string' && part[attr]) || part.getAttribute(attr) : part.getAttribute(attr));
+    };
+    const ways = new Map(); // "selector|attribute" -> { sel, attr, heading }
+    // Rows differ (a missing badge, an extra note), so several are looked at.
+    for (const row of new Set([0, 1, 2, Math.floor(rows.length / 2), rows.length - 1].map((at) => rows[at]).filter(Boolean))) {
+      for (const part of [row, ...[...row.querySelectorAll('*')].slice(0, 80)]) {
+        const sel = part === row ? '' : partSelector(row, part);
+        if (sel === null) continue;
+        const cell = part.closest('td, th');
+        const heading = cell && row.contains(cell) ? clean(cell.closest('table')?.querySelector('tr')?.children[cell.cellIndex]?.textContent) : null;
+        const note = (attr) => { if (ways.size < 120 && !ways.has(`${sel}|${attr}`)) ways.set(`${sel}|${attr}`, { ...(sel ? { sel } : {}), ...(attr ? { attr } : {}), ...(heading ? { heading } : {}) }); };
+        // A part with no words of its own only says what its parts say, run together.
+        if (clean(part.textContent) && isVisible(part) && [...part.childNodes].some((node) => node.nodeType === 3 && node.nodeValue.trim())) note('');
+        for (const { name } of part.attributes) if (/^(href|src|datetime|title|value|data-[a-z0-9-]+)$/.test(name)) note(name);
+      }
+    }
+    return { rows: rows.length, parts: [...ways.values()].map((way) => ({ ...way, values: rows.map((row) => read(row, way.sel, way.attr)) })) };
+  }
+
+  function suggestSources(most = 4, describe = null) {
     const groups = new Map();
     for (const el of document.body.querySelectorAll('article, li, tr, section, div, a, [role="listitem"], [role="row"], [role="article"]')) {
       if (el.closest('nav, header, footer, [role="navigation"], [role="banner"], [aria-hidden="true"], #__openagent')) continue;
@@ -368,8 +398,9 @@
     for (const candidate of candidates) {
       const inside = chosen.some((other) => candidate.members.every((el) => other.members.some((outer) => outer.contains(el))) || other.members.every((el) => candidate.members.some((outer) => outer.contains(el))));
       if (!inside) chosen.push(candidate);
-      if (chosen.length >= 4) break;
+      if (chosen.length >= most) break;
     }
+    if (describe) return chosen.map(describe);
     return {
       url: location.href,
       title: document.title,
@@ -859,6 +890,8 @@
       showActivity('Looking for the repeated items on this page', { scanning: true });
       return suggestSources();
     },
+    // The same lists with everything their rows hold, to be compared with the data the page loaded.
+    drawn_lists: () => suggestSources(8, (candidate) => ({ items: candidate.selector, ...readParts(candidate.members) })),
     // Every visible element of one kind, each with a ref, for a saved job to pick its element from.
     target_candidates: (input) => {
       const out = [];

@@ -160,6 +160,25 @@ export interface RawExtraction {
   items: Array<Record<string, string | null>>;
 }
 
+/** One part found inside the rows of a drawn list, and what it says in each row. */
+export interface DrawnPart {
+  /** Relative to the row; none for the row itself. */
+  sel?: string;
+  attr?: string;
+  /** Its column's heading, in a table. */
+  heading?: string;
+  values: Array<string | null>;
+}
+
+/** A list the page draws, with everything readable in its rows. Held in memory only. */
+export interface DrawnList {
+  /** Selector matching each row. */
+  items: string;
+  /** Rows read: every part has this many values. */
+  rows: number;
+  parts: DrawnPart[];
+}
+
 export type FailureStage = 'open' | 'signed-out' | 'extract' | 'contract';
 
 /** What every run says about the source beside its items. */
@@ -180,6 +199,8 @@ export interface RunSuccess extends RunHealth {
   dropped: number;
   /** True when the site's own data failed and these came from the drawn page. */
   fromPage?: true;
+  /** With `fromPage`: fields only the data had. No item carries them. */
+  absent?: string[];
 }
 
 export interface RunFailure extends RunHealth {
@@ -196,14 +217,21 @@ export interface RunFailure extends RunHealth {
 
 export type RunResult = RunSuccess | RunFailure;
 
+export interface ExtractOptions {
+  visible?: boolean;
+  data?: DataSpec;
+  onDrawn?: (lists: DrawnList[], items: RawExtraction['items']) => boolean;
+}
+
 /** The browser, as far as the runner is concerned. Faked in tests. */
 export interface PageDriver {
   /**
    * Opens the source page, runs the extractor in it, and cleans up.
    * `visible` asks for a page the user can see: some sites draw nothing while
-   * their tab is hidden.
+   * their tab is hidden. `onDrawn`, beside `data`, is handed the lists the
+   * same page draws once its data is in; false asks to look again shortly.
    */
-  extract(source: SourceSpec, extract: ExtractSpec, options?: { visible?: boolean; data?: DataSpec }): Promise<RawExtraction>;
+  extract(source: SourceSpec, extract: ExtractSpec, options?: ExtractOptions): Promise<RawExtraction>;
 }
 
 /** Key-value persistence. chrome.storage.local in the extension, a Map in tests. */
@@ -234,6 +262,14 @@ export interface AdapterHealth {
   drift?: Drift;
   /** True while it is read from the drawn page instead of the site's data. */
   readsPage?: true;
+  /** With `readsPage`: how many items the page draws. */
+  pageItems?: number;
+  /**
+   * The one look, per version, for a drawn reading of a data source that has
+   * none. `missing`: required fields the page does not show, which is why
+   * there is still none; empty when the page draws no such list.
+   */
+  looked?: { version: number; missing?: string[] };
   shape?: LearnedShape;
 }
 

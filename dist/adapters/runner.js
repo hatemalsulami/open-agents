@@ -3,8 +3,10 @@
 // page when it says how.
 // No model is involved anywhere in this path; that is the whole point.
 import { checkContract } from './contract.js';
+import { drawnContract, drawnFor } from './drawn-match.js';
 import { findDrift, nextHealth, staleProblem } from './health.js';
 import { inTurn } from './in-turn.js';
+import { keepDrawn } from './registry.js';
 const HEALTH_KEY = 'adapters.health';
 const SAMPLE_SIZE = 3;
 export async function readHealth(store) {
@@ -21,18 +23,35 @@ function recordHealth(store, spec, result, raw) {
         return { health, drift };
     });
 }
-function noteReadsPage(store, id, readsPage) {
+function noteReadsPage(store, id, pageItems) {
     return inTurn(HEALTH_KEY, async () => {
         const all = await readHealth(store);
         const health = all[id];
-        if (!health || Boolean(health.readsPage) === readsPage)
+        if (!health || health.pageItems === pageItems && Boolean(health.readsPage) === (pageItems !== undefined))
             return health;
-        if (readsPage)
+        if (pageItems !== undefined) {
             health.readsPage = true;
-        else
+            health.pageItems = pageItems;
+        }
+        else {
             delete health.readsPage;
+            delete health.pageItems;
+        }
         await store.set(HEALTH_KEY, all);
         return health;
+    });
+}
+/** Keeps what the one look at the drawn page found, for a source that had no second way. */
+async function keepLook(store, spec, found) {
+    if ('drawn' in found)
+        await keepDrawn(store, spec.id, spec.version, found.drawn);
+    await inTurn(HEALTH_KEY, async () => {
+        const all = await readHealth(store);
+        const health = all[spec.id];
+        if (!health)
+            return;
+        health.looked = { version: spec.version, ...('missing' in found ? { missing: found.missing } : {}) };
+        await store.set(HEALTH_KEY, all);
     });
 }
 /**
@@ -79,6 +98,13 @@ export async function runAdapter(spec, driver, options = {}) {
     // While a source is known to be stale and has the drawn page to fall back
     // on, its data gets one quiet try, not a second one in a window of its own.
     const once = Boolean(spec.drawn && known?.staleSince && known.version === spec.version);
+    // A data source with no second way gets one look at what its page draws, in
+    // the tab this run opened anyway: once per version, and never in a tab or a
+    // window opened for it. A site that draws nothing while hidden teaches nothing.
+    let learned;
+    const onDrawn = store && spec.data && !spec.drawn && !(known?.staleSince && known.version === spec.version) && known?.looked?.version !== spec.version
+        ? { onDrawn: (lists, items) => 'drawn' in (learned = drawnFor(spec, lists, items)) }
+        : {};
     /** Adds what the run says about the source, and reads a stale one from the drawn page. */
     const finish = async (result, items = []) => {
         if (!store)
@@ -86,17 +112,20 @@ export async function runAdapter(spec, driver, options = {}) {
         const { health, drift } = await recordHealth(store, spec, result, items);
         const about = drift.level === 'fine' ? {} : { drift };
         const isDown = !result.ok && (result.stage === 'open' || result.stage === 'signed-out');
+        if (learned && result.ok && drift.level !== 'breaking')
+            await keepLook(store, spec, learned);
         if (!health.staleSince || isDown)
             return { ...result, ...about };
         const page = spec.drawn ? await readDrawn(spec, spec.drawn, driver) : undefined;
         const useful = page && (!result.ok || helps(drift, page.items, result.items.length)) ? page : undefined;
-        const told = spec.drawn ? await noteReadsPage(store, spec.id, Boolean(useful)) : health;
+        const told = spec.drawn ? await noteReadsPage(store, spec.id, useful?.items.length) : health;
         const problem = staleProblem(spec.site, told ?? health);
-        return { ...(useful ? { ok: true, ...base, ...useful, fromPage: true } : result), ...about, ...(problem ? { problem } : {}) };
+        const absent = Object.keys(spec.data?.fields ?? {}).filter((name) => !(name in (spec.drawn?.fields ?? {})));
+        return { ...(useful ? { ok: true, ...base, ...useful, fromPage: true, ...(absent.length ? { absent } : {}) } : result), ...about, ...(problem ? { problem } : {}) };
     };
     let raw;
     try {
-        const data = spec.data ? { data: spec.data } : {};
+        const data = spec.data ? { data: spec.data, ...onDrawn } : {};
         raw = await driver.extract(spec.source, spec.extract, data);
         // Some sites draw nothing while their tab is hidden. The quiet background
         // tab is tried first; if it comes back empty, the page is opened once more
@@ -131,7 +160,7 @@ async function readDrawn(spec, drawn, driver) {
             raw = await driver.extract(spec.source, drawn, { visible: true });
         if (!raw.ready || raw.signedOut)
             return undefined;
-        const report = checkContract(applyFallbacks(raw.items, drawn.fields), spec.contract);
+        const report = checkContract(applyFallbacks(raw.items, drawn.fields), drawnContract(spec.contract));
         return report.ok ? { items: report.items, dropped: report.dropped } : undefined;
     }
     catch {
