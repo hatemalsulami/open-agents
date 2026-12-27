@@ -20,6 +20,12 @@ export function designFaults(html) {
     const classes = /\boa-(?:page|bar|main|card|media|grid|list|items|item|btn|chip|table|stat|section)\b/.test(html);
     if (!components.size && !classes)
         faults.push('The page uses none of the components, so it looks like a bare web page. Build it from oa.ui: oa.ui.page for the shell, oa.ui.card or oa.ui.row for items, oa.ui.stat, oa.ui.table and oa.ui.chart for numbers.');
+    if (/\bbrief\s*\(/.test(html) && /oa\.brief\s*\(/.test(html) && !components.has('brief'))
+        faults.push('The page draws the brief by hand. Use oa.ui.brief(result): it sets the headline apart and puts each point on its own line.');
+    if (/oa\.group\s*\(/.test(html) && !components.has('groups') && !components.has('section'))
+        faults.push('The page writes its own group headings. Use oa.ui.groups(result, item => oa.ui.row({…})): one titled, counted list per group.');
+    if (/document\.createElement\(\s*["'`]h[1-6]["'`]/.test(html))
+        faults.push('The page makes its own headings. Use oa.ui.section({title, count}, …) or oa.ui.groups, which set the heading for you.');
     if (css.length > OWN_CSS_LIMIT)
         faults.push(`The page carries ${css.length} characters of its own CSS (up to ${OWN_CSS_LIMIT} is fine for layout). Delete the styles that draw buttons, cards, headers, inputs or tables and use the oa.ui component for each.`);
     // A token may be named with a fallback colour, and a picture's address may hold anything.

@@ -48,6 +48,16 @@ button{cursor:pointer}
 .oa-section-head h2{font-size:inherit}
 .oa-section-head .oa-count{margin-inline-end:auto}
 .oa-count{color:var(--oa-muted);font-size:var(--oa-size-s);font-weight:500;font-variant-numeric:tabular-nums}
+/* A page of words and lists reads best in a column; grids, tables and numbers take the full width. */
+.oa-body:not(:has(.oa-grid,.oa-table-box,.oa-split,.oa-stats,.oa-columns,.oa-chart)){max-inline-size:860px;inline-size:100%;margin-inline:auto}
+.oa-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--oa-5)}
+.oa-brief{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:var(--oa-4) var(--oa-5);background:var(--oa-surface);border:1px solid var(--oa-line);border-inline-start:3px solid var(--oa-accent);border-radius:var(--oa-radius)}
+.oa-brief-label{color:var(--oa-accent);font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.oa-brief h2{font-size:var(--oa-size-l);font-weight:700;line-height:1.35;text-align:start}
+.oa-brief ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.oa-brief li{position:relative;padding-inline-start:18px;line-height:1.5;text-align:start}
+.oa-brief li::before{content:"";position:absolute;inset-inline-start:2px;inset-block-start:.62em;inline-size:6px;block-size:6px;border-radius:50%;background:var(--oa-accent)}
+.oa-brief li .oa-open{min-block-size:40px;text-align:start}
 .oa-surface{background:var(--oa-surface);border:1px solid var(--oa-line);border-radius:var(--oa-radius);padding:var(--oa-4);min-inline-size:0}
 .oa-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:var(--oa-5) var(--oa-gap);align-items:start}
 .oa-split>*{min-inline-size:0}

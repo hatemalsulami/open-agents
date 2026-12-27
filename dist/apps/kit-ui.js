@@ -11,13 +11,13 @@ export function installUi(oa) {
             search: 'Search', retry: 'Try again', close: 'Close', loading: 'Loading…', empty: 'Nothing here yet.', emptyText: 'New items show up here after the next refresh.',
             noMatch: 'Nothing matches.', noMatchText: 'Try fewer words or another filter.', problem: '{name} could not be read', updated: 'updated {ago}', reading: 'reading…', never: 'not read yet', failed: 'not updated',
             play: 'Play: {title}', open: 'Open: {title}', untitled: '(no text)', table: 'Show as a table', sort: 'Sort by', none: 'As listed', up: '{name}, lowest first', down: '{name}, highest first',
-            required: 'Fill this in.', wrong: 'Check this value.', save: 'Save', cancel: 'Cancel', chart: '{title}. From {low} to {high}.', chartPlain: 'Chart', rise: 'up', fall: 'down', points: 'Use the arrow keys to read each point.', all: 'All', scroll: 'Table',
+            required: 'Fill this in.', wrong: 'Check this value.', save: 'Save', cancel: 'Cancel', chart: '{title}. From {low} to {high}.', chartPlain: 'Chart', rise: 'up', fall: 'down', points: 'Use the arrow keys to read each point.', all: 'All', scroll: 'Table', brief: 'Brief', more: '+{n} more',
         },
         ar: {
             search: 'بحث', retry: 'حاول مرة ثانية', close: 'إغلاق', loading: 'جاري التحميل…', empty: 'ما فيه شي للحين.', emptyText: 'الجديد يظهر هنا بعد التحديث الجاي.',
             noMatch: 'ما فيه نتائج.', noMatchText: 'جرّب كلمات أقل أو فلتر ثاني.', problem: 'ما قدرنا نقرأ {name}', updated: 'تحدّث {ago}', reading: 'جاري القراءة…', never: 'ما انقرأ للحين', failed: 'ما تحدّث',
             play: 'شغّل: {title}', open: 'افتح: {title}', untitled: '(بدون نص)', table: 'اعرضها كجدول', sort: 'رتّب حسب', none: 'الترتيب الأصلي', up: '{name}، من الأقل', down: '{name}، من الأعلى',
-            required: 'عبّ هذا الحقل.', wrong: 'تأكد من القيمة.', save: 'حفظ', cancel: 'إلغاء', chart: '{title}. من {low} إلى {high}.', chartPlain: 'رسم بياني', rise: 'ارتفاع', fall: 'انخفاض', points: 'استخدم الأسهم عشان تقرأ كل نقطة.', all: 'الكل', scroll: 'جدول',
+            required: 'عبّ هذا الحقل.', wrong: 'تأكد من القيمة.', save: 'حفظ', cancel: 'إلغاء', chart: '{title}. من {low} إلى {high}.', chartPlain: 'رسم بياني', rise: 'ارتفاع', fall: 'انخفاض', points: 'استخدم الأسهم عشان تقرأ كل نقطة.', all: 'الكل', scroll: 'جدول', brief: 'الخلاصة', more: '+{n} غيرها',
         },
     });
     const lang = () => (document.documentElement.lang === 'ar' ? 'ar' : 'en');
@@ -165,6 +165,10 @@ export function installUi(oa) {
         const body = h('div', { class: 'oa-body' }, ...children);
         const node = h('div', { class: 'oa-page' }, h('header', { class: 'oa-bar' }, h('div', { class: 'oa-bar-row' }, h('div', { class: 'oa-bar-words' }, h('h1', { text: options.title }), options.subtitle ? h('p', { text: options.subtitle }) : null), actionsOf(options.actions)), options.tabs), h('main', { class: 'oa-main' }, options.toolbar, body));
         node.main = body;
+        // A page is often filled with page.append(…): that belongs under the header, inside the padded column.
+        node.append = (...next) => body.append(...next);
+        node.prepend = (...next) => body.prepend(...next);
+        node.appendChild = (next) => body.appendChild(next);
         node.show = (...next) => body.replaceChildren(...h('div', null, ...next).childNodes);
         return node;
     };
@@ -222,6 +226,14 @@ export function installUi(oa) {
         return h('article', { class: cls('oa-item', options.done && 'done', options.class) }, picture ?? (options.icon ? icon(options.icon) : null), h('div', { class: 'oa-item-body' }, heading(options, title), options.text && options.title ? h('p', { class: 'oa-text', dir: 'auto', text: words(options.text) }) : null, metaOf(options, mark(options.badge))), options.value === undefined || options.value === '' ? null : h('span', { class: 'oa-item-value', text: typeof options.value === 'number' ? number(options.value) : words(options.value) }), actionsOf(options.actions));
     };
     const list = (...children) => h('div', { class: 'oa-items' }, ...children);
+    /** oa.ui.brief(await oa.brief(items, ask)): the headline and its points, set apart from the items. */
+    const brief = (options) => {
+        check('brief', options, 'headline points label onOpen');
+        const points = (options.points ?? []).map((point) => (typeof point === 'string' ? { text: point } : point)).filter((point) => words(point.text));
+        return h('section', { class: 'oa-brief' }, h('p', { class: 'oa-brief-label', text: options.label ?? t('brief') }), words(options.headline) ? h('h2', { dir: 'auto', text: words(options.headline) }) : null, points.length ? h('ul', null, points.map((point) => h('li', { dir: 'auto' }, options.onOpen && point.items?.length ? h('button', { type: 'button', class: 'oa-open', onclick: () => options.onOpen?.(point), text: words(point.text) }) : words(point.text)))) : null);
+    };
+    /** oa.ui.groups(await oa.group(items, by), item => oa.ui.row({…})): one titled, counted list for each group. */
+    const groups = (found, draw) => h('div', { class: 'oa-groups' }, (found ?? []).filter((group) => group.items?.length).map((group) => section({ title: words(group.title), count: group.items?.length ?? 0 }, list((group.items ?? []).map((item) => draw(item, group))))));
     // ---- numbers
     const number = (value, options) => {
         const read = readNumber(value);
@@ -574,5 +586,5 @@ export function installUi(oa) {
         document.getElementById('oa-theme')?.remove();
         document.head.append(h('style', { id: 'oa-theme', text: `:root:root{${tokens(white)}}@media (prefers-color-scheme:dark){:root:root:not([data-theme="light"]){${tokens(night)}}}:root:root[data-theme="dark"]{${tokens(night)}}` }));
     };
-    oa.ui = { page, section, surface, split, grid, list, toolbar, tabs, search, chips, select, button, icon, source, sources, badge, card, row, stats, stat, number, table, chart, form, empty, problem, skeleton, content, toast, modal, theme };
+    oa.ui = { page, section, surface, split, grid, list, brief, groups, toolbar, tabs, search, chips, select, button, icon, source, sources, badge, card, row, stats, stat, number, table, chart, form, empty, problem, skeleton, content, toast, modal, theme };
 }

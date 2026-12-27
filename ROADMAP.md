@@ -504,6 +504,13 @@ met a real site or a real model.
   390px. The phone-width check now really narrows the page, so it finds
   faults it used to miss. My feed is rebuilt on the kit (version 4). About
   63 KB of kit per app page; system fonts only.
+  A real Claude Code run showed pages came out tidy but plain (content
+  flush to the edge, a brief run together in one paragraph, hand-made group
+  headings), so the kit gained `oa.ui.brief(result)`, `oa.ui.groups(result,
+  draw)`, a centred reading column for pages of words and lists, and
+  `page.append` now lands under the header. A second real run used both with
+  no styling of its own. It took 467 s, slower than before; not yet looked
+  into.
 
 ### Extension or our own browser: decided on 2026-12-26, stay an extension for now
 
