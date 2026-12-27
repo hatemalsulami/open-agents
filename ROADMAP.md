@@ -490,6 +490,10 @@ met a real site or a real model.
   page's world does these five things for it over a private port. A
   page-wide MutationObserver now blocks a save. Unknown: real routers
   (`go()` reloads if nothing redraws in 1.5 s), lag on heavy sites.
+  One real Claude Code run on the stand-in dashboard ("move the nav from top
+  to the right with clear ui") used `site.go`, `site.onPage` and `site.keep`,
+  no page-wide observer and no emoji, tried four times before saving, and
+  took 217 s. The saved boost was not then allowed and looked at.
 - *Site memory*: `remember_site` and `forget_site_note`; notes for a site
   are shown to the agent when a run starts or arrives there (at most 600
   characters), confirmed by ordinary tool calls, dropped after two misses or
