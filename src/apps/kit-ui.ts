@@ -52,10 +52,21 @@ export function installUi(oa: KitHost): void {
 
   // A misspelt option would otherwise just do nothing. The library keeps
   // console.error for whoever built the app, so they are told.
+  const USAGE: Record<string, string> = {
+    page: 'const page = oa.ui.page({ title: "Orders", actions: [{ label: "Refresh", icon: "refresh", onclick }] }); document.body.append(page); page.show(a, b, c) replaces what is in it; page.append(d) adds to it.',
+    stat: 'oa.ui.stats(oa.ui.stat({ label: "Orders today", value: 12, delta: "+3", note: "vs yesterday" }), …)',
+    table: 'oa.ui.table({ search: true, columns: [{ key: "customer", label: "Customer" }, { key: "total", label: "Total", type: "number" }], rows: items, sort: { key: "total", dir: "desc" }, onOpen: (row) => oa.view(row.url) }); rows are the objects themselves, read by each column\'s key (or value: (row) => …).',
+    'table column': 'columns: [{ key: "customer", label: "Customer" }, { key: "total", label: "Total", type: "number", show: (value, row) => value + " SAR" }]',
+    chart: 'oa.ui.chart({ type: "bar", title: "Orders by day", data: [{ label: "12-20", value: 6 }, …] }) or, for several lines, { type: "line", labels: ["Mon", "Tue"], series: [{ name: "Orders", values: [3, 5] }] }',
+    card: 'oa.ui.card({ title, text, image, source: item.source, meta: [author, oa.ago(date)], url: item.url, actions: [{ label, icon, onclick }] })',
+    row: 'oa.ui.list(oa.ui.row({ title, text, badge: "New", value: "120 SAR", url: item.url }), …)',
+    search: 'oa.ui.search({ label: "Search orders", onChange: (text) => { query = text; render(); } })',
+    content: 'page.show(oa.ui.content(state, items, (list) => oa.ui.grid(list.map(card)), { empty: { title, text } })) where state comes from oa.feed([ids], (state) => …)',
+  };
   const check = (name: string, options: object, known: string) => {
     const allowed = known.split(' ');
     for (const key of Object.keys(options)) {
-      if (!allowed.includes(key)) console.error(`oa.ui.${name} has no option "${key}". It takes: ${allowed.join(', ')}.`);
+      if (!allowed.includes(key)) console.error(`oa.ui.${name} has no option "${key}". It takes: ${allowed.join(', ')}.${USAGE[name] ? ` Write it like this: ${USAGE[name]}` : ''}`);
     }
   };
 
@@ -307,6 +318,11 @@ export function installUi(oa: KitHost): void {
   // ---- table
   interface Column { key: string; label: string; type?: 'text' | 'number' | 'date'; value?: (row: Item) => unknown; show?: (value: unknown, row: Item) => Child; sortable?: boolean }
   const table = (options: { columns: Column[]; rows: Item[]; sort?: { key: string; dir?: SortDir }; label?: string; search?: boolean; onOpen?: (row: Item) => unknown; onSort?: (sort: { key: string; dir: SortDir }) => void }): HTMLElement => {
+    {
+      const loose = options as unknown as Record<string, unknown>;
+      const { cols, headers, data, items, ...rest } = loose;
+      options = { ...rest, columns: rest['columns'] ?? cols ?? headers ?? [], rows: rest['rows'] ?? data ?? items ?? [] } as typeof options;
+    }
     check('table', options, 'columns rows sort label onOpen onSort search');
     // Column names alone, and rows as plain lists, are read as a writer means them.
     const columns: Column[] = (options.columns as unknown[]).map((column, index) => {
@@ -362,6 +378,14 @@ export function installUi(oa: KitHost): void {
   // ---- chart
   interface ChartOptions { type?: 'bar' | 'line'; title?: string; note?: string; data?: unknown[]; labels?: unknown[]; series?: Array<{ name: string; values: unknown[] }>; format?: (value: number) => string; height?: number }
   const chart = (options: ChartOptions): HTMLElement => {
+    {
+      const loose = options as unknown as Record<string, unknown>;
+      const { datasets, values, ...rest } = loose;
+      const many = (rest['series'] ?? datasets) as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(many)) rest['series'] = many.map((entry) => ({ name: words(entry['name'] ?? entry['label']), values: (entry['values'] ?? entry['data'] ?? []) as unknown[] }));
+      if (Array.isArray(values) && !rest['data']) rest['data'] = values;
+      options = rest as ChartOptions;
+    }
     check('chart', options, 'type title note data labels series format height');
     const line = options.type === 'line';
     const data = options.data ?? [];
@@ -524,6 +548,11 @@ export function installUi(oa: KitHost): void {
   };
   /** The states around a list, in the order a person needs them: what failed, then loading, nothing, or the things themselves. */
   const content = (state: FeedState, items: Item[], draw: (items: Item[]) => Child, options: { empty?: Parameters<typeof empty>[0]; skeleton?: 'cards' | 'rows' | 'stats' | 'chart'; onRetry?: () => unknown } = {}): Node[] => {
+    // Given something else (a message, a list), it still draws something and says how it is meant to be used.
+    if (!state || typeof state !== 'object' || !('sources' in state)) {
+      console.error(`oa.ui.content takes the state from oa.feed first. Write it like this: ${USAGE['content']}`);
+      return [typeof state === 'string' && state ? problem({ text: state }) : empty()];
+    }
     check('content', options, 'empty skeleton onRetry');
     const faults = Object.entries(state.sources).filter(([, entry]) => entry.problem);
     const troubles = faults.map(([id, entry]) => problem({ source: id, ...(entry.ok ? { title: nameOf(id) } : {}), text: words(entry.problem), ...(options.onRetry ? { onRetry: options.onRetry } : {}) }));
