@@ -352,7 +352,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'run_adapter',
     description:
-      'Run one adapter by id and get its items as compact lines. It opens the page in a background tab using the user\'s own signed-in session, extracts, verifies the result against the adapter\'s contract, and closes the tab — no page reading, no model calls. If it reports FAILED, the site probably changed: inspect the page and repair it with save_adapter.',
+      'Run one adapter by id and get its items as compact lines. It opens the page in a background tab using the user\'s own signed-in session, extracts, verifies the result against the adapter\'s contract, and closes the tab — no page reading, no model calls. Each answer is compared with what the source used to bring: if it says NEEDS REPAIR the site changed, and it tells you what is gone; repair it when the user asks. If it reports FAILED, the site probably changed: inspect the page and repair it with save_adapter.',
     input_schema: {
       type: 'object',
       properties: {
@@ -373,7 +373,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'save_adapter',
     description:
-      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. An adapter reads either the drawn page ("extract") or the site\'s own data ("data": {"match": regex for the request address, "items": dot path to the list, "fields": {name: dot path}, "more": {"param": "page", "pages": 4}}); suggest_adapter gives both kinds ready-made. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
+      'Create or repair an adapter so a read never has to be worked out again. Call suggest_adapter on the page first: it hands you a spec to start from. An adapter reads either the drawn page ("extract") or the site\'s own data ("data": {"match": regex for the request address, "items": dot path to the list, "fields": {name: dot path}, "more": {"param": "page", "pages": 4}}); suggest_adapter gives both kinds ready-made. A data adapter may also carry "drawn" (the same shape as "extract", with field names taken from data.fields and at least the required ones): the drawn list it is read from if the site\'s data ever changes. Read-only, https, one site. Spec shape: {"id":"site.capability","version":1,"title":"…","site":"example.com","kind":"read","source":{"url":"https://…","waitFor":"css","scrolls":0},"extract":{"items":"css for each item","limit":40,"fields":{"title":{"sel":"css"},"url":{"sel":"css","attr":"href"}}},"contract":{"minItems":3,"fields":{"title":{"type":"string"},"url":{"type":"url","pattern":"regex"}}}}. Any "sel" may be a list of fallbacks. Optional: source.signedOut {"url":"regex","sel":"css"} describes the signed-out page so a run says "signed out" at once; extract.key names the field that tells items apart, for lists that keep only the items near the screen (they are then collected while scrolling); extract.clickEach is clicked once inside each item before reading; a field may carry "fallback" {"from":"other field","match":"regex","to":"text with $1"}  to fill it when the page gives nothing. Saving under an existing id replaces it. Always run_adapter afterwards to prove it works.',
     input_schema: {
       type: 'object',
       properties: {
@@ -634,7 +634,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'list_jobs',
-    description: 'List the saved jobs: tasks done before on a site and kept to run again. Check it before doing a browser task by hand: if one fits, run_job does it in one call instead of many. When an app needs an action that has no job, write_job makes one without doing the action.',
+    description: 'List the saved jobs, and which need repair because their site changed: tasks done before on a site and kept to run again. Check it before doing a browser task by hand: if one fits, run_job does it in one call instead of many. When an app needs an action that has no job, write_job makes one without doing the action.',
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -1111,6 +1111,20 @@ function plainInput(input) {
 
 const sayTarget = jobs.sayTarget;
 
+/** An adapter as save_adapter takes it: a data source without the copy of its fields kept in "extract". */
+function savedSpec(spec) {
+  if (!spec.data) return spec;
+  const { extract: _mirror, ...rest } = spec;
+  return rest;
+}
+
+/** What the agent needs to mend a stale job: what is missing, and the steps as saved. */
+function staleJobNote(job) {
+  const problem = jobs.jobProblem(job);
+  if (!problem) return '';
+  return ` NEEDS REPAIR: ${problem} It last worked on ${jobs.jobLastWorked(job)}. When the user asks: open its page, look at the control, write_job with the SAME id and inputs, then dry_run_job. Its steps now: ${JSON.stringify(job.steps)}`;
+}
+
 /** The elements on the page a target could mean. A written target may be a selector, or leave the kind open. */
 const targetCandidates = (tabId, target, written) =>
   callPageTool(tabId, 'target_candidates', written ? { tag: target.tag, selector: target.selector, loose: true } : { tag: target.tag, type: target.type });
@@ -1118,13 +1132,14 @@ const targetCandidates = (tabId, target, written) =>
 /** Finds on the page the element a saved step was done on, waiting for it to appear. */
 async function locateTarget(tabId, target, waitMs = 8000, written = false) {
   const deadline = Date.now() + waitMs;
+  let looked = false; // a page that could not be read at all says nothing about its elements
   for (;;) {
-    const found = await targetCandidates(tabId, target, written).catch(() => []);
+    const found = await targetCandidates(tabId, target, written).then((all) => { looked = true; return all; }, () => []);
     const { pick, count } = jobs.resolveTarget(target, found, written);
     if (pick) return pick.ref;
     if (Date.now() > deadline) {
       // A written job never presses a guess: several that fit is as much a stop as none.
-      throw new Error(count > 1 ? `${count} elements fit ${sayTarget(target)}, so none was touched` : `${sayTarget(target)} is not on the page`);
+      throw Object.assign(new Error(count > 1 ? `${count} elements fit ${sayTarget(target)}, so none was touched` : `${sayTarget(target)} is not on the page`), { notFound: looked });
     }
     await sleep(500);
   }
@@ -1294,11 +1309,14 @@ export async function runJob(job, values, ctx) {
         await executeTool(step.tool, input, ctx);
       } catch (err) {
         const where = await describeTab(ctx.tabId).catch(() => '');
-        await jobs.noteRun(store, job.id, `Stopped at step ${index + 1} of ${job.steps.length}: ${said[index]}`);
+        await jobs.noteRun(store, job.id, `Stopped at step ${index + 1} of ${job.steps.length}: ${said[index]}`, Date.now(),
+          err?.notFound ? { ok: false, missing: { step: index + 1, what: sayTarget(step.target) } } : undefined);
+        const broken = jobs.jobProblem((await jobs.getJob(store, job.id)) ?? job);
         return {
           ok: false,
           step: index + 1,
           text: [
+            broken ? `NEEDS REPAIR: ${broken}` : '',
             `"${job.name}" stopped at step ${index + 1} of ${job.steps.length}: ${said[index]} — ${err?.message || err}.`,
             index ? `Done before it: ${said.slice(0, index).join('; ')}.` : '',
             index < job.steps.length - 1 ? `Not done: ${said.slice(index).join('; ')}.` : '',
@@ -1311,7 +1329,7 @@ export async function runJob(job, values, ctx) {
   } finally {
     ctx.replaying = wasReplaying;
   }
-  await jobs.noteRun(store, job.id, `Done: ${job.steps.length} steps`);
+  await jobs.noteRun(store, job.id, `Done: ${job.steps.length} steps`, Date.now(), { ok: true });
   return { ok: true, text: `Ran "${job.name}": ${job.steps.length} steps, no model.\n${await describeTab(ctx.tabId).catch(() => '')}\nRead the page if you need what it shows.` };
 }
 
@@ -1509,6 +1527,8 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
         },
       });
       const result = await adapters.runAdapter(spec, driver, { store });
+      // What was just read is what the apps that use this source open with, so a repair shows there at once.
+      if (result.ok) await adapters.saveLastRun(store, result);
       const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
       // A field the spec names that comes back empty in every item is a wrong
       // selector or path, and a page built on it shows an empty column.
@@ -1521,7 +1541,9 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
             ? `Their paths are wrong. A path is where the value sits inside one item of the site's data, with dots for nesting (customer.name, total.amount), exactly as suggest_adapter listed it; the name on the left is yours to choose, the path on the right is not. Fix the paths with save_adapter and run_adapter again; do not drop the fields, and keep "more" so every page is still read.`
             : 'Their selectors match nothing inside an item. Fix them with save_adapter (suggest_adapter lists selectors that do match) and run_adapter again; drop a field only if the page truly does not show it.')
         : '';
-      return { text: adapters.formatRun(result, limit) + warn };
+      // A repair starts from what the source is now, not from nothing.
+      const now = result.problem ? `\n\nThe source as it is saved, to repair from: ${JSON.stringify(savedSpec(spec))}` : '';
+      return { text: adapters.formatRun(result, limit) + (result.fromPage || result.problem ? '' : warn) + now };
     }
 
     case 'suggest_adapter': {
@@ -1900,7 +1922,7 @@ async function runTool(name, input, ctx, { inBatch = false } = {}) {
       const all = await jobs.listJobs(adapters.createChromeStore());
       if (!all.length) return { text: 'No saved jobs yet. After doing a browser task the user will repeat, save_job keeps it.' };
       return {
-        text: all.map((job) => `${job.id} — ${job.name}${job.site ? ` (${job.site})` : ''}: ${job.description || `${job.steps.length} steps`}${job.inputs.length ? ` Inputs: ${job.inputs.map((i) => `${i.name}${i.description ? ` — ${i.description}` : ''} (e.g. "${i.example}")`).join('; ')}.` : ' No inputs.'}${job.authored ? (jobs.readyToAct(job) ? ' Written and dry-run: an app can use it.' : ' WRITTEN, NOT DRY-RUN: call dry_run_job before an app uses it.') : ''}`).join('\n'),
+        text: all.map((job) => `${job.id} — ${job.name}${job.site ? ` (${job.site})` : ''}: ${job.description || `${job.steps.length} steps`}${job.inputs.length ? ` Inputs: ${job.inputs.map((i) => `${i.name}${i.description ? ` — ${i.description}` : ''} (e.g. "${i.example}")`).join('; ')}.` : ' No inputs.'}${job.authored ? (jobs.readyToAct(job) ? ' Written and dry-run: an app can use it.' : ' WRITTEN, NOT DRY-RUN: call dry_run_job before an app uses it.') : ''}${staleJobNote(job)}`).join('\n'),
       };
     }
 

@@ -47,5 +47,6 @@ for (const key of ['launch.idea1', 'launch.idea2', 'launch.idea3']) {
 createAppsView({
   list: $('apps-list'),
   onAsk: (prompt) => hand(prompt, false),
+  onRepair: (_title, prompt) => hand(prompt, true),
   onBuild: (query) => location.assign(`builder.html?${new URLSearchParams(query)}`),
 }).refresh();

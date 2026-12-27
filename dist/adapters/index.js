@@ -1,6 +1,7 @@
 export { createChromeDriver, createChromeStore } from './chrome-driver.js';
 export { checkContract } from './contract.js';
 export { formatList, formatRun } from './format.js';
+export { LEARN_RUNS, RELEARN_AFTER, STALE_AFTER, findDrift, healthState, kindOf, learn, nextHealth, sayDrift, staleProblem } from './health.js';
 export { extractInPage } from './page-extract.js';
 export { getAdapter, listAdapters, removeAdapter, saveAdapter } from './registry.js';
 export { readLastRuns, saveLastRun } from './results.js';

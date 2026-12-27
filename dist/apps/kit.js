@@ -90,6 +90,7 @@ export const KIT_SOURCE = `(() => {
   // const feed = oa.feed(['youtube.subscriptions'], (state) => render(state)); feed.refresh();
   // state = { items: [every item, with item.source = the adapter id], loading: bool,
   //           sources: { id: { ok, problem, fetchedAt, loading, count } } }
+  // A source with ok true and a problem was read, but its site changed: show both.
   // The saved reading is shown at once; a source that has never been read is read straight away.
   oa.feed = (ids, onChange) => {
     const state = { items: [], loading: false, sources: {} };
@@ -102,7 +103,7 @@ export const KIT_SOURCE = `(() => {
     const take = (id, reading, loading) => {
       if (reading && (reading.ok || !readings[id] || !readings[id].items.length)) readings[id] = reading;
       const shown = readings[id] || { items: [] };
-      state.sources[id] = { ok: reading ? reading.ok : true, problem: reading && !reading.ok ? reading.problem || 'Could not be read.' : '', fetchedAt: shown.fetchedAt || '', loading, count: shown.items.length };
+      state.sources[id] = { ok: reading ? reading.ok : true, problem: !reading ? '' : reading.problem || (reading.ok ? '' : 'Could not be read.'), fetchedAt: shown.fetchedAt || '', loading, count: shown.items.length };
       publish();
     };
     const run = (id) => {

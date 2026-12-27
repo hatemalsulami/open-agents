@@ -7,12 +7,14 @@ import {
   createChromeStore,
   getAdapter,
   listAdapters,
+  readHealth,
   readLastRuns,
   runAdapter,
   saveLastRun,
 } from '../dist/adapters/index.js';
 import { iconButton } from '../ui/icons.js';
 import { t, locale } from '../ui/i18n.js';
+import { lastWorked, sourceProblem, sourceRepairRequest, whatChanged } from '../ui/repair.js';
 
 const PREVIEW_COUNT = 6;
 
@@ -88,19 +90,23 @@ function renderItem(item) {
 }
 
 /**
- * @param {{ list: HTMLElement, refreshAll: HTMLButtonElement, onRepair: (prompt: string) => void }} deps
+ * @param {{ list: HTMLElement, refreshAll: HTMLButtonElement, onRepair: (prompt: string) => void, onRepairStale: (title: string, prompt: string) => void }} deps
  */
-export function createFeedView({ list, refreshAll, onRepair }) {
+export function createFeedView({ list, refreshAll, onRepair, onRepairStale }) {
   const store = createChromeStore();
   const running = new Set();
   const expanded = new Set();
   let adapters = [];
   let lastRuns = {};
+  let health = {};
 
   function renderSource(adapter) {
     const run = lastRuns[adapter.id];
     const busy = running.has(adapter.id);
-    const state = busy ? 'running' : run?.failure ? 'broken' : run?.fetchedAt ? 'ok' : 'new';
+    // Signed out or offline: said as such, whatever is known of the source.
+    const isDown = run?.failure && run.failure.stage !== 'extract' && run.failure.stage !== 'contract';
+    const stale = !isDown && health[adapter.id]?.staleSince ? health[adapter.id] : null;
+    const state = busy ? 'running' : run?.failure || stale ? 'broken' : run?.fetchedAt ? 'ok' : 'new';
 
     const section = el('section', `source is-${state}`);
     section.style.setProperty('--spine', spineFor(adapter.site));
@@ -124,7 +130,17 @@ export function createFeedView({ list, refreshAll, onRepair }) {
     head.append(name, refresh);
     section.appendChild(head);
 
-    if (run?.failure && !busy) {
+    section.dataset.source = adapter.id;
+    if (stale && !busy) {
+      const notice = el('div', 'notice');
+      notice.dataset.stale = adapter.id;
+      notice.append(el('p', '', sourceProblem(adapter.site, stale)), el('p', '', `${lastWorked(stale.lastOkAt)} · ${whatChanged(stale.drift)}`));
+      const repair = el('button', 'button small', t('drift.repair'));
+      repair.dataset.action = 'repair';
+      repair.addEventListener('click', () => onRepairStale(t('drift.repairTitle', adapter.title), sourceRepairRequest(adapter, stale)));
+      notice.append(repair);
+      section.appendChild(notice);
+    } else if (run?.failure && !busy) {
       const notice = el('div', 'notice');
       const signedOut = run.failure.stage === 'signed-out';
       notice.appendChild(
@@ -176,6 +192,7 @@ export function createFeedView({ list, refreshAll, onRepair }) {
       if (spec) {
         const result = await runAdapter(spec, createChromeDriver(), { store });
         lastRuns[id] = await saveLastRun(store, result);
+        health = await readHealth(store);
       }
     } finally {
       running.delete(id);
@@ -190,7 +207,7 @@ export function createFeedView({ list, refreshAll, onRepair }) {
   }
 
   async function refresh() {
-    [adapters, lastRuns] = await Promise.all([listAdapters(store), readLastRuns(store)]);
+    [adapters, lastRuns, health] = await Promise.all([listAdapters(store), readLastRuns(store), readHealth(store)]);
     render();
   }
 

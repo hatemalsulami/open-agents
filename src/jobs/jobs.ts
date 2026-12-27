@@ -9,6 +9,8 @@
 
 import { inTurn } from '../adapters/in-turn.js';
 import type { KeyValueStore } from '../adapters/types.js';
+import { nextJobHealth } from './health.js';
+import type { JobEnd, JobHealth } from './health.js';
 
 /** What an element is, in terms that survive a reload of its page. */
 export interface Target {
@@ -73,6 +75,8 @@ export interface Job {
   authored?: boolean;
   /** The last dry run: whether each step's element was found, with nothing pressed. */
   check?: JobCheck;
+  /** Whether its steps still find their elements. Starts anew when the job is saved again. */
+  health?: JobHealth;
 }
 
 export interface JobCheck {
@@ -471,8 +475,8 @@ export function removeJob(store: KeyValueStore, id: string): Promise<void> {
   });
 }
 
-/** Records that a job was run, and how it ended. */
-export function noteRun(store: KeyValueStore, id: string, result: string, now: number = Date.now()): Promise<void> {
+/** Records that a job was run, and how it ended. `end` is left out when the ending says nothing about the site. */
+export function noteRun(store: KeyValueStore, id: string, result: string, now: number = Date.now(), end?: JobEnd): Promise<void> {
   return inTurn(JOBS, async () => {
     const jobs = await listJobs(store);
     const job = jobs.find((other) => other.id === id);
@@ -480,6 +484,7 @@ export function noteRun(store: KeyValueStore, id: string, result: string, now: n
     job.runs += 1;
     job.lastRunAt = new Date(now).toISOString();
     job.lastResult = clip(result, 200);
+    if (end) job.health = nextJobHealth(job, end, job.lastRunAt);
     await store.set(JOBS, jobs);
   });
 }
@@ -491,6 +496,8 @@ export function noteCheck(store: KeyValueStore, id: string, state: JobCheck['sta
     const job = jobs.find((other) => other.id === id);
     if (!job) return;
     job.check = { at: new Date(now).toISOString(), state, result: clip(result, 300) };
+    // Every element was found again: whatever was missing is back.
+    if (state === 'ok' && job.health?.misses) job.health = nextJobHealth(job, { ok: true }, job.check.at);
     await store.set(JOBS, jobs);
   });
 }

@@ -5,6 +5,10 @@
 // a run. Pure functions plus a store; nothing here touches chrome.*.
 
 import type { KeyValueStore } from '../adapters/types.js';
+import { healthState } from '../adapters/health.js';
+import { getAdapter } from '../adapters/registry.js';
+import { readHealth } from '../adapters/runner.js';
+import { jobLastWorked, listJobs } from '../jobs/index.js';
 import { listSites } from '../memory/index.js';
 
 /** An entry of a session's event list, as the service worker records it. */
@@ -263,16 +267,40 @@ export async function clearRuns(store: KeyValueStore): Promise<void> {
   await store.set(LOG_KEY, []);
 }
 
+/** How each source and saved job is doing: kinds, counts and field names, never what a page held. */
+export async function listHealth(store: KeyValueStore): Promise<{ sources: Array<Record<string, unknown>>; jobs: Array<Record<string, unknown>> }> {
+  const sources = await Promise.all(
+    Object.entries(await readHealth(store)).map(async ([id, health]) => ({
+      id,
+      site: (await getAdapter(store, id))?.site ?? '',
+      state: healthState(health),
+      runs: health.okCount + health.failCount,
+      ...health,
+      ...(health.lastFailure ? { lastFailure: redactUrls(health.lastFailure) } : {}),
+    })),
+  );
+  const jobs = (await listJobs(store)).map((job) => ({
+    id: job.id,
+    site: job.site,
+    state: job.health?.staleSince ? 'stale' : job.health?.misses ? 'suspect' : job.runs ? 'ok' : 'new',
+    runs: job.runs,
+    lastWorked: jobLastWorked(job),
+    ...(job.health ? { misses: job.health.misses, ...(job.health.staleSince ? { staleSince: job.health.staleSince } : {}), ...(job.health.missing ? { missing: job.health.missing } : {}) } : {}),
+  }));
+  return { sources, jobs };
+}
+
 /** The file handed to whoever improves the extension: the summary first, then every run. */
 export async function exportLog(store: KeyValueStore, about: Record<string, unknown>): Promise<Record<string, unknown>> {
   const runs = await listRuns(store);
   return {
-    what: 'OpenAgent build log. One record per request made of the agent. No page contents and no tool inputs are kept. Read "summary" first, then the runs rated "bad" and their notes. "siteMemory" is what the agent remembers about how each site works.',
+    what: 'OpenAgent build log. One record per request made of the agent. No page contents and no tool inputs are kept. Read "summary" first, then the runs rated "bad" and their notes. "siteMemory" is what the agent remembers about how each site works. "health" is how each source and saved job is doing, what shape a source learned and what changed.',
     exportedAt: new Date().toISOString(),
     ...about,
     summary: summarizeLog(runs),
     runs,
     siteMemory: await listSites(store),
+    health: await listHealth(store),
   };
 }
 

@@ -15,6 +15,7 @@ import {
   readPlayerBox,
 } from '../dist/apps/index.js';
 import { applyLanguage, getLanguage, isRtl, t } from '../ui/i18n.js';
+import { sourceProblem } from '../ui/repair.js';
 import { loadConfig } from '../ui/setup.js';
 import { createPictureChooser } from './pictures.js';
 import { createPieces } from './pieces.js';
@@ -279,7 +280,7 @@ function run(app, deps) {
         ? 'ok'
         : entry.method === 'adapters.last' && !value.items.length && !value.problem
           ? 'nothing saved yet, 0 items'
-          : `${value.ok ? 'ok' : `PROBLEM: ${value.problem || 'could not be read'}`}, ${value.items.length} items`;
+          : `${value.ok ? (value.problem ? `ok, BUT: ${value.problem}` : 'ok') : `PROBLEM: ${value.problem || 'could not be read'}`}, ${value.items.length} items`;
     } catch (error) {
       reply = { ok: false, error: error instanceof Error ? error.message : String(error) };
       entry.result = `REFUSED: ${reply.error}`;
@@ -313,7 +314,7 @@ async function start() {
     },
     ended: (id, reason) => frame.contentWindow?.postMessage({ type: 'oa:piece:ended', id, reason }, '*'),
   });
-  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob, playerControls, pieceControls);
+  const deps = createChromeBrokerDeps(() => ({ lang: getLanguage(), dir: isRtl() ? 'rtl' : 'ltr' }), paneControls, tab?.id, confirmJob, playerControls, pieceControls, sourceProblem);
   deps.choosePicture = choosePicture;
   const app = await getApp(deps.store, id);
   if (!app) {

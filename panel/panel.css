@@ -421,6 +421,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .section-head h2 { margin: 0; font-size: 1rem; }
 .section-head .hint { margin: 2px 0 0; }
 
+.app .tag.needs-repair { color: var(--alert); }
+.repair-rows { display: grid; gap: 8px; }
+.repair-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--alert-wash); }
+.repair-row > div { flex: 1; min-inline-size: 0; }
+.repair-row p { margin-block-start: 2px; overflow-wrap: anywhere; }
+.repair-row .reads { font-size: var(--step--1); color: var(--muted); }
+.repair-row .button, .app .notice .button { flex: none; min-block-size: 32px; }
+
 .import-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-block-start: 8px; }
 
 /* The launcher: apps as cards with a picture, in groups. One column in the panel, a grid on the home page. */

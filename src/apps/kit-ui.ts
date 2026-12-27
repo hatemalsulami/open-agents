@@ -175,7 +175,7 @@ export function installUi(oa: KitHost): void {
   const sources = (state: FeedState, options: { labels?: Record<string, string> } = {}): HTMLElement => {
     check('sources', options, 'labels');
     return h('div', { class: 'oa-sources' }, Object.entries(state.sources).map(([id, entry]) => h('span', null, source(id, options.labels?.[id]),
-      h('span', { text: entry.loading ? t('reading') : entry.problem ? t('failed') : entry.fetchedAt ? t('updated', { ago: oa.ago(entry.fetchedAt) }) : t('never') }))));
+      h('span', { text: entry.loading ? t('reading') : entry.problem && !entry.ok ? t('failed') : entry.fetchedAt ? t('updated', { ago: oa.ago(entry.fetchedAt) }) : t('never') }))));
   };
 
   // ---- page
@@ -508,7 +508,7 @@ export function installUi(oa: KitHost): void {
   const content = (state: FeedState, items: Item[], draw: (items: Item[]) => Child, options: { empty?: Parameters<typeof empty>[0]; skeleton?: 'cards' | 'rows' | 'stats' | 'chart'; onRetry?: () => unknown } = {}): Node[] => {
     check('content', options, 'empty skeleton onRetry');
     const faults = Object.entries(state.sources).filter(([, entry]) => entry.problem);
-    const troubles = faults.map(([id, entry]) => problem({ source: id, text: words(entry.problem), ...(options.onRetry ? { onRetry: options.onRetry } : {}) }));
+    const troubles = faults.map(([id, entry]) => problem({ source: id, ...(entry.ok ? { title: nameOf(id) } : {}), text: words(entry.problem), ...(options.onRetry ? { onRetry: options.onRetry } : {}) }));
     const nothing = !state.items.length;
     const rest: Child = items.length ? draw(items) : nothing && state.loading ? skeleton(options.skeleton) : nothing && faults.length === Object.keys(state.sources).length && faults.length ? null : nothing ? empty(options.empty) : empty({ icon: 'search', title: t('noMatch'), text: t('noMatchText') });
     return [...h('div', null, troubles.length ? h('div', { class: 'oa-list' }, troubles) : null, rest).childNodes];

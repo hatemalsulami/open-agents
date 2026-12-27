@@ -1,6 +1,6 @@
 // The browser side of the broker, for an extension page. This is the only
 // file under src/apps that touches chrome.* or the network.
-import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readLastRuns, resolveView, runAdapter, saveLastRun, } from '../adapters/index.js';
+import { createChromeDriver, createChromeStore, getAdapter, listAdapters, readHealth, readLastRuns, resolveView, runAdapter, saveLastRun, staleProblem, } from '../adapters/index.js';
 import { boostAppliesTo } from './boosts.js';
 import { registerSiteWorld, SITE_BRIDGE_FILE, syncBoostScripts, syncSiteWorld } from './boost-scripts.js';
 import { getJob, readyToAct } from '../jobs/index.js';
@@ -110,8 +110,13 @@ export async function refreshAppSources(appId) {
     }
     return { read, failed };
 }
-export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false, players, pieces) {
+export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async () => false, players, pieces, sayStale = staleProblem) {
     const store = createChromeStore();
+    const reading = async (id, last) => {
+        const health = (await readHealth(store))[id];
+        const site = health?.staleSince ? (await getAdapter(store, id))?.site ?? id : '';
+        return readingFromLastRun(last, health?.staleSince ? sayStale(site, health) : undefined);
+    };
     const images = new Map();
     const fetchImage = async (url) => {
         const response = await fetch(url, { credentials: 'omit' });
@@ -196,10 +201,10 @@ export function createChromeBrokerDeps(language, pane, tabId, confirmJob = async
             if (!spec)
                 return { ok: false, items: [], problem: `No source named "${id}" is installed.` };
             const result = await runAdapter(spec, createChromeDriver(), { store });
-            return readingFromLastRun(await saveLastRun(store, result));
+            return reading(id, await saveLastRun(store, result));
         },
         async lastReading(id) {
-            return readingFromLastRun((await readLastRuns(store))[id]);
+            return reading(id, (await readLastRuns(store))[id]);
         },
         async openUrl(url) {
             await chrome.tabs.create({ url, active: true });

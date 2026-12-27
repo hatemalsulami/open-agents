@@ -318,6 +318,28 @@ function readData(value: unknown, errors: string[]): DataSpec | undefined {
   return data;
 }
 
+/**
+ * The second way to read a data source: the drawn page. Given as "drawn", or
+ * as an "extract" written beside "data" (a stored source's own "extract" is
+ * only a mirror of its data fields, and is left alone).
+ */
+function readDrawn(input: Obj, data: DataSpec, contract: Contract | undefined, errors: string[]): ExtractSpec | undefined {
+  const mirror = !isObj(input.extract) || input.extract.items === 'html' || input.extract.items === undefined;
+  const given = input.drawn ?? (mirror ? undefined : input.extract);
+  if (given === undefined) return undefined;
+  const found: string[] = [];
+  const drawn = readExtract(given, found);
+  errors.push(...found.map((error) => error.replace(/^extract/, 'drawn')));
+  if (!drawn) return undefined;
+  for (const name of Object.keys(drawn.fields)) {
+    if (!(name in data.fields)) errors.push(`drawn.fields.${name} must be one of the fields in data.fields: an app reads the same names either way.`);
+  }
+  for (const [name, rule] of Object.entries(contract?.fields ?? {})) {
+    if (rule.required !== false && !(name in drawn.fields)) errors.push(`drawn.fields must hold "${name}", which the contract requires.`);
+  }
+  return drawn;
+}
+
 /** Checks an untrusted value and returns a clean, normalized spec — or every reason it was refused. */
 export function validateSpec(input: unknown): SpecValidation {
   const errors: string[] = [];
@@ -344,9 +366,10 @@ export function validateSpec(input: unknown): SpecValidation {
   const data = input.data === undefined ? undefined : readData(input.data, errors);
   const extract = data ? { items: 'html', fields: Object.fromEntries(Object.keys(data.fields).map((name) => [name, {}])) } : readExtract(input.extract, errors);
   const contract = readContract(input.contract, extract ? Object.keys(extract.fields) : [], errors);
+  const drawn = data ? readDrawn(input, data, contract, errors) : undefined;
 
   const view = input.view === undefined ? undefined : readView(input.view, errors);
 
   if (errors.length > 0 || !source || !extract || !contract) return { ok: false, errors };
-  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, ...(data ? { data } : {}), contract, ...(view ? { view } : {}) } };
+  return { ok: true, spec: { id, version, title, site, kind: 'read', source, extract, ...(data ? { data } : {}), ...(drawn ? { drawn } : {}), contract, ...(view ? { view } : {}) } };
 }

@@ -121,6 +121,11 @@ export interface AdapterSpec {
   extract: ExtractSpec;
   /** When given, items come from the site's own data and `extract` is not used. */
   data?: DataSpec;
+  /**
+   * Only beside `data`: how to read the same list from the drawn page. Used
+   * while the site's own data can no longer be read the way `data` says.
+   */
+  drawn?: ExtractSpec;
   contract: Contract;
   /** How one item is best shown on its own, when the site offers a way. */
   view?: ViewRule;
@@ -157,7 +162,15 @@ export interface RawExtraction {
 
 export type FailureStage = 'open' | 'signed-out' | 'extract' | 'contract';
 
-export interface RunSuccess {
+/** What every run says about the source beside its items. */
+export interface RunHealth {
+  /** How this answer compares with what the source used to bring. Set when it differs. */
+  drift?: Drift;
+  /** Set when the source is stale: one sentence for whoever reads it. */
+  problem?: string;
+}
+
+export interface RunSuccess extends RunHealth {
   ok: true;
   adapterId: string;
   version: number;
@@ -165,9 +178,11 @@ export interface RunSuccess {
   items: Item[];
   /** Items extracted but dropped for failing the contract. */
   dropped: number;
+  /** True when the site's own data failed and these came from the drawn page. */
+  fromPage?: true;
 }
 
-export interface RunFailure {
+export interface RunFailure extends RunHealth {
   ok: false;
   adapterId: string;
   version: number;
@@ -205,4 +220,45 @@ export interface AdapterHealth {
   lastFailure?: string;
   okCount: number;
   failCount: number;
+  /** The version of the source this is about. Another version learns its shape anew. */
+  version?: number;
+  /** Failed runs in a row, being signed out not counted. */
+  failures?: number;
+  /** Breaking results in a row. */
+  breaks?: number;
+  /** Runs in a row where the only thing wrong was a short list. */
+  short?: number;
+  /** When it was marked stale. Gone again after a good run. */
+  staleSince?: string;
+  /** What the last breaking result showed. */
+  drift?: Drift;
+  /** True while it is read from the drawn page instead of the site's data. */
+  readsPage?: true;
+  shape?: LearnedShape;
+}
+
+export type ValueKind = 'url' | 'date' | 'number' | 'text' | 'mixed';
+
+/** What good answers look like: kinds and counts, never a value. */
+export interface LearnedShape {
+  /** Good runs it was learned from. */
+  runs: number;
+  items: { typical: number; least: number };
+  /** Per field: the share of items that have it (0–1), and what it holds. */
+  fields: Record<string, { present: number; kind?: ValueKind }>;
+}
+
+/** How one answer differs from the shape learned. */
+export interface Drift {
+  /** minor: different, and harmless. breaking: something needed is gone, changed or far too short. */
+  level: 'fine' | 'minor' | 'breaking';
+  gone: string[];
+  changed: Array<{ field: string; was: ValueKind; now: ValueKind }>;
+  few?: { now: number; typical: number };
+  /** Nothing at all was found. */
+  empty?: true;
+  /** The source cannot tell a signed-out page from a changed one. */
+  maybeSignedOut?: true;
+  /** Harmless differences, in words. */
+  notes: string[];
 }
