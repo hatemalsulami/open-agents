@@ -6,7 +6,7 @@
 import { mapItems } from './data-extract.js';
 import type { SeenAnswer } from './data-extract.js';
 import { extractInPage } from './page-extract.js';
-import type { DataSpec, ExtractSpec, KeyValueStore, PageDriver, RawExtraction, SourceSpec } from './types.js';
+import type { DataSpec, DrawnList, ExtractOptions, ExtractSpec, KeyValueStore, PageDriver, RawExtraction, SourceSpec } from './types.js';
 
 // The slice of the extension API used here, declared locally to avoid a
 // dependency on a full typings package.
@@ -22,6 +22,7 @@ interface ChromeApi {
     update(tabId: number, props: { url: string }): Promise<ChromeTab>;
     reload(tabId: number): Promise<void>;
     remove(tabId: number): Promise<void>;
+    sendMessage(tabId: number, message: unknown): Promise<unknown>;
     onUpdated: {
       addListener(listener: (tabId: number, info: { status?: string }) => void): void;
       removeListener(listener: (tabId: number, info: { status?: string }) => void): void;
@@ -42,6 +43,7 @@ interface ChromeApi {
       world?: 'MAIN';
       injectImmediately?: boolean;
     }): Promise<Array<{ result?: unknown }>>;
+    executeScript(injection: { target: { tabId: number }; files: string[] }): Promise<unknown>;
     registerContentScripts(scripts: Array<{ id: string; js: string[]; matches: string[]; runAt: 'document_start'; world: 'MAIN'; persistAcrossSessions: boolean }>): Promise<void>;
     unregisterContentScripts(filter: { ids: string[] }): Promise<void>;
   };
@@ -178,6 +180,27 @@ async function extractData(tabId: number, source: SourceSpec, data: DataSpec): P
   return { ready: true, url, itemCount: items.length, items: items.slice(0, 500) };
 }
 
+/** The lists a page draws, each with everything readable in its rows. Nothing readable: none. */
+export async function seeDrawn(tabId: number): Promise<DrawnList[]> {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content/content-script.js'] });
+    const answer = (await chrome.tabs.sendMessage(tabId, { __openAgent: true, name: 'drawn_lists', input: {} })) as { ok?: boolean; result?: DrawnList[] } | undefined;
+    return answer?.ok && Array.isArray(answer.result) ? answer.result : [];
+  } catch {
+    return []; // the page moved on, or takes no scripts
+  }
+}
+
+// The data is in before the page has drawn it: a moment is given, and no more.
+const DRAW_LOOKS = 6;
+const DRAW_WAIT_MS = 500;
+async function lookAtDrawn(tabId: number, items: RawExtraction['items'], onDrawn: NonNullable<ExtractOptions['onDrawn']>): Promise<void> {
+  for (let look = 1; look <= DRAW_LOOKS; look++) {
+    if (onDrawn(await seeDrawn(tabId), items)) return;
+    if (look < DRAW_LOOKS) await sleep(DRAW_WAIT_MS);
+  }
+}
+
 /**
  * Reloads a tab with the note-taking in place and returns the JSON answers
  * the page loaded: what a data source could be built on.
@@ -201,7 +224,7 @@ export interface ChromeDriverOptions {
 
 export function createChromeDriver(options: ChromeDriverOptions = {}): PageDriver {
   return {
-    async extract(source: SourceSpec, extract: ExtractSpec, { visible = false, data }: { visible?: boolean; data?: DataSpec } = {}): Promise<RawExtraction> {
+    async extract(source: SourceSpec, extract: ExtractSpec, { visible = false, data, onDrawn }: ExtractOptions = {}): Promise<RawExtraction> {
       // The page is opened blank and then sent to the source, so that the
       // listener below is in place before the real page starts loading.
       let windowId: number | undefined;
@@ -236,7 +259,9 @@ export function createChromeDriver(options: ChromeDriverOptions = {}): PageDrive
             await chrome.tabs.update(tabId, { url: source.url });
             await sleep(300);
             await waitForLoad(tabId);
-            return extractData(tabId, source, data);
+            const raw = await extractData(tabId, source, data);
+            if (onDrawn && raw.items.length) await lookAtDrawn(tabId, raw.items, onDrawn);
+            return raw;
           });
         }
         await chrome.tabs.update(tabId, { url: source.url });

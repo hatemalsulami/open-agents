@@ -344,11 +344,11 @@ function readDrawn(input, data, contract, errors) {
         return undefined;
     for (const name of Object.keys(drawn.fields)) {
         if (!(name in data.fields))
-            errors.push(`drawn.fields.${name} must be one of the fields in data.fields: an app reads the same names either way.`);
+            errors.push(`drawn.fields.${name} must be one of the fields in data.fields: an app reads the same names either way. Rename or drop it here too.`);
     }
     for (const [name, rule] of Object.entries(contract?.fields ?? {})) {
         if (rule.required !== false && !(name in drawn.fields))
-            errors.push(`drawn.fields must hold "${name}", which the contract requires.`);
+            errors.push(`drawn.fields must hold "${name}", which the contract requires. If the page does not show it, mark it "required": false in contract.fields.`);
     }
     return drawn;
 }

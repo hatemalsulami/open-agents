@@ -1,13 +1,14 @@
 export { createChromeDriver, createChromeStore } from './chrome-driver.js';
 export { checkContract } from './contract.js';
-export { formatList, formatRun } from './format.js';
+export { formatList, formatRun, sayFallback } from './format.js';
 export { LEARN_RUNS, RELEARN_AFTER, STALE_AFTER, findDrift, healthState, kindOf, learn, nextHealth, sayDrift, staleProblem } from './health.js';
 export { extractInPage } from './page-extract.js';
-export { getAdapter, listAdapters, removeAdapter, saveAdapter } from './registry.js';
+export { getAdapter, keepDrawn, listAdapters, removeAdapter, saveAdapter } from './registry.js';
 export { readLastRuns, saveLastRun } from './results.js';
 export { applyFallbacks, readHealth, runAdapter } from './runner.js';
 export { hostOnSite, validateSpec } from './spec.js';
 export { resolveView } from './view.js';
 export { BUILTIN_ADAPTERS } from './builtin/index.js';
 export { asText, mapItems, pathGet, suggestData } from './data-extract.js';
-export { seeAnswers } from './chrome-driver.js';
+export { drawnFor, likeness, matchCandidate, matchDrawn } from './drawn-match.js';
+export { seeAnswers, seeDrawn } from './chrome-driver.js';

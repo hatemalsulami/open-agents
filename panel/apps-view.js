@@ -169,7 +169,7 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
       const row = el('article', 'repair-row');
       row.dataset.stale = source.id;
       const said = el('div');
-      said.append(el('strong', '', source.title), el('p', '', sourceProblem(source.site, record)), el('p', 'reads', `${lastWorked(record.lastOkAt)} · ${whatChanged(record.drift)}`));
+      said.append(el('strong', '', source.title), el('p', '', sourceProblem(source.site, record)), el('p', 'reads', `${lastWorked(record.lastOkAt)} · ${whatChanged(record.drift, record.readsPage)}`));
       row.append(said, repairButton(source.title, sourceRepairRequest(source, record)));
       return row;
     }));
@@ -462,7 +462,7 @@ export function createAppsView({ list, ask = null, onAsk, onSend = null, onBuild
   }
 
   // Health is written on every read; the list is only drawn again when what it says about a stale source changed.
-  const staleIn = (health) => JSON.stringify(Object.entries(health ?? {}).filter(([, record]) => record.staleSince).map(([id, record]) => [id, record.drift, record.readsPage]));
+  const staleIn = (health) => JSON.stringify(Object.entries(health ?? {}).filter(([, record]) => record.staleSince).map(([id, record]) => [id, record.drift, record.readsPage, record.pageItems]));
 
   // An app saved by the agent shows up without the panel being reopened.
   chrome.storage.onChanged.addListener((changes, area) => {
