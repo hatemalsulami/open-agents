@@ -24,6 +24,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "connector": "node connector/server.mjs --serve",
+    "install-host": "node connector/install-host.mjs",
+    "uninstall-host": "node connector/install-host.mjs --uninstall",
     "connector:install": "npm run build && node connector/server.mjs --install",
     "connector:uninstall": "node connector/server.mjs --uninstall",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -126,6 +126,22 @@
         <span data-i18n="connector.enable"></span>
       </label>
       <p id="connector-status" class="note" role="status"></p>
+      <!-- How the connector gets started: by Chrome itself, once its helper is installed -->
+      <div id="connector-host" class="host" hidden>
+        <h3 data-i18n="host.title"></h3>
+        <p id="host-line" class="host-line" role="status"></p>
+        <p id="host-why" class="note" hidden></p>
+        <pre id="host-log" class="command" dir="ltr" hidden></pre>
+        <div id="host-install" hidden>
+          <p id="host-how" class="note"></p>
+          <pre id="host-command" class="command" dir="ltr"></pre>
+          <button id="host-copy" class="button quiet small" data-i18n="connect.copy"></button>
+        </div>
+        <div class="row">
+          <button id="host-start" class="button small" data-i18n="host.start" hidden></button>
+          <button id="host-stop" class="button quiet small" data-i18n="host.stop" hidden></button>
+        </div>
+      </div>
       <div id="connector-setup" hidden>
         <p class="note" data-i18n="connect.how"></p>
         <p id="connect-inexact" class="note" data-i18n="connect.inexact" hidden></p>

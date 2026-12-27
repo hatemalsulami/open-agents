@@ -19,7 +19,8 @@
     "debugger",
     "downloads",
     "contextMenus",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -17,6 +17,9 @@
 //                                        whenever you sign in to this computer
 //                                        (--uninstall undoes it).
 //
+// Chrome can also start the service itself, with no terminal: see
+// connector/install-host.mjs and connector/native-host.mjs.
+//
 // When the service is running, tool servers started by agent apps pass their
 // calls through it, so both ways work at the same time.
 
@@ -28,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createClaudeMapper, createMcpHandler, createQueue, createSettler, NOT_CONNECTED, OTHER_BROWSER, servicePlan, skipFolder, stampOf } from '../dist/connector/index.js';
+import { createClaudeMapper, createLifetime, createMcpHandler, createQueue, createSettler, HERE_MS, IDLE_MINUTES, NOT_CONNECTED, OTHER_BROWSER, servicePlan, skipFolder, stampOf } from '../dist/connector/index.js';
 
 const SERVE = process.argv.includes('--serve');
 const PORT = Number(process.env.OPENAGENT_PORT) || 8791;
@@ -63,6 +66,9 @@ const MAX_BODY = 12 * 1024 * 1024; // screenshots travel as base64
 const SELF = fileURLToPath(import.meta.url);
 const STATE_DIR = path.join(os.homedir(), '.openagent');
 const STATE_FILE = path.join(STATE_DIR, 'connector.json');
+
+// 'chrome' when the native messaging host started it (connector/native-host.mjs).
+const STARTED_BY = process.env.OPENAGENT_STARTED_BY === 'chrome' ? 'chrome' : 'terminal';
 
 const log = (text) => process.stderr.write(`[openagent] ${text}\n`);
 
@@ -191,6 +197,11 @@ const handlerFor = (run) =>
     },
   });
 const handleLocally = handlerFor(undefined);
+
+const idleMinutes = Number(process.env.OPENAGENT_IDLE_MINUTES) || IDLE_MINUTES;
+const IDLE_CHECK_MS = Math.min(15000, idleMinutes * 15000);
+const lifetime = createLifetime({ startedBy: STARTED_BY, idleMs: idleMinutes * 60000, now: Date.now(), tickMs: IDLE_CHECK_MS });
+let endService = () => process.exit(0);
 
 // Agent apps that have called in, by the name each introduces itself with, so
 // Settings can show which of them is really connected. The panel's own Claude
@@ -535,6 +546,23 @@ const server = http.createServer(async (request, response) => {
   if (request.method !== 'POST') return json(405, { error: 'POST only' });
 
   try {
+    // The native host (started by Chrome) asks how things are, or passes on the Stop button.
+    if (request.url === '/service/status' || request.url === '/service/stop') {
+      if (!fromLocalProgram(request)) return json(403, { error: 'forbidden' });
+      const stopping = request.url === '/service/stop' && STARTED_BY === 'chrome';
+      if (stopping) {
+        log('Stopped from OpenAgent\'s Settings.');
+        response.once('close', () => endService());
+      }
+      return json(200, { startedBy: STARTED_BY, stopping });
+    }
+    // An agent app's tool server is still open, though it has nothing to say.
+    if (request.url === '/here') {
+      if (!fromLocalProgram(request)) return json(403, { error: 'forbidden' });
+      lifetime.used(Date.now());
+      return json(200, {});
+    }
+
     // A tool server started by an agent app, passing its messages through.
     if (request.url === '/mcp') {
       if (!fromLocalProgram(request)) return json(403, { error: 'forbidden' });
@@ -542,6 +570,7 @@ const server = http.createServer(async (request, response) => {
       // message that agent is answering now.
       const named = String(request.headers['x-openagent-run'] || '');
       const agent = agents.get(named);
+      if (!named) lifetime.used(Date.now());
       const handle = agent ? handlerFor(currentRunOf(named) ?? named) : handleLocally;
       const message = await readJson(request);
       noteClient(message, named);
@@ -567,6 +596,7 @@ const server = http.createServer(async (request, response) => {
     }
     if (!queue.admit(browser)) return json(200, { otherBrowser: true, error: OTHER_BROWSER });
 
+    lifetime.used(Date.now());
     switch (request.url) {
       case '/poll':
         if (Array.isArray(body.tools)) {
@@ -632,6 +662,16 @@ const server = http.createServer(async (request, response) => {
 
 // ----------------------------------------------------------- start-up
 
+/** The running service's secret, from the file only this user can read. */
+function secretOnDisk() {
+  try {
+    const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    return state.port === PORT && state.token ? String(state.token) : null;
+  } catch {
+    return null; // no service has started here
+  }
+}
+
 /** Resolves to how this process reaches the browser: its own port, or a running service. */
 const ready = new Promise((resolve) => {
   server.once('error', (error) => {
@@ -644,12 +684,8 @@ const ready = new Promise((resolve) => {
       process.exit(1);
     }
     // A service already owns the port: pass tool messages through it.
-    try {
-      const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-      if (state.port === PORT && state.token) return resolve({ mode: 'relay', token: state.token });
-    } catch {
-      // no service state: fall through
-    }
+    const secret = secretOnDisk();
+    if (secret) return resolve({ mode: 'relay', token: secret });
     log(`Port ${PORT} is in use by another OpenAgent connector. Only one agent app can use the browser at a time unless you run "node connector/server.mjs --serve".`);
     resolve({ mode: 'broken' });
   });
@@ -660,7 +696,7 @@ if (SERVE) {
   const { mode } = await ready;
   if (mode === 'own') {
     fs.mkdirSync(STATE_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ port: PORT, token, pid: process.pid }), { mode: 0o600 });
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ port: PORT, token, pid: process.pid, startedBy: STARTED_BY }), { mode: 0o600 });
     const cleanUp = () => {
       for (const agent of agents.values()) agent.child?.kill();
       try {
@@ -670,12 +706,20 @@ if (SERVE) {
       }
       process.exit(0);
     };
+    endService = cleanUp;
     process.on('SIGINT', cleanUp);
     process.on('SIGTERM', cleanUp);
     const version = await checkClaude();
-    log(`OpenAgent connector is running on 127.0.0.1:${PORT}. Leave this window open.`);
+    log(`OpenAgent connector is running on 127.0.0.1:${PORT}. ${STARTED_BY === 'chrome' ? `Chrome started it; it ends after ${idleMinutes} minutes with nobody using it.` : 'Leave this window open.'}`);
     log(version ? `Claude Code found: ${version}` : 'Claude Code was not found on this PATH. Install it, or type in Claude Code directly.');
     log('In Chrome: OpenAgent → Settings → turn on the switch, and choose "Claude Code on this computer" as the AI provider.');
+    if (STARTED_BY === 'chrome') {
+      setInterval(() => {
+        if (!lifetime.over(Date.now(), [...agents.values()].some((a) => a.run))) return;
+        log(`Nobody has used the connector for ${idleMinutes} minutes, so it ended. Chrome starts it again when needed.`);
+        cleanUp();
+      }, IDLE_CHECK_MS);
+    }
     if (SELF_UPDATE && process.env.OPENAGENT_KEPT) {
       // Look at the files every few seconds. New connector code: leave once no
       // agent is working, and the keeper starts the new code. New extension
@@ -709,16 +753,41 @@ if (SERVE) {
       noteClient(message, process.env.OPENAGENT_RUN);
       return handleLocally(message);
     }
-    const response = await fetch(`http://127.0.0.1:${PORT}/mcp`, {
+    // The service may have been stopped and started since, with a new secret:
+    // read it again when the old one is refused, so the agent app need not restart.
+    // Only a refusal is sent again: a call that was cut off may already have
+    // pressed something in the browser.
+    let response = await toService('/mcp', message, state.token).catch(() => null);
+    if (response?.status === 403) {
+      state.token = secretOnDisk() ?? state.token;
+      response = await toService('/mcp', message, state.token).catch(() => null);
+    }
+    if (!response) throw new Error('The OpenAgent connector did not answer. Open Chrome with OpenAgent, or run "npm run connector" in the open-agents folder, then try again.');
+    if (!response.ok) throw new Error(`The OpenAgent connector answered ${response.status}.`);
+    return (await response.json()).reply ?? null;
+  }
+
+  const toService = (route, body, secret) =>
+    fetch(`http://127.0.0.1:${PORT}${route}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-openagent-token': state.token,
+        'x-openagent-token': secret,
         ...(process.env.OPENAGENT_RUN ? { 'x-openagent-run': process.env.OPENAGENT_RUN } : {}),
       },
-      body: JSON.stringify(message),
+      body: JSON.stringify(body),
     });
-    return (await response.json()).reply ?? null;
+
+  // While an agent app keeps this open, the service should not end for want of
+  // use. The panel's own runs are left out: the service knows about those.
+  if (!process.env.OPENAGENT_RUN) {
+    const here = async () => {
+      const state = await ready;
+      if (state.mode !== 'relay') return;
+      const response = await toService('/here', {}, state.token).catch(() => null);
+      if (response?.status === 403) state.token = secretOnDisk() ?? state.token;
+    };
+    setInterval(here, Math.min(HERE_MS, idleMinutes * 15000)).unref();
   }
 
   const lines = readline.createInterface({ input: process.stdin });
